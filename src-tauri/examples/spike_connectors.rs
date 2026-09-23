@@ -2,7 +2,9 @@
 //! and list top-level objects (tables for SQL engines, keys for Redis).
 //!
 //! Engines that are unreachable are skipped and reported — the spike must not
-//! hard-fail because a local daemon is not running.
+//! hard-fail because a local daemon is not running. Only SQLite is
+//! **required-verified**: the process exits non-zero when SQLite fails;
+//! MySQL/Redis skips are reported in the SUMMARY but still exit 0.
 //!
 //! ```text
 //! cargo run --example spike_connectors
@@ -18,13 +20,9 @@ const MYSQL_URL_ENV: &str = "KESTREL_SPIKE_MYSQL_URL";
 const REDIS_URL_ENV: &str = "KESTREL_SPIKE_REDIS_URL";
 
 fn main() {
-    let mut failed = false;
     let sqlite_ok = run_sqlite();
     let mysql_ok = run_mysql();
     let redis_ok = run_redis();
-    failed |= !sqlite_ok;
-    failed |= !mysql_ok;
-    failed |= !redis_ok;
 
     println!(
         "SUMMARY: sqlite={} mysql={} redis={} (exit {})",
@@ -39,9 +37,11 @@ fn main() {
         } else {
             "skipped/not live"
         },
-        if failed { 1 } else { 0 }
+        if sqlite_ok { 0 } else { 1 }
     );
-    if failed {
+    if !sqlite_ok {
+        // SQLite is the only required-verified engine: skipped MySQL/Redis
+        // daemons are fine, a failing SQLite spike is not.
         std::process::exit(1);
     }
 }

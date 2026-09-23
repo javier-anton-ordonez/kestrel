@@ -73,13 +73,27 @@ impl Connector for MySqlConnector {
         let mut affected_rows = 0u64;
 
         // Iterate result sets: a statement can emit several (multi-statements,
-        // stored procedures). We keep the first result set with columns and the
-        // last DML count; multi-set fan-out is a later concern (KES-7).
+        // stored procedures). The FIRST result set that carries columns becomes
+        // the query result — its columns and rows are kept. Every set after
+        // that is drained only for side effects (and, when it has no columns,
+        // for the DML affected-rows count); multi-set fan-out is a later
+        // concern (KES-7).
+        let mut first_set_taken = false;
         while let Some(result_set) = result.iter() {
             if result_set.columns().as_ref().is_empty() {
                 affected_rows = result_set.affected_rows();
                 continue;
             }
+            if first_set_taken {
+                // Later column-bearing sets (e.g. `SELECT 1; SELECT 2`) are
+                // consumed for side effects but never overwrite the columns
+                // and rows captured from the first set.
+                for row in result_set {
+                    row?;
+                }
+                continue;
+            }
+            first_set_taken = true;
             columns = result_set
                 .columns()
                 .as_ref()

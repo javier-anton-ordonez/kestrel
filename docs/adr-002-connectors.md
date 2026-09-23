@@ -1,7 +1,7 @@
 # ADR-002 — Conectores v1 y capa de abstraccion (spike KES-2)
 
 - **Fecha:** 2026-09-23
-- **Estado:** Propuesto (pendiente de review en KES-2)
+- **Estado:** Aceptado (revisado y aprobado en KES-2; SQLite verificado en vivo, MySQL/Redis compilados + error-path testeado)
 - **Decisor:** desarrollador (validado por reviewer/tester en KES-2)
 - **Relacionado:** [ADR-001](./adr-001-stack.md) §3 (motores v1) y §7 (crates TBD)
 
@@ -97,24 +97,51 @@ pub trait Connector: Send {
 
 ### 4. Verificacion en esta maquina (2026-09-23)
 
-Probe realizado antes de codificar:
+Probe realizado antes de codificar; tras el review de KES-2 se anade el test de
+error-path (`tests/connector_offline.rs`) al baseline:
 
 | Motor | Servicio (systemctl) | Puerto (ss) | CLI cliente | Resultado |
 |---|---|---|---|---|
 | SQLite | n/a | n/a | `sqlite3 3.53.4` | **VERIFICADO LIVE** (test unit + example) |
-| MariaDB/MySQL | `mariadb`/`mysql`: **inactive** | 3306: sin listener | `mysql`: no instalado | **NO VERIFICADO LIVE** — codigo compila; example conecta y falla con `Connection refused`, se salta y reporta |
-| Redis | `redis-server`/`redis`: **inactive** | 6379: sin listener | `redis-cli`: no instalado | **NO VERIFICADO LIVE** — idem |
+| MariaDB/MySQL | `mariadb`/`mysql`: **inactive** | 3306: sin listener | `mysql`: no instalado | **COMPILADO + ERROR-PATH TESTEADO** — no probado en vivo |
+| Redis | `redis-server`/`redis`: **inactive** | 6379: sin listener | `redis-cli`: no instalado | **COMPILADO + ERROR-PATH TESTEADO** — no probado en vivo |
 
-- No se hizo `sudo systemctl start` (sin password) ni instalaciones.
-- El example `spike_connectors` acepta overrides de entorno
-  (`KESTREL_SPIKE_MYSQL_URL`, `KESTREL_SPIKE_REDIS_URL`) para que tester lo
-  re-ejecute contra motores en marcha.
+- En esta maquina no hay binarios de servidor (`mariadbd`/`mysqld`,
+  `redis-server`) ni CLIs instalados; no se hizo `sudo systemctl start` (sin
+  password) ni instalaciones. MySQL/MariaDB y Redis quedan **compilados y con
+  el camino de error probado** (conexion a puerto cerrado -> `ConnectorError`,
+  ver `tests/connector_offline.rs`), pero la verificacion end-to-end en vivo
+  queda pendiente y es opcional para el cierre de KES-2.
+- El example `spike_connectors` es el health check: SQLite es el unico motor
+  **required-verified** (exit != 0 solo si SQLite falla); los daemons
+  MySQL/Redis que no esten en marcha se saltan y reportan con exit 0.
+- Comandos exactos para verificar en vivo cuando haya motores en marcha
+  (desde `src-tauri/`):
+
+  ```bash
+  # SQLite (siempre disponible, sin servidor): exit 0 esperado.
+  cargo run --example spike_connectors
+
+  # MariaDB/MySQL en marcha (ajustar credenciales/BD): exit 0 esperado con
+  # `mysql=verified` en el SUMMARY.
+  KESTREL_SPIKE_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
+    cargo run --example spike_connectors
+
+  # Redis en marcha: exit 0 esperado con `redis=verified` en el SUMMARY.
+  KESTREL_SPIKE_REDIS_URL=redis://127.0.0.1:6379/0 \
+    cargo run --example spike_connectors
+
+  # Test de error-path sin servidor (parte del baseline):
+  cargo test --test connector_offline
+  ```
 
 ## Consecuencias
 
-- Los motores MySQL/MariaDB y Redis quedan "compilados pero no probados en vivo":
-  el reviewer/tester deberia levantar MariaDB + Redis localmente y re-ejecutar
-  el example para cerrar la verificacion antes de `Done`.
+- Los motores MySQL/MariaDB y Redis quedan "compilados + error-path testeado"
+  (conexion rehusada -> `ConnectorError`), con la verificacion en vivo
+  pendiente y **opcional** antes del `Done`: quien disponga de MariaDB/Redis
+  puede re-ejecutar el example con los comandos de §4 para confirmar la
+  conectividad real.
 - La capa de errores (`ConnectorError`) mapea cada crate con `#[from]`; no hay
   encryptacion de credenciales aqui (KES-13).
 - Este ADR cierra la decision abierta en ADR-001 §7.
