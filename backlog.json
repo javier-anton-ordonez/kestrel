@@ -55,9 +55,9 @@
       "id": "KES-3",
       "nombre": "Gestion de conexiones y config local",
       "descripcion": "Formulario para crear/editar/eliminar conexiones (host, puerto, usuario, contrasena, BD), test de conexion al guardar, persistencia en config local (JSON). SIN cifrado en v1: la seguridad de credenciales queda para KES-13 (decision del usuario 2026-09-23). CONTRATO DE CONFIG (fijado por pm 2026-09-23, obligatorio para consumidores como KES-12): fichero ~/.config/kestrel/connections.json (Linux v1) con {\"version\":1,\"connections\":[{\"id\":\"<uuid>\",\"name\":\"<string>\",\"engine\":\"sqlite|mysql|mariadb|redis\",\"host\":\"\",\"port\":null,\"username\":null,\"password\":null,\"database\":null,\"path\":null}]}. sqlite usa path; el resto host/port/username/password/database. Contrasenas en claro en v1 (KES-13). Consumidores leen este fichero o reciben DSN por env.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-09-23",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
