@@ -2,6 +2,13 @@
 
 Record of changes to AGENTS.md, `.opencode/agents/*` and harness config. Maintained by the `meta` agent.
 
+## 2026-09-23 — v4: uniform informative-command (read-only) shell allowlist for all 6 agents
+
+- **Permissions** (requested by user: "dales permisos a los agentes para comandos informativos"): every agent frontmatter — pm, desarrollador, tester, reviewer, git-manager, meta — now carries the same read-only diagnostic `shell` allowlist: `ls`, `cat`, `echo`, `pwd`, `which`, `find`, `grep`, `rg`, `head`, `tail`, `wc`, `date`, `uname`, `true`, `ps`, `ss`, `systemctl status|is-active|is-enabled`, read-only `git status|branch|diff|log|show`, and toolchain `--version` probes (`cargo`, `rustc`, `node`, `npm`, `python3`, `sqlite3`, `mysql`, `redis-server`, `git`). The `shell`/`read` fallback stays `ask` (never `deny`); `edit: deny` kept for reviewer/git-manager. No state-mutating commands, no blanket `bash -c`/`sh -c` grants.
+- **Why uniform**: one documented list keeps permissions auditable and avoids role-dependent surprises when any agent runs diagnostics. Role-specific extras preserved: `gl *` (reviewer, git-manager), `git *`/`gh *` (git-manager), `git *` (meta). Pattern semantics verified against https://opencode.ai/v2/docs/permissions (a `shell` pattern ending in ` *` also matches the bare command, so `cargo --version *` covers bare `cargo --version`).
+- **AGENTS.md**: added the informative-command policy bullet under "V2 permission gotchas" (list, read-only rule, role extras, mention of the ` *` matching rule).
+- Before this change: pm/desarrollador/tester had only `ls`/`echo`/`cat`; reviewer had `git status|branch|diff|log|show`, `gl`, `grep`, `rg`, `ls`, `echo`, `cat`; git-manager had `git *`, `gh *`, `gl *`, `ls`, `echo`, `cat`; meta had `git *`, `cat`, `ls`, `echo`, `find`, `which`.
+
 ## 2026-09-23 — v3: agent frontmatter YAML fix + `ls`/`echo`/`cat` permissions
 
 - **Frontmatter YAML fix (registration bug)**: `description:` values containing `: ` (colon+space) in `desarrollador.md` and `reviewer.md` were parsed by YAML as mappings, so both agents failed to register and were not spawnable subagents despite the files existing. Both values are now double-quoted; verified all 6 agent frontmatters parse with `yaml.safe_load`.

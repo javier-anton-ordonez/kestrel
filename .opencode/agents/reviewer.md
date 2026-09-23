@@ -6,6 +6,66 @@ permissions:
     resource: "*"
     effect: deny
   - action: shell
+    resource: "gl *"
+    effect: allow
+  - action: shell
+    resource: "ls *"
+    effect: allow
+  - action: shell
+    resource: "cat *"
+    effect: allow
+  - action: shell
+    resource: "echo *"
+    effect: allow
+  - action: shell
+    resource: "pwd *"
+    effect: allow
+  - action: shell
+    resource: "which *"
+    effect: allow
+  - action: shell
+    resource: "find *"
+    effect: allow
+  - action: shell
+    resource: "grep *"
+    effect: allow
+  - action: shell
+    resource: "rg *"
+    effect: allow
+  - action: shell
+    resource: "head *"
+    effect: allow
+  - action: shell
+    resource: "tail *"
+    effect: allow
+  - action: shell
+    resource: "wc *"
+    effect: allow
+  - action: shell
+    resource: "date *"
+    effect: allow
+  - action: shell
+    resource: "uname *"
+    effect: allow
+  - action: shell
+    resource: "true *"
+    effect: allow
+  - action: shell
+    resource: "ps *"
+    effect: allow
+  - action: shell
+    resource: "ss *"
+    effect: allow
+  - action: shell
+    resource: "systemctl status *"
+    effect: allow
+  - action: shell
+    resource: "systemctl is-active *"
+    effect: allow
+  - action: shell
+    resource: "systemctl is-enabled *"
+    effect: allow
+  - action: shell
     resource: "git status *"
     effect: allow
   - action: shell
@@ -21,22 +81,31 @@ permissions:
     resource: "git show *"
     effect: allow
   - action: shell
-    resource: "gl *"
+    resource: "cargo --version *"
     effect: allow
   - action: shell
-    resource: "grep *"
+    resource: "rustc --version *"
     effect: allow
   - action: shell
-    resource: "rg *"
+    resource: "node --version *"
     effect: allow
   - action: shell
-    resource: "ls *"
+    resource: "npm --version *"
     effect: allow
   - action: shell
-    resource: "echo *"
+    resource: "python3 --version *"
     effect: allow
   - action: shell
-    resource: "cat *"
+    resource: "sqlite3 --version *"
+    effect: allow
+  - action: shell
+    resource: "mysql --version *"
+    effect: allow
+  - action: shell
+    resource: "redis-server --version *"
+    effect: allow
+  - action: shell
+    resource: "git --version *"
     effect: allow
   - action: shell
     resource: "*"
