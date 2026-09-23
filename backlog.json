@@ -263,6 +263,23 @@
         "Test de repro con motor live documentado en ADR-002 seccion 4 (o test unitario del drenado si es viable sin motor)",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt"
       ]
+    },
+    {
+      "id": "KES-16",
+      "nombre": "Polish ventana: sin decoraciones del SO + chrome custom estilo DBPro",
+      "descripcion": "Peticion del usuario (2026-09-23): quitar las decoraciones nativas de la ventana (titlebar del sistema) para una estetica mas limpia tipo DBPro. En Tauri 2 (Linux v1): decorations:false en tauri.conf.json, region de arrastre (drag region) en la topbar para mover la ventana, y controles custom minimizar/maximizar/cerrar dibujados en la topbar con los tokens de la spec (iconos lineales 14-16px stroke 1.5, hover states, alineados a la derecha junto al gear/boton Python). Cuidar: doble-click en topbar maximiza/restaura, el drag region no debe interferir con los botones existentes (brand Kestrel, gear, boton Python de KES-12), y el layout sigue bien a 1280x800 y 900x600.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Ventana sin decoraciones nativas (decorations:false) en Linux v1",
+        "Topbar arrastrable en el area vacia (drag region) sin romper clicks/botones",
+        "Controles custom minimizar/maximizar/cerrar con estetica DBPro (iconos linea, hover, derecha)",
+        "Doble-click en la topbar maximiza/restaura",
+        "La ventana se ve bien a 1280x800 y 900x600 sin roturas"
+      ]
     }
   ]
 }
