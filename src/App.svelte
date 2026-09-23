@@ -1,231 +1,286 @@
 <script lang="ts">
-  interface NavSection {
-    id: string;
-    title: string;
-    message: string;
-    hint: string;
-    icon: "connection" | "query";
+  /* KES-14 rework: DB Pro canonical home screen (spec "Descripción general.md").
+     Visual-only: logo tile, version label, command search, Recents,
+     Saved Connections + sample connection cards. No logic wired yet. */
+
+  interface RecentItem {
+    label: string;
+    kind: "query" | "connection" | "table";
   }
 
-  const sections: NavSection[] = [
-    {
-      id: "connections",
-      title: "Connections",
-      message: "No connections yet",
-      hint: "Add a database connection to get started",
-      icon: "connection",
-    },
-    {
-      id: "queries",
-      title: "Saved Queries",
-      message: "No saved queries",
-      hint: "Save a query to run it later",
-      icon: "query",
-    },
+  const recents: RecentItem[] = [
+    { label: "Sample: Export orders by sta...", kind: "query" },
+    { label: "Demo Database", kind: "connection" },
+    { label: "users", kind: "table" },
+    { label: "user_skills", kind: "table" },
+    { label: "skills", kind: "table" },
   ];
 
-  const engines = ["sqlite", "mysql", "mariadb", "redis"];
+  interface ConnectionSpec {
+    name: string;
+    engine: "mysql" | "sqlite" | "mariadb";
+    host: string;
+  }
 
-  const version = "v0.1.0";
+  const connections: ConnectionSpec[] = [
+    { name: "Emprende", engine: "mysql", host: "localhost" },
+    { name: "sqlite3", engine: "sqlite", host: "/home/javier/..." },
+    { name: "Botarium", engine: "mariadb", host: "localhost" },
+    { name: "Demo Database", engine: "sqlite", host: "localhost" },
+  ];
+
+  const version = "Version 0.1.0";
 </script>
 
-<div class="app">
-  <!-- ============ Sidebar ============ -->
-  <aside class="sidebar">
-    <header class="sidebar-header">
-      <div class="sidebar-brand">
-        <!-- Logo mark: gradient tile + "K" glyph (no external assets) -->
-        <svg
-          class="logo-mark"
-          width="26"
-          height="26"
-          viewBox="0 0 28 28"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient id="kestrelLogo" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#4c7dff" />
-              <stop offset="100%" stop-color="#8b5cf6" />
-            </linearGradient>
-          </defs>
-          <rect x="1" y="1" width="26" height="26" rx="7" fill="url(#kestrelLogo)" />
-          <path
-            d="M9.5 7v14M9.5 14l8.5-7M9.5 14l8.5 7"
-            fill="none"
-            stroke="#ffffff"
-            stroke-width="2.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-        <h1 class="brand">Kestrel</h1>
-      </div>
+{#snippet iconSearch()}
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.4-3.4" />
+  </svg>
+{/snippet}
 
-      <button class="btn btn-primary btn-full" type="button">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.4"
-          stroke-linecap="round"
-          aria-hidden="true"
-        >
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        New Connection
-      </button>
-    </header>
+{#snippet iconPlus()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    aria-hidden="true"
+  >
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+{/snippet}
 
-    <nav class="sidebar-nav">
-      {#each sections as section (section.id)}
-        <section class="nav-section">
-          <h2 class="nav-label">{section.title}</h2>
-          <div class="nav-card">
-            <span class="nav-card-icon">
-              {#if section.icon === "connection"}
-                <!-- plug: database connection -->
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 22v-5" />
-                  <path d="M9 8V2" />
-                  <path d="M15 8V2" />
-                  <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
-                </svg>
-              {:else}
-                <!-- code brackets: query -->
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <polyline points="16 18 22 12 16 6" />
-                  <polyline points="8 6 2 12 8 18" />
-                </svg>
-              {/if}
-            </span>
-            <p class="nav-card-message">{section.message}</p>
-            <p class="nav-card-hint">{section.hint}</p>
-          </div>
-        </section>
-      {/each}
-    </nav>
+{#snippet iconChevron()}
+  <svg
+    width="12"
+    height="12"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+{/snippet}
 
-    <footer class="sidebar-footer">
-      <span class="version">{version}</span>
-      <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
-        <!-- gear -->
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="3" />
-          <path
-            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-          />
-        </svg>
-      </button>
-    </footer>
-  </aside>
+{#snippet iconFolder()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+  </svg>
+{/snippet}
 
-  <!-- ============ Main area ============ -->
-  <main class="main-area">
-    <!-- Tab strip (placeholder for real tabs) -->
-    <div class="tab-strip" role="tablist" aria-label="Open views">
-      <button class="tab tab-active" type="button" role="tab" aria-selected="true">
-        <span class="tab-dot" aria-hidden="true"></span>
-        Welcome
-      </button>
-      <button class="tab tab-new" type="button" aria-label="New tab" title="New tab">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          aria-hidden="true"
-        >
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-      </button>
-    </div>
+{#snippet iconGear()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="3" />
+    <path
+      d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+    />
+  </svg>
+{/snippet}
 
-    <!-- Welcome state -->
-    <div class="welcome">
-      <div class="welcome-icon">
-        <!-- database cylinder glyph -->
-        <svg
-          width="38"
-          height="38"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" />
-          <path d="M4.5 5.5v13c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8v-13" />
-          <path d="M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8" />
-        </svg>
-      </div>
+{#snippet iconTable()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+  </svg>
+{/snippet}
 
-      <h1 class="welcome-title">Welcome to Kestrel</h1>
-      <p class="welcome-text">
-        Connect to a SQLite, MySQL, MariaDB or Redis database to start
-        exploring and querying your data.
-      </p>
+{#snippet iconQuery()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="18" cy="8" r="2.5" />
+    <circle cx="9" cy="18" r="2.5" />
+    <path d="m8 7.5 8-.5M7.2 8.4 10 15.9M17.5 10.4 11 16.6" />
+  </svg>
+{/snippet}
 
-      <div class="engine-chips" aria-hidden="true">
-        {#each engines as engine (engine)}
-          <span class="engine-chip">{engine}</span>
-        {/each}
-      </div>
+{#snippet iconCylinder()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" />
+    <path d="M4.5 5.5v13c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8v-13" />
+    <path d="M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8" />
+  </svg>
+{/snippet}
 
-      <div class="welcome-actions">
-        <button class="btn btn-primary" type="button">
+<div class="home">
+  <!-- Thin app title bar (--bg-topbar; native menu skipped per KES-14) -->
+  <header class="topbar">
+    <span class="topbar-brand">Kestrel</span>
+    <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
+      {@render iconGear()}
+    </button>
+  </header>
+
+  <div class="home-scroll">
+    <main class="home-center">
+      <!-- Logo tile (dark-gray gradient — the only gradient — + white "K") -->
+      <div class="logo-block">
+        <div class="logo-tile">
           <svg
-            width="14"
-            height="14"
+            class="logo-mark"
+            width="32"
+            height="32"
             viewBox="0 0 24 24"
             fill="none"
-            stroke="currentColor"
-            stroke-width="2.4"
-            stroke-linecap="round"
             aria-hidden="true"
           >
-            <path d="M12 5v14M5 12h14" />
+            <path
+              d="M8.2 4.5v15M8.2 12.2 15.6 4.5M8.2 12.2l7.4 7.3"
+              stroke="#ffffff"
+              stroke-width="2.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
-          New Connection
-        </button>
-        <button class="btn btn-ghost" type="button">Explore features</button>
+        </div>
+        <span class="version-label">{version}</span>
       </div>
-    </div>
-  </main>
+
+      <!-- Commander search (visual only, non-functional) -->
+      <div class="search-box" role="search">
+        <span class="search-icon">{@render iconSearch()}</span>
+        <input
+          class="search-input"
+          type="text"
+          placeholder="Search connections, pins, and recents..."
+          spellcheck="false"
+          aria-label="Search connections, pins, and recents"
+        />
+        <span class="kbd">Ctrl K</span>
+      </div>
+
+      <!-- Recents -->
+      <section class="home-section">
+        <h2 class="section-title">Recents</h2>
+        <div class="recents-row">
+          {#each recents as item (item.label)}
+            <button class="recent-card" type="button">
+              <span
+                class="recent-card-icon {item.kind === 'table'
+                  ? 'recent-card-icon--table'
+                  : ''}"
+              >
+                {#if item.kind === "table"}
+                  {@render iconTable()}
+                {:else if item.kind === "query"}
+                  {@render iconQuery()}
+                {:else}
+                  {@render iconCylinder()}
+                {/if}
+              </span>
+              <span class="recent-card-label">{item.label}</span>
+            </button>
+          {/each}
+        </div>
+      </section>
+
+      <!-- Saved Connections -->
+      <section class="home-section">
+        <div class="section-header">
+          <h2 class="section-title">Saved Connections</h2>
+          <div class="section-actions">
+            <button class="btn btn-secondary" type="button">
+              Import / Export
+              {@render iconChevron()}
+            </button>
+            <button class="btn btn-primary" type="button">
+              {@render iconPlus()}
+              New
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-row">
+          <span class="pill-active">All</span>
+          <button class="pill-ghost" type="button">
+            {@render iconFolder()}
+            New folder
+          </button>
+        </div>
+
+        <div class="connections-grid">
+          {#each connections as conn (conn.name)}
+            <button class="connection-card" type="button">
+              <span class="engine-tile engine-{conn.engine}">
+                {@render iconCylinder()}
+              </span>
+              <span class="connection-info">
+                <span class="connection-name">{conn.name}</span>
+                <span class="connection-meta"
+                  >{conn.engine} &bull; {conn.host}</span
+                >
+              </span>
+            </button>
+          {/each}
+        </div>
+      </section>
+    </main>
+  </div>
 </div>

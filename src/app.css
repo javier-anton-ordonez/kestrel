@@ -1,64 +1,67 @@
 /* ============================================================
-   Kestrel — design tokens & global styles
-   Dark-only theme, DBPro-inspired aesthetic (KES-14).
-   Offline-safe: system font stacks only, no webfonts.
+   Kestrel — design tokens & global styles (KES-14 rework)
+   Canonical spec: "Descripción general.md" (repo root), §21
+   practical token summary. Dark-only desktop aesthetic.
+   Offline-safe: system font stacks only, no webfonts,
+   no external assets.
    ============================================================ */
 :root {
   color-scheme: dark;
 
-  /* Backgrounds */
-  --bg-base: #0b0f14;
-  --bg-sidebar: #0e131a;
-  --bg-elevated: #121923;
-  --bg-hover: rgba(255, 255, 255, 0.045);
-  --bg-active: rgba(93, 141, 255, 0.1);
+  /* Surfaces (spec §2 / §21) */
+  --bg: #101114;
+  --bg-topbar: #0d0e10;
+  --bg-sidebar: #151619;
+  --surface: #1d1e22;
+  --surface-elevated: #202125;
+  --surface-hover: #25262b;
+  --surface-selected: #292a30;
 
-  /* Borders (hairline) */
-  --border: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.3);
+  /* Borders & dividers (spec §6 / §21) */
+  --border: #2a2c31;
+  --border-strong: #34363c;
+  --divider: rgba(255, 255, 255, 0.075);
 
-  /* Text */
-  --text-primary: #e2e8f0;
-  --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
+  /* Text (spec §3 / §21) */
+  --text-primary: #e8e9ec;
+  --text-secondary: #a4a7ae;
+  --text-muted: #73767f;
+  --text-disabled: #4e5158;
 
-  /* Accent */
-  --accent: #5b8def;
-  --accent-soft: rgba(91, 141, 239, 0.14);
-  --gradient-primary: linear-gradient(135deg, #4c7dff 0%, #8b5cf6 100%);
-  --text-on-accent: #ffffff;
+  /* Action colors (spec §4 / §21) — solid blue, NO gradients */
+  --accent: #2868f6;
+  --accent-hover: #3978ff;
+  --accent-pressed: #1e55d1;
+  --green: #25c98a;
+  --success: #19b86b;
+  --error: #e34b52;
+  --warning: #d9a441;
 
-  /* Semantic — reserved for future use */
-  --success: #34d399;
-  --warning: #fbbf24;
-  --danger: #f87171;
+  /* Radii (spec §7 / §21) */
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-card: 9px;
+  --radius-lg: 12px;
 
-  /* Radii */
-  --radius-control: 6px;
-  --radius-panel: 8px;
-  --radius-card: 12px;
-
-  /* Motion */
-  --transition: 120ms ease;
-
-  /* Layout */
-  --sidebar-width: 264px;
-
-  /* Fonts */
-  --font-sans:
+  /* Typography (spec §9 / §21) */
+  --font-ui:
+    Inter,
+    ui-sans-serif,
     system-ui,
     -apple-system,
+    BlinkMacSystemFont,
     "Segoe UI",
-    Roboto,
-    "Helvetica Neue",
     sans-serif;
-  --font-mono:
-    ui-monospace,
-    "Cascadia Mono",
+  --font-code:
     "JetBrains Mono",
-    Menlo,
+    "SFMono-Regular",
     Consolas,
     monospace;
+
+  /* Focus ring (spec §6) */
+  --focus-ring: 0 0 0 2px rgba(40, 104, 246, 0.16);
+
+  --transition: 120ms ease;
 }
 
 *,
@@ -75,28 +78,28 @@ body {
 }
 
 body {
-  font-family: var(--font-sans);
-  font-size: 14px;
+  font-family: var(--font-ui);
+  font-size: 13px;
   line-height: 1.5;
-  background: var(--bg-base);
+  background: var(--bg);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 
 ::selection {
-  background: rgba(91, 141, 239, 0.35);
+  background: rgba(40, 104, 246, 0.28);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 1px solid var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 /* Slim, subtle scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 ::-webkit-scrollbar {
   width: 10px;
@@ -106,13 +109,13 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.18);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.32);
+  background: rgba(255, 255, 255, 0.26);
   border: 3px solid transparent;
   background-clip: padding-box;
 }
@@ -126,7 +129,201 @@ body {
 }
 
 /* ============================================================
-   Buttons
+   Top bar (spec §2: --bg-topbar strip, thin, integrated)
+   ============================================================ */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  background: var(--bg-topbar);
+  border-bottom: 1px solid var(--divider);
+  user-select: none;
+}
+
+.topbar-brand {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--transition),
+    color var(--transition);
+}
+.icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+/* ============================================================
+   Home screen (spec §Pantalla principal / §5 grid)
+   ============================================================ */
+.home {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background-color: var(--bg);
+  /* Decorative square grid: 48px cells, almost invisible (spec §5) */
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.home-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.home-center {
+  width: min(1160px, calc(100vw - 48px));
+  margin: 0 auto;
+  padding: 36px 0 48px;
+}
+
+/* --- Logo tile + version (spec: rounded-square logo, dark-gray
+       gradient — the ONLY gradient in the UI — and white "K") --- */
+.logo-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.logo-tile {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #1d1e22 0%, #121316 100%);
+  border: 1px solid var(--border-strong);
+}
+
+.logo-mark {
+  display: block;
+}
+
+.version-label {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+/* ============================================================
+   Command search field (spec §Buscador central)
+   ============================================================ */
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, 100%);
+  height: 36px;
+  margin: 32px auto 0;
+  padding: 0 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  transition:
+    border-color var(--transition),
+    box-shadow var(--transition);
+}
+
+.search-box:focus-within {
+  outline: 1px solid var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.search-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.kbd {
+  flex-shrink: 0;
+  font-family: var(--font-code);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-muted);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  user-select: none;
+}
+
+/* ============================================================
+   Sections (Recents / Saved Connections)
+   ============================================================ */
+.home-section {
+  margin-top: 32px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ============================================================
+   Buttons (spec §12 / §10)
    ============================================================ */
 button {
   font: inherit;
@@ -137,12 +334,11 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  padding: 8px 16px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
   font-size: 13px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -150,354 +346,210 @@ button {
     background-color var(--transition),
     border-color var(--transition),
     color var(--transition),
-    box-shadow var(--transition),
-    filter var(--transition),
-    transform var(--transition);
+    box-shadow var(--transition);
 }
 
+/* Primary: solid uniform blue, no gradient */
 .btn-primary {
-  background: var(--gradient-primary);
-  background-clip: padding-box;
-  color: var(--text-on-accent);
-  border: none;
-  box-shadow:
-    inset 0 0 0 1px rgba(139, 92, 246, 0.4),
-    0 1px 2px rgba(0, 0, 0, 0.25);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #ffffff;
+  height: 34px;
+  padding: 0 14px;
 }
 .btn-primary:hover {
-  filter: brightness(1.08);
-  transform: translateY(-1px);
-  box-shadow:
-    inset 0 0 0 1px rgba(139, 92, 246, 0.5),
-    0 4px 14px rgba(76, 125, 255, 0.3);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .btn-primary:active {
-  transform: translateY(0);
-  filter: brightness(0.97);
+  background: var(--accent-pressed);
+  border-color: var(--accent-pressed);
 }
 
-.btn-ghost {
-  background: transparent;
-  color: var(--text-secondary);
-  border-color: var(--border);
-}
-.btn-ghost:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-}
-
-.btn-full {
-  width: 100%;
-}
-
-/* ============================================================
-   App layout
-   ============================================================ */
-.app {
-  display: flex;
-  height: 100vh;
-  overflow: hidden;
-  background: var(--bg-base);
-}
-
-/* ============================================================
-   Sidebar
-   ============================================================ */
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  width: var(--sidebar-width);
-  min-width: var(--sidebar-width);
-  height: 100%;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border);
-}
-
-.sidebar-header {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 16px 16px 12px;
-}
-
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.logo-mark {
-  display: block;
-  flex-shrink: 0;
-  filter: drop-shadow(0 2px 6px rgba(91, 141, 239, 0.35));
-}
-
-.brand {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: var(--text-primary);
-}
-
-.sidebar-nav {
-  flex: 1;
-  overflow-y: auto;
-  padding: 4px 12px 12px;
-}
-
-.nav-section + .nav-section {
-  margin-top: 24px;
-}
-
-.nav-label {
-  margin: 0 0 8px;
-  padding: 0 4px;
-  font-size: 10.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  color: var(--text-tertiary);
-}
-
-.nav-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 16px 12px;
-  text-align: center;
+/* Secondary: dark surface + hairline border */
+.btn-secondary {
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--bg-elevated);
-}
-
-.nav-card-icon {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.nav-card-message {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 600;
   color: var(--text-secondary);
 }
-
-.nav-card-hint {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--text-tertiary);
+.btn-secondary:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
-.sidebar-footer {
+/* ============================================================
+   Connection filters (spec §Filtros de conexiones)
+   ============================================================ */
+.filter-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
+  gap: 12px;
+  margin-top: 16px;
 }
 
-.version {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  padding-left: 4px;
-}
-
-.icon-btn {
+.pill-active {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #ffffff;
+  color: #0d0e10;
+  font-size: 11px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.pill-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
   border: none;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
   transition:
     background-color var(--transition),
     color var(--transition);
 }
-.icon-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-secondary);
+.pill-ghost:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 /* ============================================================
-   Main area + tab strip
+   Recents row (spec §Sección de elementos recientes)
    ============================================================ */
-.main-area {
-  flex: 1;
-  min-width: 0;
+.recents-row {
   display: flex;
-  flex-direction: column;
-  background: var(--bg-base);
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 
-.tab-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.tab {
+.recent-card {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 16px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  font-size: 12.5px;
+  height: 28px;
+  max-width: 240px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 500;
-  color: var(--text-tertiary);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--transition),
     border-color var(--transition),
-    color var(--transition),
-    box-shadow var(--transition);
+    color var(--transition);
 }
-
-.tab:hover {
-  color: var(--text-secondary);
-  background: var(--bg-hover);
-}
-
-.tab-active {
+.recent-card:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--bg-elevated);
-  border-color: var(--border);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  cursor: default;
 }
 
-.tab-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 8px rgba(91, 141, 239, 0.7);
-}
-
-.tab-new {
-  padding: 6px;
-  border: none;
-  border-radius: 999px;
-  color: var(--text-tertiary);
-}
-.tab-new:hover {
-  color: var(--text-secondary);
-  background: var(--bg-hover);
-}
-
-/* ============================================================
-   Welcome state (main area)
-   ============================================================ */
-.welcome {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 32px;
-  text-align: center;
-}
-
-.welcome-icon {
+.recent-card-icon {
   display: grid;
   place-items: center;
-  width: 80px;
-  height: 80px;
-  border-radius: var(--radius-card);
-  color: var(--accent);
-  background: linear-gradient(
-    135deg,
-    rgba(76, 125, 255, 0.16),
-    rgba(139, 92, 246, 0.16)
-  );
-  border: 1px solid rgba(91, 141, 239, 0.3);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  margin-bottom: 4px;
+  flex-shrink: 0;
+  color: inherit;
+}
+.recent-card-icon--table {
+  color: var(--green);
 }
 
-.welcome-title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-}
-
-.welcome-text {
-  margin: 0;
-  max-width: 430px;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-
-.engine-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.engine-chip {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-tertiary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  padding: 4px 10px;
-}
-
-.welcome-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
+.recent-card-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ============================================================
-   Responsive guardrails (small windows, e.g. 900x600)
+   Connection cards grid (spec §14)
    ============================================================ */
-@media (max-width: 1000px) {
-  .welcome {
-    padding: 24px 20px;
-  }
-  .welcome-title {
-    font-size: 21px;
-  }
-  .welcome-text {
-    max-width: 380px;
-    font-size: 13.5px;
-  }
+.connections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
 }
-@media (max-height: 700px) {
-  .welcome-icon {
-    width: 64px;
-    height: 64px;
-  }
-  .welcome {
-    gap: 12px;
-  }
+
+.connection-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--transition),
+    border-color var(--transition);
+}
+.connection-card:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.engine-tile {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
+}
+
+/* Engine colors (spec §Tarjetas de conexiones):
+   MySQL orange, SQLite light blue, MariaDB teal-green */
+.engine-mysql {
+  background: rgba(240, 150, 63, 0.14);
+  color: #f0963f;
+}
+.engine-sqlite {
+  background: rgba(96, 165, 250, 0.14);
+  color: #60a5fa;
+}
+.engine-mariadb {
+  background: rgba(45, 183, 161, 0.14);
+  color: #2db7a1;
+}
+
+.connection-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.connection-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
