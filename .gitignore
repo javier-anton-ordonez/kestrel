@@ -1,0 +1,13 @@
+# Rust / Cargo
+/target
+
+# Entorno
+.env
+.env.*
+!.env.example
+
+# Sistema / IDE
+.DS_Store
+*.log
+.idea/
+.vscode/

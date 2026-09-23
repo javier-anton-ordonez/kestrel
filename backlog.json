@@ -1,0 +1,218 @@
+{
+  "_meta": {
+    "proyecto": "Kestrel",
+    "note": "Tracker unico del proyecto. Fuente de verdad del trabajo. Puede cambiarse el 'estado' de una tarea, pero quien describe/redacta la tarea es el pm. Mantener SIEMPRE actualizado (estado, fechas y commit al terminar cada tarea).",
+    "reglas": {
+      "estados": ["Todo", "Doing", "Review", "Done"],
+      "prioridades": ["P0", "P1", "P2"],
+      "flujo": "Todo -> Doing (desarrollador) -> Review (reviewer) -> Done (tester verifica criterios antes de Done)",
+      "fechas": "ISO 8601 (YYYY-MM-DD). 'commit' se rellena con el hash del commit/push que cierra la tarea.",
+      "prefix": "KES-N"
+    }
+  },
+  "tareas": [
+    {
+      "id": "KES-1",
+      "nombre": "Bootstrap del proyecto (Tauri 2 + Svelte + rename a Kestrel)",
+      "descripcion": "Montar el esqueleto: renombrar el paquete Rust de 'dbvisualizer' a 'kestrel', integrar Tauri 2 con frontend Svelte (TypeScript), ventana basica con sidebar + area principal, y toolchain verde (build/run/test/clippy/fmt). La carpeta del repo se mantiene como este por ahora (renombrar carpeta es opcional y decision del usuario).",
+      "estado": "Todo",
+      "prioridad": "P0",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "cargo build y cargo run abren la ventana Tauri",
+        "cargo test, cargo clippy -D warnings y cargo fmt --check pasan",
+        "El frontend Svelte muestra un layout basico (sidebar + area principal)",
+        "El paquete Rust esta renombrado a kestrel"
+      ]
+    },
+    {
+      "id": "KES-2",
+      "nombre": "Spike conectores v1 (SQLite, MySQL/MariaDB, Redis) + capa de abstraccion",
+      "descripcion": "Elegir crates de acceso (candidatos: rusqlite/sqlx para SQLite, mysql_async/mysql para MySQL/MariaDB, redis-rs para Redis) y definir una trait 'Connector' comun (listar tablas/keys, metadata, ejecutar query). Prueba de concepto: conectar a cada motor y listar tablas/keys. Registrar crate + rational en docs/ (ADR).",
+      "estado": "Todo",
+      "prioridad": "P0",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Conectar a SQLite (archivo local), MariaDB/MySQL local y Redis",
+        "Listar tablas (motores SQL) y keys (Redis)",
+        "trait Connector definida con operaciones minimas",
+        "Decision de crates registrada en docs/ (ADR)"
+      ]
+    },
+    {
+      "id": "KES-3",
+      "nombre": "Gestion de conexiones y config local",
+      "descripcion": "Formulario para crear/editar/eliminar conexiones (host, puerto, usuario, contrasena, BD), test de conexion al guardar, persistencia en config local (JSON). SIN cifrado en v1: la seguridad de credenciales queda para KES-13 (decision del usuario 2026-09-23).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Crear/editar/eliminar conexion desde la UI",
+        "Se guarda en disco y persiste entre lanzamientos",
+        "Test de conexion con feedback de error claro"
+      ]
+    },
+    {
+      "id": "KES-4",
+      "nombre": "Explorador de esquema (SQL)",
+      "descripcion": "Arbol de esquemas/tablas/vistas para motores SQL mostrando columnas (nombre, tipo, nullable), claves primarias/foraneas e indices. Refresh manual. La vista especial de Redis se gestiona en KES-11.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Navegar arbol esquema -> tabla -> columnas",
+        "Ver PK/FK/indices por tabla",
+        "Refrescar tras cambios",
+        "Funcional en SQLite y MySQL/MariaDB"
+      ]
+    },
+    {
+      "id": "KES-5",
+      "nombre": "Data grid virtualizado",
+      "descripcion": "Grilla de filas con virtualizacion que soporte >100k filas, ordenacion por columna, filtro y paginacion sin bloquear la UI (ejecucion async en backend Rust).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Abrir tabla con >100k filas sin colgar la UI",
+        "Ordenar/filtrar/paginar resultados",
+        "Scroll fluido (virtualizacion)",
+        "Ejecucion en backend que no bloquea el hilo principal"
+      ]
+    },
+    {
+      "id": "KES-6",
+      "nombre": "Edicion de datos (insert/update/delete)",
+      "descripcion": "Editar celdas desde el grid (UPDATE), insertar y borrar filas, mostrando errores del motor (p.ej. violacion de PK/FK) en la UI.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Editar celda -> UPDATE",
+        "Insertar y borrar filas",
+        "Errores de motor visibles y claros",
+        "Cambios reflejados en el grid"
+      ]
+    },
+    {
+      "id": "KES-7",
+      "nombre": "SQL editor",
+      "descripcion": "Editor SQL con resaltado de sintaxis, ejecutar query (multiples resultados), mostrar resultados en el grid, y autocompletado de tablas/columnas segun la BD conectada.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Ejecutar SELECT/DDL/DML",
+        "Ver resultados y errores",
+        "Autocompletado basico de tablas/columnas",
+        "Resultados multi-set separados"
+      ]
+    },
+    {
+      "id": "KES-8",
+      "nombre": "Historial de queries",
+      "descripcion": "Historial por conexion de las queries ejecutadas, re-ejecutable con un clic, persistente entre sesiones.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Se guarda el historial de queries",
+        "Re-ejecutar desde el historial con un clic",
+        "Persistencia entre sesiones"
+      ]
+    },
+    {
+      "id": "KES-9",
+      "nombre": "Queries guardadas + carpetas",
+      "descripcion": "Guardar queries con nombre, organizarlas en carpetas/colecciones, abrirlas y ejecutarlas. Persistencia local.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Crear/guardar/renombrar/eliminar query guardada",
+        "Crear carpetas y mover/agrupar queries",
+        "Persistencia local"
+      ]
+    },
+    {
+      "id": "KES-10",
+      "nombre": "Import/Export CSV/JSON",
+      "descripcion": "Exportar resultados o tablas a CSV/JSON y importar CSV/JSON a una tabla con mapeo basico de columnas.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Exportar resultado/tabla a CSV y JSON",
+        "Importar CSV/JSON a una tabla",
+        "Feedback de filas importadas y errores"
+      ]
+    },
+    {
+      "id": "KES-11",
+      "nombre": "Redis browser y CLI",
+      "descripcion": "Vista especial para Redis: listar y buscar keys, inspeccionar valores segun tipo (string/hash/list/set/zset), editar keys y CLI para ejecutar comandos redis arbitrarios.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Listar y buscar keys",
+        "Ver y editar valores segun tipo",
+        "Ejecutar comandos arbitrarios desde un CLI",
+        "Refrescar la vista"
+      ]
+    },
+    {
+      "id": "KES-12",
+      "nombre": "Python 'serverless' (subproceso python3)",
+      "descripcion": "Editor integrado para scripts Python que se ejecutan como subproceso 'python3' con acceso a las conexiones definidas (DSN/credenciales vía env), consola de salida y errores. Permite consultas programadas sin levantar un servicio.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Ejecutar script -> salida en consola",
+        "Errores de proceso visibles",
+        "API minima de Python para consultar las BDs configuradas",
+        "La UI no se bloquea durante la ejecucion"
+      ]
+    },
+    {
+      "id": "KES-13",
+      "nombre": "(Futuro) Cifrado de credenciales",
+      "descripcion": "Pospuesto por decision del usuario (2026-09-23). Implementar almacenamiento seguro de credenciales (keychain del SO o archivo cifrado con contrasena maestra) ANTES de cualquier distribucion publica. Mientras tanto las contrasenas se guardan en claro en el config local.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Las contrasenas no se guardan en claro (keychain o archivo cifrado)",
+        "Flujo de desbloqueo claro para el usuario",
+        "Migracion desde el config en claro si procede"
+      ]
+    }
+  ]
+}

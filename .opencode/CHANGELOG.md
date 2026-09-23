@@ -1,0 +1,20 @@
+# Harness changelog
+
+Record of changes to AGENTS.md, `.opencode/agents/*` and harness config. Maintained by the `meta` agent.
+
+## 2026-09-23 — v2: tracker migration BACKLOG.md → backlog.json
+
+- **BACKLOG.md deleted** and replaced by `backlog.json` at repo root (JSON tracker, Spanish fields, `_meta` block with schema rules). Single source of truth for work.
+- Ticket prefix `DBV-N` → `KES-N`. Task fields: `id`, `nombre`, `descripcion`, `estado`, `prioridad`, `fecha_inicio`, `fecha_fin`, `commit`, `criterios_aceptacion`. States `Todo`/`Doing`/`Review`/`Done`; `pm` owns creating entries and writing descriptions/acceptance criteria; any agent may change `estado`; the executor fills dates and `commit`.
+- AGENTS.md and all agent prompts (pm, desarrollador, tester, reviewer, git-manager, meta) updated to reference `backlog.json`/`KES-N`, including branch convention `feat/kes-N-...` and commit examples.
+- Also synced: AGENTS.md §Stack to ADR-001 (Tauri 2 + Svelte; DB v1 = SQLite/MySQL/MariaDB/Redis; Python as external `python3`; SO v1 Linux) and product name `dbvisualizer` → **Kestrel** across agent prompts.
+- Why: user decision 2026-09-23 — move the tracker to structured JSON (machine-mergeable, per-task dates and commit hashes) as the project grows.
+
+## 2026-09-23 — v1: harness creation (copied & adapted from Emprende)
+
+- Harness copied from the Emprende project and adapted for **dbvisualizer**, a Rust application to visualize, query and manage databases (inspired by https://www.dbpro.app/).
+- **No external issue tracker**: no tracker-manager agent, no tracker permission rules, no tracker mentions anywhere. Work tracking lives in the repo: `BACKLOG.md` is the single source of truth (tickets `DBV-N` with explicit acceptance criteria), owned by `pm`.
+- Agents created: `pm` (primary, owner of BACKLOG.md), `desarrollador`, `tester`, `reviewer`, `git-manager` and `meta` (harness maintainer). V2 permission frontmatter kept from the Emprende harness — known-good patterns: `effect: ask` (not `deny`) for `shell`/`read` fallbacks; `edit: deny` + read-only shell allows for `reviewer`/`git-manager`; diagnostic shell allows for `meta`.
+- **Rust + databases specific**: toolchain baseline `cargo build` / `cargo run` / `cargo test` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo fmt --check`; DB crate context (`sqlx`, `tokio-postgres`, `rusqlite`, `mysql*`) with decisions recorded in `docs/`; UI approach undecided (Tauri vs egui vs web) per `IDEAS.md`.
+- **Git remote: not configured yet** (user to decide); `git-manager` works locally and hands GitHub issue triage to `pm` for `BACKLOG.md` once a remote exists.
+- Auto-maintenance: mode `propose` (meta asks approval before editing); `meta` is the only agent authorized to edit the harness.
