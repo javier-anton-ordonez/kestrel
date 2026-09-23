@@ -222,11 +222,15 @@
       "id": "KES-14",
       "nombre": "Home screen + design system estilo DBPro (spec docs/Descripción general.md)",
       "descripcion": "REABIERTA (2026-09-23): el usuario aporto la spec canonica 'Descripción general.md' (raiz del repo, ver tambien docs/) con la estetica exacta de DBPro: paleta carbon por niveles (sin negro puro), azul de accion SOLIDO #2868F6 SIN degradados azul/violeta, bordes de 1px casi invisibles, radios 5/7/9/12, tipografia sistema + mono, iconos lineales 14-16px stroke 1.5, y home screen con reticula sutil 48px, logo cuadrado redondeado (degradado gris oscuro + simbolo blanco 'K' propio), etiqueta de version, buscador ancho con placeholder 'Search connections, pins, and recents...' + pill Ctrl K (inoperativo), seccion Recents con tarjetas compactas de ejemplo, seccion Saved Connections con botones Import/Export (secundario) y New (azul solido) + filtros All/New folder, y tarjetas de conexion de ejemplo (icono motor + nombre + 'motor • host'). El anterior intento (gradiente azul/violeta, sidebar + welcome) NO coincide con la spec: sustituir por la home de la spec. Sin IA. Sin emojis, sin webfonts, sin assets externos (offline). NO tocar README ni estructura de tickets (pm).",
-      "estado": "Doing",
+      "estado": "Review",
       "prioridad": "P0",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-09-23",
+      "fecha_fin": "2026-09-23",
+      "commit": {
+        "hash": "897a265",
+        "mensaje": "KES-14: rework home screen + design system per canonical DBPro spec (solid blue tokens, 48px grid, logo tile, command search, Recents, Saved Connections)",
+        "fecha": "2026-09-23"
+      },
       "criterios_aceptacion": [
         "Tokens de diseno en app.css segun la spec (seccion 21): bg #101114, topbar #0D0E10, sidebar #151619, surface #1D1E22, elevated #202125, hover #25262B, selected #292A30; bordes #2A2C31/#34363C; texto #E8E9EC/#A4A7AE/#73767F/#4E5158; acento azul SOLIDO #2868F6 (hover #3978FF, pressed #1E55D1); green #25C98A; success #19B86B; error #E34B52; warning #D9A441; radios 5/7/9/12px",
         "Home screen segun spec: fondo con reticula sutil 48px (rgba 0.025-0.035), logo cuadrado redondeado con degradado gris oscuro + simbolo geometico blanco 'K' (propio), etiqueta 'Version 0.1.0', buscador ancho con lupa + placeholder 'Search connections, pins, and recents...' + indicador Ctrl K (no funcional aun)",
