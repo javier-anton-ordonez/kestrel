@@ -66,5 +66,6 @@ Any GitHub→backlog intake (only if a remote is configured later) is unidirecti
 ### V2 permission gotchas (from the Emprende harness, still relevant)
 
 - **`effect: deny` on `shell` (or `read`) breaks subagent spawning** with the misleading error `OpenCode's free tier can only be used from within OpenCode`. Use `effect: ask` instead of `deny` for `shell`/`read` in a subagent's frontmatter. `deny` on `edit`/`execute`/`subagent` is fine.
+- **Agent frontmatter `description:` values containing `: ` (colon+space) must be quoted** — YAML parses them as a mapping and the agent fails to register (it stays invisible/spawn-blocked even though the file exists). Quote the value: `description: "..."`.
 - **MCP tools are reached through the `execute` runtime** in V2 (Code Mode catalog, e.g. `tools["<server>"]["<tool>"]`). An agent that must use an MCP server needs `execute: allow` — `execute: deny` removes the channel to MCP tools.
 - **The background service caches the tool catalog at startup.** After auth/config changes (e.g. `/connect`, `/mcps`), restart it (`opencode service restart` or `/service restart` in the TUI) so sessions/subagents see fresh MCP tools. `opencode run --standalone` spawns a fresh server and is a reliable way to test.

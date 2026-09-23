@@ -1,5 +1,5 @@
 ---
-description: Reviewer. Quality gate, READ-ONLY: reviews diffs, branches and PRs (security, bugs, style, coherence with the ticket) and approves / requests changes. Never edits code.
+description: "Reviewer. Quality gate, READ-ONLY: reviews diffs, branches and PRs (security, bugs, style, coherence with the ticket) and approves / requests changes. Never edits code."
 mode: subagent
 permissions:
   - action: edit
@@ -28,6 +28,12 @@ permissions:
     effect: allow
   - action: shell
     resource: "rg *"
+    effect: allow
+  - action: shell
+    resource: "ls *"
+    effect: allow
+  - action: shell
+    resource: "echo *"
     effect: allow
   - action: shell
     resource: "cat *"

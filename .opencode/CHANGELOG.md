@@ -2,6 +2,13 @@
 
 Record of changes to AGENTS.md, `.opencode/agents/*` and harness config. Maintained by the `meta` agent.
 
+## 2026-09-23 — v3: agent frontmatter YAML fix + `ls`/`echo`/`cat` permissions
+
+- **Frontmatter YAML fix (registration bug)**: `description:` values containing `: ` (colon+space) in `desarrollador.md` and `reviewer.md` were parsed by YAML as mappings, so both agents failed to register and were not spawnable subagents despite the files existing. Both values are now double-quoted; verified all 6 agent frontmatters parse with `yaml.safe_load`.
+- **Permissions**: per user request, all 6 agents (pm, desarrollador, tester, reviewer, git-manager, meta) were granted `shell` allow rules for exactly `ls`, `echo`, `cat` (reviewer already had `cat`, meta already had `ls`/`cat` — only the missing ones were added). Existing permission structures kept intact: reviewer/git-manager stay read-only (`edit: deny`), `shell`/`read` fallbacks remain `ask` (never `deny` — per the known-good V2 patterns).
+- **AGENTS.md**: added a bullet under "V2 permission gotchas" documenting the YAML `: ` quoting rule to prevent regression.
+- **Why**: (a) fixing registration makes `desarrollador` and `reviewer` actually runnable as subagents; (b) the user asked to let every agent use the basic inspection commands `ls`/`echo`/`cat` without permission prompts.
+
 ## 2026-09-23 — v2: tracker migration BACKLOG.md → backlog.json
 
 - **BACKLOG.md deleted** and replaced by `backlog.json` at repo root (JSON tracker, Spanish fields, `_meta` block with schema rules). Single source of truth for work.

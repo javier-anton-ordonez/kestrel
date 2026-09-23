@@ -12,6 +12,9 @@ permissions:
     resource: "ls *"
     effect: allow
   - action: shell
+    resource: "echo *"
+    effect: allow
+  - action: shell
     resource: "find *"
     effect: allow
   - action: shell

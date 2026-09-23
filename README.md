@@ -31,6 +31,10 @@ npm run check               # svelte-check
 npm run tauri dev           # ventana Tauri en dev (vite + app)
 ```
 
+> **Desarrollo vs. producción (importante):** `npm run tauri dev` arranca el servidor de desarrollo de Vite (`http://localhost:1420`) y abre la ventana. Ese `localhost` es **solo de desarrollo** y corre en tu máquina. La app final es **un monolito offline**: `npm run tauri build` empaqueta el frontend dentro del binario (se sirve vía protocolo local `tauri://`, sin servidor ni internet); el resultado está en `src-tauri/target/release/bundle/`.
+>
+> Si abres la ventana *en modo dev* sin el servidor de Vite (p. ej. ejecutando el binario de debug directamente), verás un error de conexión a `localhost:1420` — es el comportamiento esperado de Tauri en desarrollo. Para eso ejecuta siempre `npm run tauri dev`.
+
 > El paquete Rust vive en `src-tauri/` (nombre `kestrel`), el frontend Svelte
 > en la raíz del repo (`src/`, Vite). `Cargo.toml` en la raíz es el workspace.
 

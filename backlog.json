@@ -217,6 +217,25 @@
         "Flujo de desbloqueo claro para el usuario",
         "Migracion desde el config en claro si procede"
       ]
+    },
+    {
+      "id": "KES-14",
+      "nombre": "Shell UI — estetica y diseno tipo DBPro",
+      "descripcion": "Rediseno de la shell producida en KES-1 siguiendo la estetica de DBPro (www.dbpro.app): tema oscuro de calidad con tokens de diseno (paleta base azulada, acento azul/violeta con gradiente en acciones primarias, bordes sutiles, radios), tipografia de sistema + mono para SQL/datos, layout con sidebar de conexiones, tab strip superior y main area centrado. Empty states pulidos con iconos SVG vectoriales (sustituir el emoji). Logotipo vectorial propio. NO tocar README ni docs (los gestiona el pm).",
+      "estado": "Todo",
+      "prioridad": "P0",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Tema oscuro con tokens de diseno (fondos, superficies, bordes, texto, acento azul/violeta con gradiente en acciones primarias)",
+        "Layout coherente: sidebar izquierda (conexiones + queries guardadas + boton New Connection), tab strip superior, main area centrado",
+        "Empty states con iconos SVG vectoriales (sin emojis) y CTA claros",
+        "Tipografia mono para SQL/datos; densidad propia de app de escritorio",
+        "La app funciona offline: sin webfonts ni peticiones externas",
+        "cargo build/test/clippy -D warnings/fmt y npm run build + tsc pasan",
+        "La ventana se ve bien a 1280x800 y a 900x600 sin roturas"
+      ]
     }
   ]
 }

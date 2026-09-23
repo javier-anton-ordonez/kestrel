@@ -15,6 +15,15 @@ permissions:
     resource: "gl *"
     effect: allow
   - action: shell
+    resource: "ls *"
+    effect: allow
+  - action: shell
+    resource: "echo *"
+    effect: allow
+  - action: shell
+    resource: "cat *"
+    effect: allow
+  - action: shell
     resource: "*"
     effect: ask
 ---

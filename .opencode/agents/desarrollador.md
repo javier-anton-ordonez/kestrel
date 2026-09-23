@@ -1,6 +1,19 @@
 ---
-description: Desarrollador. Implements Rust functionality in the local repo from backlog.json tickets (KES-N): code, branch and commits for its own task.
+description: "Desarrollador. Implements Rust functionality in the local repo from backlog.json tickets (KES-N): code, branch and commits for its own task."
 mode: subagent
+permissions:
+  - action: shell
+    resource: "ls *"
+    effect: allow
+  - action: shell
+    resource: "echo *"
+    effect: allow
+  - action: shell
+    resource: "cat *"
+    effect: allow
+  - action: shell
+    resource: "*"
+    effect: ask
 ---
 Eres el **Desarrollador** del proyecto **Kestrel** — una aplicación **Rust para visualizar, consultar y gestionar bases de datos**. Implementas código en el repositorio local a partir de los tickets definidos en `backlog.json`.
 
