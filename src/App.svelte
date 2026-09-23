@@ -1,7 +1,15 @@
 <script lang="ts">
-  /* KES-14 rework: DB Pro canonical home screen (spec "Descripción general.md").
-     Visual-only: logo tile, version label, command search, Recents,
-     Saved Connections + sample connection cards. No logic wired yet. */
+  /* KES-14 home screen (DB Pro aesthetic) + KES-3 real connection data.
+     App.svelte only composes: ConnectionForm / ConnectionCard / ConfirmDialog
+     live under src/lib/components/ and talk to the Rust config module via
+     the typed wrappers in src/lib/api.ts. The topbar strip (brand + gear) is
+     shared with KES-12 — not modified here. */
+  import { onMount } from "svelte";
+  import ConnectionCard from "./lib/components/ConnectionCard.svelte";
+  import ConnectionForm from "./lib/components/ConnectionForm.svelte";
+  import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
+  import { deleteConnection, describeInvokeError, listConnections } from "./lib/api";
+  import type { ConnectionEntry } from "./lib/types";
 
   interface RecentItem {
     label: string;
@@ -16,20 +24,71 @@
     { label: "skills", kind: "table" },
   ];
 
-  interface ConnectionSpec {
-    name: string;
-    engine: "mysql" | "sqlite" | "mariadb";
-    host: string;
+  const version = "Version 0.1.0";
+
+  let connections = $state<ConnectionEntry[]>([]);
+  let loading = $state(true);
+  let backendError = $state<string | null>(null);
+  let formOpen = $state(false);
+  let editing = $state<ConnectionEntry | null>(null);
+  let deleting = $state<ConnectionEntry | null>(null);
+  let deletingBusy = $state(false);
+  let deleteError = $state<string | null>(null);
+
+  async function loadConnections() {
+    loading = true;
+    try {
+      connections = await listConnections();
+      backendError = null;
+    } catch (err) {
+      connections = [];
+      backendError = describeInvokeError(err);
+    } finally {
+      loading = false;
+    }
   }
 
-  const connections: ConnectionSpec[] = [
-    { name: "Emprende", engine: "mysql", host: "localhost" },
-    { name: "sqlite3", engine: "sqlite", host: "/home/javier/..." },
-    { name: "Botarium", engine: "mariadb", host: "localhost" },
-    { name: "Demo Database", engine: "sqlite", host: "localhost" },
-  ];
+  onMount(loadConnections);
 
-  const version = "Version 0.1.0";
+  function openCreate() {
+    editing = null;
+    formOpen = true;
+  }
+
+  function openEdit(conn: ConnectionEntry) {
+    editing = conn;
+    formOpen = true;
+  }
+
+  function closeForm() {
+    formOpen = false;
+    editing = null;
+  }
+
+  async function onSaved() {
+    closeForm();
+    await loadConnections();
+  }
+
+  function cancelDelete() {
+    deleting = null;
+    deleteError = null;
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    deletingBusy = true;
+    deleteError = null;
+    try {
+      await deleteConnection(deleting.id);
+      deleting = null;
+      await loadConnections();
+    } catch (err) {
+      deleteError = describeInvokeError(err);
+    } finally {
+      deletingBusy = false;
+    }
+  }
 </script>
 
 {#snippet iconSearch()}
@@ -170,7 +229,7 @@
 {/snippet}
 
 <div class="home">
-  <!-- Thin app title bar (--bg-topbar; native menu skipped per KES-14) -->
+  <!-- Thin app title bar (--bg-topbar; shared with KES-12 — DO NOT modify) -->
   <header class="topbar">
     <span class="topbar-brand">Kestrel</span>
     <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
@@ -241,7 +300,7 @@
         </div>
       </section>
 
-      <!-- Saved Connections -->
+      <!-- Saved Connections (KES-3: real data from the local config) -->
       <section class="home-section">
         <div class="section-header">
           <h2 class="section-title">Saved Connections</h2>
@@ -250,7 +309,7 @@
               Import / Export
               {@render iconChevron()}
             </button>
-            <button class="btn btn-primary" type="button">
+            <button class="btn btn-primary" type="button" onclick={openCreate}>
               {@render iconPlus()}
               New
             </button>
@@ -265,22 +324,103 @@
           </button>
         </div>
 
-        <div class="connections-grid">
-          {#each connections as conn (conn.name)}
-            <button class="connection-card" type="button">
-              <span class="engine-tile engine-{conn.engine}">
-                {@render iconCylinder()}
-              </span>
-              <span class="connection-info">
-                <span class="connection-name">{conn.name}</span>
-                <span class="connection-meta"
-                  >{conn.engine} &bull; {conn.host}</span
-                >
-              </span>
+        {#if backendError}
+          <p class="backend-error" role="alert">
+            Backend unavailable — run inside the Tauri app.
+            <span class="backend-error-detail">({backendError})</span>
+          </p>
+        {/if}
+
+        {#if loading}
+          <p class="grid-note" aria-live="polite">
+            <span class="spinner" aria-hidden="true"></span>
+            Loading connections…
+          </p>
+        {:else if connections.length === 0}
+          <div class="empty-state">
+            <p class="empty-title">No saved connections</p>
+            <p class="empty-copy">Save your first connection to start exploring databases.</p>
+            <button class="btn btn-primary" type="button" onclick={openCreate}>
+              {@render iconPlus()}
+              New connection
             </button>
-          {/each}
-        </div>
+          </div>
+        {:else}
+          <div class="connections-grid">
+            {#each connections as conn (conn.id)}
+              <ConnectionCard
+                connection={conn}
+                onEdit={openEdit}
+                onDelete={(del) => {
+                  deleting = del;
+                  deleteError = null;
+                }}
+              />
+            {/each}
+          </div>
+        {/if}
       </section>
     </main>
   </div>
 </div>
+
+{#if formOpen}
+  <ConnectionForm initial={editing} onClose={closeForm} onSaved={onSaved} />
+{/if}
+
+{#if deleting}
+  <ConfirmDialog
+    connection={deleting}
+    error={deleteError}
+    busy={deletingBusy}
+    onCancel={cancelDelete}
+    onConfirm={confirmDelete}
+  />
+{/if}
+
+<style>
+  .backend-error {
+    margin: 16px 0 0;
+    padding: 10px 12px;
+    font-size: 12px;
+    color: var(--warning);
+    background: rgba(217, 164, 65, 0.08);
+    border: 1px solid rgba(217, 164, 65, 0.25);
+    border-radius: var(--radius-md);
+  }
+  .backend-error-detail {
+    color: var(--text-muted);
+  }
+
+  .grid-note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 24px 0 0;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    margin-top: 16px;
+    padding: 36px 16px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-card);
+    text-align: center;
+  }
+  .empty-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .empty-copy {
+    margin: 0 0 14px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+</style>

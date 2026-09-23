@@ -378,6 +378,32 @@ button {
   color: var(--text-primary);
 }
 
+/* Destructive (KES-3 delete confirm; spec §18: red only on the action) */
+.btn-danger {
+  background: var(--error);
+  border: 1px solid var(--error);
+  color: #ffffff;
+}
+.btn-danger:hover {
+  background: #d84148;
+  border-color: #d84148;
+}
+.btn-danger:active {
+  background: #c23a41;
+  border-color: #c23a41;
+}
+
+/* Text button (small inline actions: Cancel etc.) */
+.btn-ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+}
+.btn-ghost:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 /* ============================================================
    Connection filters (spec §Filtros de conexiones)
    ============================================================ */
@@ -527,6 +553,10 @@ button {
   background: rgba(45, 183, 161, 0.14);
   color: #2db7a1;
 }
+.engine-redis {
+  background: rgba(220, 55, 45, 0.14);
+  color: #dc372d;
+}
 
 .connection-info {
   display: flex;
@@ -551,5 +581,111 @@ button {
   font-family: var(--font-code);
   font-size: 11px;
   font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* ============================================================
+   Form fields & test status (KES-3 connection form/cards)
+   ============================================================ */
+.field-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+
+.field-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  transition:
+    border-color var(--transition),
+    box-shadow var(--transition);
+}
+.field-input::placeholder {
+  color: var(--text-disabled);
+}
+.field-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.field-input--mono {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+.field-input--mono::placeholder {
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+/* Inline test/status feedback (form + card) */
+.test-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.test-status--ok {
+  color: var(--success);
+}
+.test-status--err {
+  color: var(--error);
+}
+.test-status--idle {
+  color: var(--text-muted);
+}
+
+.spinner {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: kestrel-spin 0.7s linear infinite;
+}
+@keyframes kestrel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.icon-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--transition),
+    color var(--transition);
+}
+.icon-btn-sm:hover {
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+.icon-btn-sm:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.icon-btn-sm:disabled:hover {
+  background: transparent;
   color: var(--text-muted);
 }
