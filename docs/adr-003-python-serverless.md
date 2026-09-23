@@ -1,0 +1,154 @@
+# ADR-003 — Runner Python "serverless" (subproceso `python3`) (KES-12)
+
+- **Fecha:** 2026-09-23
+- **Estado:** Propuesto (pendiente de revisión en KES-12)
+- **Decisor:** desarrollador (validado por reviewer/tester en KES-12)
+- **Relacionado:** [ADR-001](./adr-001-stack.md) §5 (Python "serverless" por subproceso externo), [ADR-002](./adr-002-connectors.md) (conectores v1), KES-3 (contrato `connections.json`), KES-13 (cifrado pendiente)
+
+## Contexto
+
+Kestrel debe permitir ejecutar scripts Python desde la UI sin levantar ningún
+servicio: el script corre como subproceso `python3` del proceso Tauri, con
+acceso a las conexiones configuradas en la app (DSN/credenciales vía env) y su
+salida/errores visibles en una consola en tiempo real. El contrato de config
+está fijado por el pm en KES-3: `~/.config/kestrel/connections.json` con forma
+`{"version":1,"connections":[{"id","name","engine":"sqlite|mysql|mariadb|redis","host","port","username","password","database","path"}]}` (consumidores leen este fichero o reciben el DSN por env — este runner hace ambas cosas: fija `KESTREL_CONFIG` al fichero y el helper Python lo lee).
+
+Requisitos del ticket: la UI **nunca** se bloquea durante la ejecución, la
+salida se transmite en tiempo real, hay stop/kill del proceso, guardia contra
+salida desbocada, y una API Python mínima (`kestrel.connections()`,
+`kestrel.sqlite()`, `kestrel.mysql()`, `kestrel.redis()`). Sin IA.
+
+## Decisiones
+
+### 1. Subproceso `python3` externo, stdlib en Python donde sea posible
+
+- El runner lanza `python3 -u <script>` (flag `-u` → stdout sin buffering, la
+  consola recibe las líneas al instante).
+- `python3` se localiza en el `PATH` del proceso Tauri (`find_python3`). Si no
+  existe, el comando falla con un error claro en la UI: *"no se encontró
+  'python3' en el PATH…"*.
+- El script y el helper `kestrel.py` se escriben en un directorio temporal
+  (`kestrel-py-<pid>-<nanos>-<n>`) y se borran (best-effort) al terminar.
+- `kestrel.py` se **embebe en el binario** (`include_str!`) y se escribe en el
+  directorio temporal: el `PYTHONPATH` apunta ahí, así el helper viaja con la
+  app (vale en dev y empaquetado) y el usuario solo hace `import kestrel`.
+
+### 2. Contrato de entorno del subproceso (DSN/credenciales vía env)
+
+| Variable | Contenido |
+|---|---|
+| `KESTREL_CONFIG` | Ruta al config de conexiones (por defecto `~/.config/kestrel/connections.json`; el runner permite override por env al lanzar la app) |
+| `PYTHONPATH` | Directorio temporal con el helper `kestrel.py` |
+
+El helper no recibe credenciales por argumento: las lee del config (env →
+fichero). Las credenciales viajan en claro en el config en v1 (decisión del
+usuario, KES-13 pendiente) — anotado en la docstring del helper.
+
+### 3. Modelo de hilos: la UI nunca se bloquea
+
+- `run_python_script` (comando Tauri) hace solo el trabajo mínimo (reservar
+  slot, escribir archivos, `spawn`) y devuelve **inmediatamente**.
+- Toda la espera/lectura corre en `tauri::async_runtime::spawn_blocking`
+  (tokio): stdout y stderr se leen en **dos hilos propios** (`BufReader` +
+  `read_line`) y cada línea se emite por evento Tauri. Cuando ambas lectoras
+  terminan, `child.wait()` obtiene el exit code y se emite el evento final.
+- `stop_python` (comando Tauri) mata el proceso **inmediatamente** desde el
+  hilo de la UI.
+
+### 4. Contrato de eventos Tauri (tiempo real)
+
+| Evento | Payload | Cuándo |
+|---|---|---|
+| `python://start` | `{pid}` | justo tras lanzar el subproceso |
+| `python://output` | `{stream: "stdout"\|"stderr", line}` | por cada línea leída |
+| `python://exit` | `{code}` | al terminar (code `-1` si murió por señal) |
+
+El frontend se suscribe con `@tauri-apps/api/event.listen` (capability
+`core:default` ya incluye listen/emit; sin cambios de capabilities).
+
+### 5. Stop/kill del árbol de procesos completo (Unix)
+
+- El subproceso se lanza en un **nuevo grupo de procesos**
+  (`CommandExt::process_group(0)`, std de Rust): `pgid == pid` del hijo.
+- `stop_python` hace `kill(-pid, SIGKILL)` vía crate `libc` (minimal, ya
+  transitivo de tauri): mata el script **y sus hijos** (p.ej. un script que
+  lanzó otro proceso), sin matar nada del padre.
+- El slot de ejecución (estado `PythonState`, un script a la vez) lo libera el
+  hilo de espera al terminar; `stop` no toca el slot (el hilo de espera hace
+  `wait()` y emite `python://exit`).
+- Límite de un script simultáneo: `run_python_script` sobre un slot ocupado
+  devuelve error claro ("ya hay un script en ejecución…").
+
+### 6. Guardia contra salida desbocada (runaway output)
+
+- Tope de **20 000 líneas emitidas por stream y ejecución**. Al superarlo se
+  emite **una sola vez** el aviso *"salida truncada…"* y el resto se sigue
+  drenando (para no bloquear al hijo) pero sin emitir.
+- El frontend además limita la consola visible a 5 000 líneas (FIFO).
+
+### 7. API Python mínima (`kestrel.py`) y alcance v1
+
+Superficie (docstring completa en el propio módulo):
+
+- `kestrel.connections()` → lista de dicts del config (`KESTREL_CONFIG` o
+  por defecto `~/.config/kestrel/connections.json`); error claro si falta.
+- `kestrel.find_connection(name_or_id)` → un dict por id o name.
+- `kestrel.connect(dict)` → despacha por `engine` a sqlite/mysql/redis.
+- `kestrel.sqlite(path)` → helper SQLite con `query(sql, params)` y
+  `execute(sql, params)`; driver `sqlite3` **stdlib → funcional siempre**.
+- `kestrel.mysql(host, port, user, password, database)` → requiere driver
+  opcional `mysql-connector-python` (NO stdlib); error claro si falta.
+- `kestrel.redis(host, port, password, db)` → requiere driver opcional
+  `redis-py`; error claro si falta. `query("SET k 1")` ejecuta comandos
+  arbitrarios (argumentos separados con `shlex`).
+
+Forma de resultados (consistente con `QueryResult` de Kestrel, ADR-002):
+`{"columns": [...], "rows": [[...]], "affected_rows": n}`.
+
+**Alcance v1:** SQLite completo; MySQL/MariaDB y Redis "listos para usar en
+cuanto se instale el driver" con error elegante. No se añaden dependencias
+Python al proyecto ni se empaquetan drivers (decisión de alcance, no técnica;
+puede revisarse si el usuario quiere drivers incluidos).
+
+### 8. Dependencia nueva: `libc` (solo Unix, kill de grupo)
+
+- Única dependencia añadida en KES-12 (`libc = "0.2"`, ya presente en el lock
+  de forma transitiva). Justificación: `kill(-pgid, SIGKILL)` no existe en std.
+- En plataformas no-Unix `stop` queda sin efecto (documentado); v1 es Linux
+  (ADR-001 §6).
+
+### 9. UI: overlay con editor + consola (sin dependencia pesada)
+
+- `PythonPanel.svelte` (overlay modal): editor = `<textarea>` mono (v1,
+  explícitamente **sin** editor pesado tipo CodeMirror/Monaco), botones Run/Stop,
+  consola de salida mono con auto-scroll y línea de estado
+  (en ejecución PID x / terminado código n), estética DBPro (tokens de
+  `app.css`: superficies, bordes hairline 1px, radios 5/7/9/12, azul sólido).
+- Se abre desde **un único botón** añadido al clúster derecho de la topbar
+  (junto al gear existente). La home/sidebar no se tocan (KES-3/KES-14).
+
+## Pruebas
+
+- Unit (src-tauri/src/python.rs): resolución de `python3` (PATH inyectable),
+  fallback de `config_path()`, script trivial → stdout, raise → stderr +
+  exit != 0, `KESTREL_CONFIG` visible en el hijo, tope de líneas con aviso
+  único, fallo de spawn con error claro.
+- Integración (src-tauri/tests/python_runner.rs, subproceso real):
+  `print("hola")`, raise con traceback, env del hijo, **SQLite real vía API**
+  (crea BD temporal, DML + SELECT), despacho `connect()` por engine con config
+  JSON, errores elegantes de MySQL/Redis sin driver, config ausente, y
+  "python3 ausente" (PATH vacío, con candado para no pisar otros tests).
+- E2E manual: ver sección de resultados del ticket.
+
+## Consecuencias
+
+- El editor de scripts queda funcional sin depender de KES-3 (el helper lee el
+  config aunque aún no exista → error claro). Cuando KES-3 escriba
+  `connections.json`, los scripts leerán las conexiones reales sin cambios.
+- `stop` mata el grupo completo: scripts que lancen subprocesos propios no
+  quedan huérfanos.
+- Una ejecución a la vez es intencional en v1 (sencillez y predictibilidad);
+  colas/múltiples runners pueden reevaluarse si el usuario lo pide.
+- Pendiente (fuera de alcance): cifrado de credenciales (KES-13), edición con
+  resaltado de sintaxis, persistencia de scripts entre sesiones.

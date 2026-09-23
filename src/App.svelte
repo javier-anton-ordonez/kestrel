@@ -2,6 +2,7 @@
   /* KES-14 rework: DB Pro canonical home screen (spec "Descripción general.md").
      Visual-only: logo tile, version label, command search, Recents,
      Saved Connections + sample connection cards. No logic wired yet. */
+  import PythonPanel from "./lib/components/python/PythonPanel.svelte";
 
   interface RecentItem {
     label: string;
@@ -30,6 +31,9 @@
   ];
 
   const version = "Version 0.1.0";
+
+  /* KES-12: visibilidad del panel Python (un único punto de montaje). */
+  let pythonOpen = $state(false);
 </script>
 
 {#snippet iconSearch()}
@@ -115,6 +119,24 @@
   </svg>
 {/snippet}
 
+{#snippet iconPython()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="3" y="4" width="18" height="14" rx="2" />
+    <path d="m8 9 3 2.5L8 14" />
+    <path d="M12.5 14.5H16" />
+  </svg>
+{/snippet}
+
 {#snippet iconTable()}
   <svg
     width="14"
@@ -173,9 +195,21 @@
   <!-- Thin app title bar (--bg-topbar; native menu skipped per KES-14) -->
   <header class="topbar">
     <span class="topbar-brand">Kestrel</span>
-    <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
-      {@render iconGear()}
-    </button>
+    <div class="topbar-actions">
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Python scripts"
+        title="Python scripts"
+        class:is-active={pythonOpen}
+        onclick={() => (pythonOpen = !pythonOpen)}
+      >
+        {@render iconPython()}
+      </button>
+      <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
+        {@render iconGear()}
+      </button>
+    </div>
   </header>
 
   <div class="home-scroll">
@@ -283,4 +317,21 @@
       </section>
     </main>
   </div>
+
+  <!-- KES-12: panel Python (único punto de montaje; overlay sobre la home). -->
+  <PythonPanel open={pythonOpen} onclose={() => (pythonOpen = false)} />
 </div>
+
+<!-- KES-12: clúster derecho de la topbar (botón Python añadido junto al gear). -->
+<style>
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .icon-btn.is-active {
+    background: var(--surface-selected);
+    color: var(--text-primary);
+  }
+</style>
