@@ -40,8 +40,8 @@
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-23",
       "commit": {
-        "hash": "75be875",
-        "mensaje": "KES-2: connector spike - sync Connector trait for SQLite/MySQL/Redis + ADR-002",
+        "hash": "11b462f",
+        "mensaje": "KES-2: fix reviewer findings (mysql multi-set execute, spike exit code, ADR accepted)",
         "fecha": "2026-09-23"
       },
       "criterios_aceptacion": [
