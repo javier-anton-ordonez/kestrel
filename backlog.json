@@ -54,7 +54,7 @@
     {
       "id": "KES-3",
       "nombre": "Gestion de conexiones y config local",
-      "descripcion": "Formulario para crear/editar/eliminar conexiones (host, puerto, usuario, contrasena, BD), test de conexion al guardar, persistencia en config local (JSON). SIN cifrado en v1: la seguridad de credenciales queda para KES-13 (decision del usuario 2026-09-23).",
+      "descripcion": "Formulario para crear/editar/eliminar conexiones (host, puerto, usuario, contrasena, BD), test de conexion al guardar, persistencia en config local (JSON). SIN cifrado en v1: la seguridad de credenciales queda para KES-13 (decision del usuario 2026-09-23). CONTRATO DE CONFIG (fijado por pm 2026-09-23, obligatorio para consumidores como KES-12): fichero ~/.config/kestrel/connections.json (Linux v1) con {\"version\":1,\"connections\":[{\"id\":\"<uuid>\",\"name\":\"<string>\",\"engine\":\"sqlite|mysql|mariadb|redis\",\"host\":\"\",\"port\":null,\"username\":null,\"password\":null,\"database\":null,\"path\":null}]}. sqlite usa path; el resto host/port/username/password/database. Contrasenas en claro en v1 (KES-13). Consumidores leen este fichero o reciben DSN por env.",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
@@ -246,6 +246,22 @@
         "Jerarquia tipografica de la spec (11-14px; stack sistema + mono para datos), espaciado en multiplos de 4",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts",
         "La ventana se ve bien a 1280x800 y a 900x600 sin roturas"
+      ]
+    },
+    {
+      "id": "KES-15",
+      "nombre": "Bug MySQL: execute traga errores de sentencias posteriores en batch multi-set",
+      "descripcion": "Detectado por tester en KES-2 (H1): en un batch multi-statement, un ERR packet de una sentencia posterior (sin columnas) cae en la rama columns.is_empty() -> affected_rows se pone a 0 y el drop-drain del ResultSet se traga el Some(Err), devolviendo Ok en vez de ConnectorError. Repro: 'INSERT INTO t VALUES (1); SELECT * FROM missing' -> Ok{columns:[],rows:[],affected_rows:0}; 'SELECT 1; SELECT * FROM missing' -> Ok con primer set y error silencioso; un fallo posterior tambien anula el affected_rows de un DML anterior. Relevante para KES-7 (ver resultados y errores). Revisar el drenado del ResultSet (while self.next().is_some() {}) para no descartar errores; cerrar con E2E cuando haya motor MySQL/MariaDB live (comandos en adr-002-connectors.md seccion 4).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Un ERR packet en cualquier sentencia posterior del batch se propaga como ConnectorError::MySql (nunca Ok silencioso)",
+        "affected_rows refleja los DML anteriores al fallo (no se anula por el error posterior)",
+        "Test de repro con motor live documentado en ADR-002 seccion 4 (o test unitario del drenado si es viable sin motor)",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt"
       ]
     }
   ]
