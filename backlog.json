@@ -222,11 +222,15 @@
       "id": "KES-14",
       "nombre": "Shell UI — estetica y diseno tipo DBPro",
       "descripcion": "Rediseno de la shell producida en KES-1 siguiendo la estetica de DBPro (www.dbpro.app): tema oscuro de calidad con tokens de diseno (paleta base azulada, acento azul/violeta con gradiente en acciones primarias, bordes sutiles, radios), tipografia de sistema + mono para SQL/datos, layout con sidebar de conexiones, tab strip superior y main area centrado. Empty states pulidos con iconos SVG vectoriales (sustituir el emoji). Logotipo vectorial propio. NO tocar README ni docs (los gestiona el pm).",
-      "estado": "Todo",
+      "estado": "Review",
       "prioridad": "P0",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-09-23",
+      "fecha_fin": "2026-09-23",
+      "commit": {
+        "hash": "99e0c43",
+        "mensaje": "KES-14: shell UI restyle - DBPro-inspired design tokens, SVG logo, sidebar nav cards, tab strip, welcome state",
+        "fecha": "2026-09-23"
+      },
       "criterios_aceptacion": [
         "Tema oscuro con tokens de diseno (fondos, superficies, bordes, texto, acento azul/violeta con gradiente en acciones primarias)",
         "Layout coherente: sidebar izquierda (conexiones + queries guardadas + boton New Connection), tab strip superior, main area centrado",
