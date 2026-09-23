@@ -16,3 +16,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# DB connectors — chosen in KES-2 spike; rationale in docs/adr-002-connectors.md
+rusqlite = { version = "0.40", features = ["bundled"] }
+# no "derive" (FromRow macro not needed); minimal-rust = pure-Rust zlib backend
+mysql = { version = "28", default-features = false, features = ["buffer-pool", "minimal-rust"] }
+redis = { version = "1.7" }
+thiserror = "2"
