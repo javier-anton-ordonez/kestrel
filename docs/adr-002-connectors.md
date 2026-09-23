@@ -1,7 +1,7 @@
 # ADR-002 — Conectores v1 y capa de abstraccion (spike KES-2)
 
 - **Fecha:** 2026-09-23
-- **Estado:** Aceptado (revisado y aprobado en KES-2; SQLite verificado en vivo, MySQL/Redis compilados + error-path testeado)
+- **Estado:** Aceptado (revisado y aprobado en KES-2; los 3 motores verificados en vivo el 2026-09-23 via contenedores docker: MySQL 8.4.11 y Redis 7.4.11, sin instalar nada en el host)
 - **Decisor:** desarrollador (validado por reviewer/tester en KES-2)
 - **Relacionado:** [ADR-001](./adr-001-stack.md) §3 (motores v1) y §7 (crates TBD)
 
@@ -100,18 +100,19 @@ pub trait Connector: Send {
 Probe realizado antes de codificar; tras el review de KES-2 se anade el test de
 error-path (`tests/connector_offline.rs`) al baseline:
 
-| Motor | Servicio (systemctl) | Puerto (ss) | CLI cliente | Resultado |
+| Motor | Entorno | Endpoint | Cliente | Resultado |
 |---|---|---|---|---|
-| SQLite | n/a | n/a | `sqlite3 3.53.4` | **VERIFICADO LIVE** (test unit + example) |
-| MariaDB/MySQL | `mariadb`/`mysql`: **inactive** | 3306: sin listener | `mysql`: no instalado | **COMPILADO + ERROR-PATH TESTEADO** — no probado en vivo |
-| Redis | `redis-server`/`redis`: **inactive** | 6379: sin listener | `redis-cli`: no instalado | **COMPILADO + ERROR-PATH TESTEADO** — no probado en vivo |
+| SQLite | local (archivo) | n/a | embebido (`rusqlite` bundled) | **VERIFICADO LIVE** (test unit + example) |
+| MariaDB/MySQL | contenedor docker `mysql:8` | 127.0.0.1:3306 | embebido (crate `mysql`, TCP) | **VERIFICADO LIVE** (MySQL 8.4.11, example spike) |
+| Redis | contenedor docker `redis:7` | 127.0.0.1:6379 | embebido (crate `redis-rs`, TCP) | **VERIFICADO LIVE** (Redis 7.4.11, example spike SCAN) |
 
-- En esta maquina no hay binarios de servidor (`mariadbd`/`mysqld`,
-  `redis-server`) ni CLIs instalados; no se hizo `sudo systemctl start` (sin
-  password) ni instalaciones. MySQL/MariaDB y Redis quedan **compilados y con
-  el camino de error probado** (conexion a puerto cerrado -> `ConnectorError`,
-  ver `tests/connector_offline.rs`), pero la verificacion end-to-end en vivo
-  queda pendiente y es opcional para el cierre de KES-2.
+- Clave de uso: Kestrel es un **cliente** — los protocolos (MySQL, Redis, SQLite)
+  estan compilados dentro de la app. **No hace falta instalar servidores ni CLIs
+  en la maquina** para conectarse a una BD que corra en un contenedor docker,
+  en otra maquina o en la nube. La verificacion en vivo se hizo contra
+  contenedores docker locales (imagenes ya presentes en el host, sin descargas).
+- El test de error-path (`tests/connector_offline.rs`, puerto cerrado ->
+  `ConnectorError` para MySQL/Redis) sigue siendo parte del baseline.
 - El example `spike_connectors` es el health check: SQLite es el unico motor
   **required-verified** (exit != 0 solo si SQLite falla); los daemons
   MySQL/Redis que no esten en marcha se saltan y reportan con exit 0.
@@ -137,11 +138,13 @@ error-path (`tests/connector_offline.rs`) al baseline:
 
 ## Consecuencias
 
-- Los motores MySQL/MariaDB y Redis quedan "compilados + error-path testeado"
-  (conexion rehusada -> `ConnectorError`), con la verificacion en vivo
-  pendiente y **opcional** antes del `Done`: quien disponga de MariaDB/Redis
-  puede re-ejecutar el example con los comandos de §4 para confirmar la
-  conectividad real.
+- Los 3 motores v1 quedan **verificados en vivo** (2026-09-23) contra contenedores
+  docker (`mysql:8` MySQL 8.4.11 y `redis:7` Redis 7.4.11), reutilizando imagenes
+  ya presentes en el host; el example `spike_connectors` con las URLs de env de §4
+  es el health check repetible. La verificacion demuestra que el app conecta a
+  motores dockerizados **sin instalar servidores ni CLIs en el host**.
+- El ejemplo tambien verifica la lista de tablas SQL (information_schema) y keys
+  Redis (SCAN): `SUMMARY: sqlite=verified mysql=verified redis=verified (exit 0)`.
 - La capa de errores (`ConnectorError`) mapea cada crate con `#[from]`; no hay
   encryptacion de credenciales aqui (KES-13).
 - Este ADR cierra la decision abierta en ADR-001 §7.

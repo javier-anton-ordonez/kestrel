@@ -35,7 +35,7 @@
       "id": "KES-2",
       "nombre": "Spike conectores v1 (SQLite, MySQL/MariaDB, Redis) + capa de abstraccion",
       "descripcion": "Elegir crates de acceso (candidatos: rusqlite/sqlx para SQLite, mysql_async/mysql para MySQL/MariaDB, redis-rs para Redis) y definir una trait 'Connector' comun (listar tablas/keys, metadata, ejecutar query). Prueba de concepto: conectar a cada motor y listar tablas/keys. Registrar crate + rational en docs/ (ADR).",
-      "estado": "Review",
+      "estado": "Done",
       "prioridad": "P0",
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-23",
