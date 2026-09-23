@@ -15,13 +15,24 @@
 
 ## Desarrollo
 
+Requisitos: Rust + Node/npm, y dependencias de sistema de Tauri en Linux
+(`webkit2gtk-4.1`, `gtk+-3.0`, `libayatana-appindicator`, `librsvg-2.0`, `patchelf`).
+
 ```sh
-cargo build      # compilar
-cargo run        # ejecutar
-cargo test       # tests
+npm install                 # frontend
+cargo build                 # compilar (workspace Rust; app en src-tauri/)
+cargo run                   # ejecutar (Rust app)
+cargo test                  # tests
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
+npm run build               # build frontend (vite)
+npm run check:ts            # tsc --noEmit
+npm run check               # svelte-check
+npm run tauri dev           # ventana Tauri en dev (vite + app)
 ```
+
+> El paquete Rust vive en `src-tauri/` (nombre `kestrel`), el frontend Svelte
+> en la raíz del repo (`src/`, Vite). `Cargo.toml` en la raíz es el workspace.
 
 ## Harness multiagente
 

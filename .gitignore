@@ -1,6 +1,13 @@
 # Rust / Cargo
 /target
 
+# Node / frontend
+node_modules
+dist
+
+# Tauri (generated at build time)
+src-tauri/gen/schemas
+
 # Entorno
 .env
 .env.*
