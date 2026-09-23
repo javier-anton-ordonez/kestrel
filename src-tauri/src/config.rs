@@ -662,7 +662,12 @@ mod tests {
     /// the entry engine label is preserved.
     #[test]
     fn test_connection_sqlite_file_ok() {
-        let dir = std::env::temp_dir().join(format!("kestrel-sqlite-test-{}", std::process::id()));
+        // Distinct dir name from the db::sqlite tests (`kestrel-sqlite-test-*`)
+        // so parallel runs don't delete each other's probe files.
+        let dir = std::env::temp_dir().join(format!(
+            "kestrel-config-sqlite-probe-{}",
+            std::process::id()
+        ));
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("probe.db");
         let _ = std::fs::remove_file(&db_path);
