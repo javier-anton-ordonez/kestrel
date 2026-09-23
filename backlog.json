@@ -220,24 +220,23 @@
     },
     {
       "id": "KES-14",
-      "nombre": "Shell UI — estetica y diseno tipo DBPro",
-      "descripcion": "Rediseno de la shell producida en KES-1 siguiendo la estetica de DBPro (www.dbpro.app): tema oscuro de calidad con tokens de diseno (paleta base azulada, acento azul/violeta con gradiente en acciones primarias, bordes sutiles, radios), tipografia de sistema + mono para SQL/datos, layout con sidebar de conexiones, tab strip superior y main area centrado. Empty states pulidos con iconos SVG vectoriales (sustituir el emoji). Logotipo vectorial propio. NO tocar README ni docs (los gestiona el pm).",
-      "estado": "Review",
+      "nombre": "Home screen + design system estilo DBPro (spec docs/Descripción general.md)",
+      "descripcion": "REABIERTA (2026-09-23): el usuario aporto la spec canonica 'Descripción general.md' (raiz del repo, ver tambien docs/) con la estetica exacta de DBPro: paleta carbon por niveles (sin negro puro), azul de accion SOLIDO #2868F6 SIN degradados azul/violeta, bordes de 1px casi invisibles, radios 5/7/9/12, tipografia sistema + mono, iconos lineales 14-16px stroke 1.5, y home screen con reticula sutil 48px, logo cuadrado redondeado (degradado gris oscuro + simbolo blanco 'K' propio), etiqueta de version, buscador ancho con placeholder 'Search connections, pins, and recents...' + pill Ctrl K (inoperativo), seccion Recents con tarjetas compactas de ejemplo, seccion Saved Connections con botones Import/Export (secundario) y New (azul solido) + filtros All/New folder, y tarjetas de conexion de ejemplo (icono motor + nombre + 'motor • host'). El anterior intento (gradiente azul/violeta, sidebar + welcome) NO coincide con la spec: sustituir por la home de la spec. Sin IA. Sin emojis, sin webfonts, sin assets externos (offline). NO tocar README ni estructura de tickets (pm).",
+      "estado": "Doing",
       "prioridad": "P0",
-      "fecha_inicio": "2026-09-23",
-      "fecha_fin": "2026-09-23",
-      "commit": {
-        "hash": "99e0c43",
-        "mensaje": "KES-14: shell UI restyle - DBPro-inspired design tokens, SVG logo, sidebar nav cards, tab strip, welcome state",
-        "fecha": "2026-09-23"
-      },
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
       "criterios_aceptacion": [
-        "Tema oscuro con tokens de diseno (fondos, superficies, bordes, texto, acento azul/violeta con gradiente en acciones primarias)",
-        "Layout coherente: sidebar izquierda (conexiones + queries guardadas + boton New Connection), tab strip superior, main area centrado",
-        "Empty states con iconos SVG vectoriales (sin emojis) y CTA claros",
-        "Tipografia mono para SQL/datos; densidad propia de app de escritorio",
-        "La app funciona offline: sin webfonts ni peticiones externas",
-        "cargo build/test/clippy -D warnings/fmt y npm run build + tsc pasan",
+        "Tokens de diseno en app.css segun la spec (seccion 21): bg #101114, topbar #0D0E10, sidebar #151619, surface #1D1E22, elevated #202125, hover #25262B, selected #292A30; bordes #2A2C31/#34363C; texto #E8E9EC/#A4A7AE/#73767F/#4E5158; acento azul SOLIDO #2868F6 (hover #3978FF, pressed #1E55D1); green #25C98A; success #19B86B; error #E34B52; warning #D9A441; radios 5/7/9/12px",
+        "Home screen segun spec: fondo con reticula sutil 48px (rgba 0.025-0.035), logo cuadrado redondeado con degradado gris oscuro + simbolo geometico blanco 'K' (propio), etiqueta 'Version 0.1.0', buscador ancho con lupa + placeholder 'Search connections, pins, and recents...' + indicador Ctrl K (no funcional aun)",
+        "Seccion Recents con tarjetas compactas en fila (icono pequeno + texto truncado con ellipsis), estado visual discreto",
+        "Seccion Saved Connections: boton secundario Import/Export (superficie oscura + flecha) y boton primario 'New +' azul solido; filtros tipo pill 'All' (activo, fondo claro) y 'New folder'",
+        "Tarjetas de conexion de ejemplo (grid): icono cuadrado del motor coloreado + nombre + segunda linea 'motor • host' en gris apagado",
+        "Botones segun spec: primario azul solido uniforme (sin degradados), hover mas luminoso, pressed mas oscuro; secundario superficie oscura",
+        "Iconos lineales SVG 14-16px stroke 1.5; sin emojis, sin webfonts, sin peticiones externas (app offline)",
+        "Jerarquia tipografica de la spec (11-14px; stack sistema + mono para datos), espaciado en multiplos de 4",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts",
         "La ventana se ve bien a 1280x800 y a 900x600 sin roturas"
       ]
     }
