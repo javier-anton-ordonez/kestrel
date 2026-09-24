@@ -7,8 +7,12 @@
 pub mod connector;
 pub mod mysql;
 pub mod redis;
+pub mod schema;
 pub mod sqlite;
 
 pub use connector::{
     Cell, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata, QueryResult, connect,
+};
+pub use schema::{
+    SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };

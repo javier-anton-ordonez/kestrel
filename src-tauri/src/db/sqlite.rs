@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, types::ValueRef};
 
 use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
+use super::schema::{
+    SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
+};
 
 /// A live connection to a SQLite database file (or `:memory:`).
 pub struct SqliteConnector {
@@ -91,6 +94,211 @@ impl Connector for SqliteConnector {
             affected_rows: 0,
         })
     }
+
+    /// Schema tree via PRAGMA introspection — see `docs/adr-004-schema-introspection.md` §SQLite.
+    /// `sqlite_master` yields tables AND views (ordered); each object is then
+    /// introspected with `table_info` (columns + PK), `foreign_key_list` and
+    /// `index_list`/`index_info`.
+    fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
+        let objects = self.introspect_objects()?;
+        Ok(SchemaTree {
+            database: self.path.display().to_string(),
+            objects,
+        })
+    }
+}
+
+impl SqliteConnector {
+    /// All tables/views plus their per-object detail.
+    fn introspect_objects(&self) -> Result<Vec<SchemaObject>, ConnectorError> {
+        let names: Vec<(String, String)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT name, type FROM sqlite_master \
+                 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+                 ORDER BY name",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+
+        let mut objects = Vec::with_capacity(names.len());
+        for (name, obj_type) in names {
+            let primary_key = self.introspect_primary_key(&name)?;
+            let mut columns = self.introspect_columns(&name)?;
+            // PRAGMA reports notnull=0 for INTEGER PRIMARY KEY columns, but a
+            // PK member can never be NULL (rowid alias / PK enforcement) —
+            // mark them non-nullable so the tree matches what MySQL reports
+            // for PK columns (IS_NULLABLE='NO').
+            for column in &mut columns {
+                if primary_key.contains(&column.name) {
+                    column.nullable = false;
+                }
+            }
+            objects.push(SchemaObject {
+                name: name.clone(),
+                kind: if obj_type == "view" {
+                    SchemaObjectKind::View
+                } else {
+                    SchemaObjectKind::Table
+                },
+                columns,
+                primary_key,
+                foreign_keys: self.introspect_foreign_keys(&name)?,
+                indexes: self.introspect_indexes(&name)?,
+            });
+        }
+        Ok(objects)
+    }
+
+    /// `PRAGMA table_info`: name, type, notnull (nullable = not notnull).
+    fn introspect_columns(&self, table: &str) -> Result<Vec<SchemaColumn>, ConnectorError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("PRAGMA table_info({})", quoted(table)))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|(name, data_type, notnull)| SchemaColumn {
+                name,
+                data_type,
+                nullable: notnull == 0,
+            })
+            .collect())
+    }
+
+    /// Primary-key columns from `PRAGMA table_info`'s `pk` ordinal (column 5);
+    /// ordinals > 0 mark PK members, and their value is the 1-based position
+    /// inside the key (composite PKs are therefore ordered naturally).
+    fn introspect_primary_key(&self, table: &str) -> Result<Vec<String>, ConnectorError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("PRAGMA table_info({})", quoted(table)))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(5)?, row.get::<_, String>(1)?))
+        })?;
+        // `MappedRows` items are `Result<(ordinal, name), _>`; collect into an
+        // owned Vec so the statement borrow ends before sorting.
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut pk: Vec<(i64, String)> = rows
+            .into_iter()
+            .filter(|(ordinal, _)| *ordinal > 0)
+            .collect();
+        pk.sort_by_key(|(ordinal, _)| *ordinal);
+        Ok(pk.into_iter().map(|(_, name)| name).collect())
+    }
+
+    /// `PRAGMA foreign_key_list`: id (constraint group), table, from, to.
+    /// SQLite FKs are unnamed, so `name` stays `None`; a missing `to` column
+    /// (implicit reference) resolves to the referenced table's primary key.
+    fn introspect_foreign_keys(
+        &self,
+        table: &str,
+    ) -> Result<Vec<SchemaForeignKey>, ConnectorError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("PRAGMA foreign_key_list({})", quoted(table)))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        // Sort by (id, seq) so composite constraints keep their pair order.
+        let mut rows = rows;
+        rows.sort_by_key(|(id, seq, _, _, _)| (*id, *seq));
+
+        let mut foreign_keys = Vec::with_capacity(rows.len());
+        for (_, _, referenced_table, column, referenced_column) in rows {
+            let referenced_column = match referenced_column {
+                Some(column) => column,
+                None => self
+                    .introspect_primary_key(&referenced_table)?
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| "?".to_string()),
+            };
+            foreign_keys.push(SchemaForeignKey {
+                name: None,
+                column,
+                referenced_table,
+                referenced_column,
+            });
+        }
+        Ok(foreign_keys)
+    }
+
+    /// `PRAGMA index_list` + `index_info`: user indexes only (`origin` 'u' =
+    /// UNIQUE constraint, 'c' = CREATE INDEX — the 'pk' auto-index is skipped,
+    /// the PK is exposed separately).
+    fn introspect_indexes(&self, table: &str) -> Result<Vec<SchemaIndex>, ConnectorError> {
+        let indexes: Vec<(String, i64, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare(&format!("PRAGMA index_list({})", quoted(table)))?;
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+
+        let mut out = Vec::new();
+        for (name, unique, origin) in indexes {
+            if origin == "pk" {
+                continue;
+            }
+            let columns = self.introspect_index_columns(&name)?;
+            out.push(SchemaIndex {
+                name,
+                columns,
+                unique: unique != 0,
+            });
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
+
+    /// Column names of one index (`PRAGMA index_info`); expression indexes
+    /// report no column name and are shown as "(expression)".
+    fn introspect_index_columns(&self, index: &str) -> Result<Vec<String>, ConnectorError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("PRAGMA index_info({})", quoted(index)))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, Option<String>>(2))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|name| name.unwrap_or_else(|| "(expression)".to_string()))
+            .collect())
+    }
+}
+
+/// Quote a schema-object name for use in a PRAGMA target position
+/// (`PRAGMA table_info("name")`). PRAGMA targets are identifiers, not bind
+/// parameters; the names come from `sqlite_master` itself, but quoting keeps
+/// the SQL syntactically valid for embedded quotes.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 fn cell_from_value_ref(value: ValueRef<'_>) -> Cell {
@@ -181,5 +389,175 @@ mod tests {
             .expect("select");
         assert_eq!(result.rows.len(), 2);
         assert_eq!(result.rows[0], vec![Cell::Integer(10)]);
+    }
+
+    /// KES-4 acceptance #1/#2/#4 (SQLite side): the schema tree exposes
+    /// tables AND views with columns (name/type/nullable), primary keys,
+    /// foreign keys and indexes.
+    #[test]
+    fn schema_introspection_lists_tables_views_columns_pk_fk_indexes() {
+        let conn = Connection::open_in_memory().expect("open memory");
+        conn.execute_batch(
+            "CREATE TABLE customers (
+                 id INTEGER PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 email TEXT
+             );
+             CREATE TABLE orders (
+                 id INTEGER PRIMARY KEY,
+                 customer_id INTEGER NOT NULL,
+                 status TEXT DEFAULT 'new',
+                 FOREIGN KEY (customer_id) REFERENCES customers (id)
+             );
+             CREATE UNIQUE INDEX idx_customers_email ON customers (email);
+             CREATE INDEX idx_orders_status ON orders (status);
+             CREATE VIEW active_customers AS SELECT id, name FROM customers;",
+        )
+        .expect("create schema");
+        let mut connector = SqliteConnector {
+            conn,
+            path: ":memory:".into(),
+        };
+
+        let tree = connector.schema().expect("introspect");
+        assert_eq!(tree.database, ":memory:");
+        let names: Vec<&str> = tree.objects.iter().map(|o| o.name.as_str()).collect();
+        // Tables and views, sorted; sqlite_% internals excluded.
+        assert_eq!(names, vec!["active_customers", "customers", "orders"]);
+
+        let customers = &tree.objects[1];
+        assert_eq!(customers.kind, SchemaObjectKind::Table);
+        assert_eq!(
+            customers.columns,
+            vec![
+                SchemaColumn {
+                    name: "id".to_string(),
+                    data_type: "INTEGER".to_string(),
+                    nullable: false,
+                },
+                SchemaColumn {
+                    name: "name".to_string(),
+                    data_type: "TEXT".to_string(),
+                    nullable: false,
+                },
+                SchemaColumn {
+                    name: "email".to_string(),
+                    data_type: "TEXT".to_string(),
+                    nullable: true,
+                },
+            ]
+        );
+        assert_eq!(customers.primary_key, vec!["id"]);
+        assert!(customers.foreign_keys.is_empty());
+        // UNIQUE constraint index (origin 'u') surfaces with unique=true;
+        // the integer-PK auto-index (origin 'pk') is excluded.
+        assert_eq!(customers.indexes.len(), 1);
+        assert_eq!(customers.indexes[0].name, "idx_customers_email");
+        assert_eq!(customers.indexes[0].columns, vec!["email"]);
+        assert!(customers.indexes[0].unique);
+
+        let orders = &tree.objects[2];
+        assert_eq!(orders.primary_key, vec!["id"]);
+        // SQLite FKs are unnamed: name=None, pair resolved via PRAGMA.
+        assert_eq!(
+            orders.foreign_keys,
+            vec![SchemaForeignKey {
+                name: None,
+                column: "customer_id".to_string(),
+                referenced_table: "customers".to_string(),
+                referenced_column: "id".to_string(),
+            }]
+        );
+        assert_eq!(orders.indexes.len(), 1);
+        assert_eq!(orders.indexes[0].name, "idx_orders_status");
+        assert!(!orders.indexes[0].unique);
+
+        // Views keep their columns; no PK/FKs/indexes.
+        let view = &tree.objects[0];
+        assert_eq!(view.kind, SchemaObjectKind::View);
+        assert_eq!(view.columns.len(), 2);
+        assert_eq!(view.columns[0].name, "id");
+        assert!(view.primary_key.is_empty());
+        assert!(view.foreign_keys.is_empty());
+        assert!(view.indexes.is_empty());
+    }
+
+    /// Composite primary keys and FKs with an implicit referenced column
+    /// (no `REFERENCES t (col)` target) stay readable.
+    #[test]
+    fn schema_introspection_composite_pk_and_implicit_fk_target() {
+        let conn = Connection::open_in_memory().expect("open memory");
+        conn.execute_batch(
+            "CREATE TABLE memberships (
+                 user_id INTEGER NOT NULL,
+                 team_id INTEGER NOT NULL,
+                 role TEXT,
+                 PRIMARY KEY (user_id, team_id)
+             );
+             CREATE TABLE payers (
+                 id INTEGER PRIMARY KEY,
+                 membership_user INTEGER NOT NULL,
+                 membership_team INTEGER NOT NULL,
+                 FOREIGN KEY (membership_user, membership_team)
+                     REFERENCES memberships (user_id, team_id)
+             );
+             CREATE TABLE notes (
+                 id INTEGER PRIMARY KEY,
+                 owner_id INTEGER NOT NULL REFERENCES payers
+             );",
+        )
+        .expect("create schema");
+        let mut connector = SqliteConnector {
+            conn,
+            path: ":memory:".into(),
+        };
+
+        let tree = connector.schema().expect("introspect");
+        let memberships = tree
+            .objects
+            .iter()
+            .find(|o| o.name == "memberships")
+            .expect("memberships");
+        assert_eq!(memberships.primary_key, vec!["user_id", "team_id"]);
+
+        let payers = tree
+            .objects
+            .iter()
+            .find(|o| o.name == "payers")
+            .expect("payers");
+        // Composite FK: one entry per column pair, in declared order.
+        assert_eq!(
+            payers.foreign_keys,
+            vec![
+                SchemaForeignKey {
+                    name: None,
+                    column: "membership_user".to_string(),
+                    referenced_table: "memberships".to_string(),
+                    referenced_column: "user_id".to_string(),
+                },
+                SchemaForeignKey {
+                    name: None,
+                    column: "membership_team".to_string(),
+                    referenced_table: "memberships".to_string(),
+                    referenced_column: "team_id".to_string(),
+                },
+            ]
+        );
+
+        // Implicit target: `REFERENCES payers` resolves to payers's PK (id).
+        let notes = tree
+            .objects
+            .iter()
+            .find(|o| o.name == "notes")
+            .expect("notes");
+        assert_eq!(
+            notes.foreign_keys,
+            vec![SchemaForeignKey {
+                name: None,
+                column: "owner_id".to_string(),
+                referenced_table: "payers".to_string(),
+                referenced_column: "id".to_string(),
+            }]
+        );
     }
 }

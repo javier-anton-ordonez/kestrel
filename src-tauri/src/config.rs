@@ -332,7 +332,9 @@ fn new_id() -> String {
 /// Map a connector error into a short, user-facing message. The engine label
 /// is kept as a prefix; driver messages ("Connection refused", access-denied,
 /// "unable to open database file") are already readable and pass through.
-fn friendly_error(entry: &ConnectionEntry, err: ConnectorError) -> String {
+/// Shared by `run_connection_test` (KES-3) and `db::schema::load_schema`
+/// (KES-4) so both commands produce the same error style.
+pub(crate) fn friendly_error(entry: &ConnectionEntry, err: ConnectorError) -> String {
     let label = entry.engine.as_str();
     match err {
         ConnectorError::Sqlite(e) => {

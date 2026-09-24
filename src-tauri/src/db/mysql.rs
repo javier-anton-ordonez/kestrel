@@ -4,10 +4,14 @@
 //! `mysql_async`: v1 is blocking by design; the tokio-based client adds a
 //! runtime dependency we do not need yet).
 
+use mysql::params;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
 
 use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
+use super::schema::{
+    SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
+};
 
 /// A live MySQL/MariaDB connection to one database/schema.
 pub struct MySqlConnector {
@@ -131,6 +135,138 @@ impl Connector for MySqlConnector {
             rows,
             affected_rows,
         })
+    }
+
+    /// Schema tree via `information_schema` — see
+    /// `docs/adr-004-schema-introspection.md` §MySQL/MariaDB. The schema name
+    /// is bound as a parameter (it comes from the saved connection, so it is
+    /// never interpolated into SQL).
+    fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
+        let objects = self.introspect_objects()?;
+        Ok(SchemaTree {
+            database: self.database.clone(),
+            objects,
+        })
+    }
+}
+
+impl MySqlConnector {
+    /// All tables/views (of the connected schema) plus their per-object
+    /// detail. `TABLE_TYPE` is 'BASE TABLE' or 'VIEW'.
+    fn introspect_objects(&mut self) -> Result<Vec<SchemaObject>, ConnectorError> {
+        let names: Vec<(String, String)> = self.conn.exec_map(
+            "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA = :schema ORDER BY TABLE_NAME",
+            params! { "schema" => self.database.as_str() },
+            |row: (String, String)| row,
+        )?;
+
+        let mut objects = Vec::with_capacity(names.len());
+        for (name, table_type) in names {
+            objects.push(SchemaObject {
+                name: name.clone(),
+                kind: if table_type.eq_ignore_ascii_case("VIEW") {
+                    SchemaObjectKind::View
+                } else {
+                    SchemaObjectKind::Table
+                },
+                columns: self.introspect_columns(&name)?,
+                primary_key: self.introspect_primary_key(&name)?,
+                foreign_keys: self.introspect_foreign_keys(&name)?,
+                indexes: self.introspect_indexes(&name)?,
+            });
+        }
+        Ok(objects)
+    }
+
+    /// `COLUMNS`: name, full type (`COLUMN_TYPE`, e.g. `varchar(255)`) and
+    /// nullability, in ordinal position order.
+    fn introspect_columns(&mut self, table: &str) -> Result<Vec<SchemaColumn>, ConnectorError> {
+        let rows: Vec<(String, String, String)> = self.conn.exec_map(
+            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table \
+             ORDER BY ORDINAL_POSITION",
+            params! { "schema" => self.database.as_str(), "table" => table },
+            |row: (String, String, String)| row,
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|(name, data_type, is_nullable)| SchemaColumn {
+                name,
+                data_type,
+                nullable: is_nullable.eq_ignore_ascii_case("YES"),
+            })
+            .collect())
+    }
+
+    /// PK columns via `KEY_COLUMN_USAGE` (constraint 'PRIMARY'), in key order.
+    fn introspect_primary_key(&mut self, table: &str) -> Result<Vec<String>, ConnectorError> {
+        Ok(self.conn.exec_map(
+            "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table AND CONSTRAINT_NAME = 'PRIMARY' \
+             ORDER BY ORDINAL_POSITION",
+            params! { "schema" => self.database.as_str(), "table" => table },
+            |row: String| row,
+        )?)
+    }
+
+    /// FKs via `KEY_COLUMN_USAGE` (rows with a referenced table). Each
+    /// column pair keeps the constraint name; composite FKs surface as one
+    /// entry per pair, sharing the name (see the ADR).
+    fn introspect_foreign_keys(
+        &mut self,
+        table: &str,
+    ) -> Result<Vec<SchemaForeignKey>, ConnectorError> {
+        let rows: Vec<(String, String, String, Option<String>)> = self.conn.exec_map(
+            "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
+             FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table AND REFERENCED_TABLE_NAME IS NOT NULL \
+             ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION",
+            params! { "schema" => self.database.as_str(), "table" => table },
+            |row: (String, String, String, Option<String>)| row,
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(name, column, referenced_table, referenced_column)| SchemaForeignKey {
+                    name: Some(name),
+                    column,
+                    referenced_table,
+                    referenced_column: referenced_column.unwrap_or_else(|| "?".to_string()),
+                },
+            )
+            .collect())
+    }
+
+    /// Indexes via `STATISTICS` (PRIMARY excluded — exposed separately).
+    /// Rows come ordered by (INDEX_NAME, SEQ_IN_INDEX) and are grouped here
+    /// so each index carries its column list.
+    fn introspect_indexes(&mut self, table: &str) -> Result<Vec<SchemaIndex>, ConnectorError> {
+        let rows: Vec<(String, i64, String)> = self.conn.exec_map(
+            "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME \
+             FROM information_schema.STATISTICS \
+             WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table AND INDEX_NAME <> 'PRIMARY' \
+             ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+            params! { "schema" => self.database.as_str(), "table" => table },
+            |row: (String, i64, String)| row,
+        )?;
+
+        let mut grouped: Vec<(String, bool, Vec<String>)> = Vec::new();
+        for (name, non_unique, column) in rows {
+            match grouped.last_mut() {
+                Some((last_name, _, columns)) if *last_name == name => columns.push(column),
+                _ => grouped.push((name, non_unique == 0, vec![column])),
+            }
+        }
+        Ok(grouped
+            .into_iter()
+            .map(|(name, unique, columns)| SchemaIndex {
+                name,
+                columns,
+                unique,
+            })
+            .collect())
     }
 }
 

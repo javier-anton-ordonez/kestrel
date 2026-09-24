@@ -3,8 +3,17 @@
     "proyecto": "Kestrel",
     "note": "Tracker unico del proyecto. Fuente de verdad del trabajo. Puede cambiarse el 'estado' de una tarea, pero quien describe/redacta la tarea es el pm. Mantener SIEMPRE actualizado (estado, fechas y commit al terminar cada tarea).",
     "reglas": {
-      "estados": ["Todo", "Doing", "Review", "Done"],
-      "prioridades": ["P0", "P1", "P2"],
+      "estados": [
+        "Todo",
+        "Doing",
+        "Review",
+        "Done"
+      ],
+      "prioridades": [
+        "P0",
+        "P1",
+        "P2"
+      ],
       "flujo": "Todo -> Doing (desarrollador) -> Review (reviewer) -> Done (tester verifica criterios antes de Done)",
       "fechas": "ISO 8601 (YYYY-MM-DD). 'commit' se rellena con el hash del commit/push que cierra la tarea.",
       "prefix": "KES-N"
@@ -74,11 +83,11 @@
       "id": "KES-4",
       "nombre": "Explorador de esquema (SQL)",
       "descripcion": "Arbol de esquemas/tablas/vistas para motores SQL mostrando columnas (nombre, tipo, nullable), claves primarias/foraneas e indices. Refresh manual. La vista especial de Redis se gestiona en KES-11.",
-      "estado": "Todo",
+      "estado": "Done",
       "prioridad": "P1",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-09-24",
+      "fecha_fin": "2026-09-24",
+      "commit": "859a949",
       "criterios_aceptacion": [
         "Navegar arbol esquema -> tabla -> columnas",
         "Ver PK/FK/indices por tabla",
