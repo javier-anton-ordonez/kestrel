@@ -1,6 +1,11 @@
-// Typed wrappers around the KES-3 Tauri commands (src-tauri/src/config.rs).
+// Typed wrappers around the KES-3 Tauri commands (src-tauri/src/config.rs)
+// and the KES-4 schema command (src-tauri/src/db/schema.rs).
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectionEntry, ConnectionTestInfo } from "./types";
+import type {
+  ConnectionEntry,
+  ConnectionTestInfo,
+  SchemaTree,
+} from "./types";
 
 /** List all saved connections (in file order). */
 export function listConnections(): Promise<ConnectionEntry[]> {
@@ -20,6 +25,12 @@ export function deleteConnection(id: string): Promise<void> {
 /** Test a connection against its engine; resolves with engine metadata. */
 export function testConnection(config: ConnectionEntry): Promise<ConnectionTestInfo> {
   return invoke("test_connection", { config });
+}
+
+/** KES-4: introspect the schema of a saved connection (tables/views → columns,
+ * PK/FKs/indexes). Runs on a blocking thread pool in Rust. */
+export function getSchema(config: ConnectionEntry): Promise<SchemaTree> {
+  return invoke("get_schema", { config });
 }
 
 /** Normalize a rejected invoke into a readable message. */

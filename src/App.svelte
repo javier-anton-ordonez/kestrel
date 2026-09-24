@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import ConnectionCard from "./lib/components/ConnectionCard.svelte";
   import ConnectionForm from "./lib/components/ConnectionForm.svelte";
+  import SchemaViewer from "./lib/components/SchemaViewer.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import PythonPanel from "./lib/components/python/PythonPanel.svelte";
   import { deleteConnection, describeInvokeError, listConnections } from "./lib/api";
@@ -94,6 +95,13 @@ function openCreate() {
 
   /* KES-12: visibilidad del panel Python (un único punto de montaje). */
   let pythonOpen = $state(false);
+
+  /* KES-4: conexión abierta en el workspace (explorador de esquema). */
+  let opened = $state<ConnectionEntry | null>(null);
+
+  function openConnection(conn: ConnectionEntry) {
+    opened = conn;
+  }
 </script>
 
 {#snippet iconSearch()}
@@ -251,6 +259,9 @@ function openCreate() {
   </svg>
 {/snippet}
 
+{#if opened}
+  <SchemaViewer connection={opened} onClose={() => (opened = null)} />
+{:else}
 <div class="home">
   <!-- Thin app title bar (--bg-topbar; shared with KES-12 — DO NOT modify) -->
   <header class="topbar">
@@ -385,6 +396,7 @@ function openCreate() {
             {#each connections as conn (conn.id)}
               <ConnectionCard
                 connection={conn}
+                onOpen={openConnection}
                 onEdit={openEdit}
                 onDelete={(del) => {
                   deleting = del;
@@ -399,7 +411,8 @@ function openCreate() {
   </div>
 <!-- KES-12: panel Python (único punto de montaje; overlay sobre la home). -->
   <PythonPanel open={pythonOpen} onclose={() => (pythonOpen = false)} />
-</div>
+  </div>
+{/if}
 
 {#if formOpen}
   <ConnectionForm initial={editing} onClose={closeForm} onSaved={onSaved} />
