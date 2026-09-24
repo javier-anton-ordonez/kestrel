@@ -23,3 +23,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 mysql = { version = "28", default-features = false, features = ["buffer-pool", "minimal-rust"] }
 redis = { version = "1.7" }
 thiserror = "2"
+
+# ids for saved connections (KES-3): uuid v4. getrandom is already in the tree
+# via tauri, so this adds no new transitive deps; the CONTRACT pins "<uuid>".
+uuid = { version = "1", features = ["v4"] }
