@@ -78,10 +78,24 @@ impl Connector for MySqlConnector {
         // that is drained only for side effects (and, when it has no columns,
         // for the DML affected-rows count); multi-set fan-out is a later
         // concern (KES-7).
+        //
+        // An ERR packet from a LATER statement of the batch arrives as a result
+        // set with no columns whose row stream yields `Some(Err(..))` (the
+        // crate holds it in its `Errored` state, surfaced through `next()`).
+        // Such sets are therefore drained EXPLICITLY — never through
+        // `ResultSet`'s `Drop`, whose `while self.next().is_some() {}` consumes
+        // and discards that final `Some(Err)`, turning a failed batch into a
+        // silent `Ok`. The affected count is read BEFORE the drain (while the
+        // state is still the OK packet) so a later error cannot zero it
+        // (KES-15).
         let mut first_set_taken = false;
         while let Some(result_set) = result.iter() {
             if result_set.columns().as_ref().is_empty() {
-                affected_rows = result_set.affected_rows();
+                let last_affected = result_set.affected_rows();
+                for item in result_set {
+                    item?;
+                }
+                affected_rows = last_affected;
                 continue;
             }
             if first_set_taken {
