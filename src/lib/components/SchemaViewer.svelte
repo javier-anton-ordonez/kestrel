@@ -7,6 +7,7 @@
   // without touching the backend. Deep data-grid/query views are KES-5/7.
   import { onMount } from "svelte";
   import { describeInvokeError, getSchema } from "../api";
+  import WindowControls from "./WindowControls.svelte";
   import { ENGINE_LABELS } from "../types";
   import type {
     ConnectionEntry,
@@ -142,7 +143,7 @@
   {/snippet}
 
   <div class="workspace">
-  <header class="ws-topbar">
+  <header class="ws-topbar" data-tauri-drag-region="deep">
     <button class="icon-btn" type="button" title="Back to connections"
       aria-label="Back to connections" onclick={onClose}>
       {@render iconBack()}
@@ -156,6 +157,9 @@
         {loading ? "Refreshing…" : "Refresh"}
       </button>
     {/if}
+    <!-- KES-16: custom min/max/close cluster (last → flush right; buttons are
+         excluded from the deep drag region above by Tauri's drag.js) -->
+    <WindowControls />
   </header>
 
   <div class="ws-body">

@@ -11,6 +11,7 @@
   import SchemaViewer from "./lib/components/SchemaViewer.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import PythonPanel from "./lib/components/python/PythonPanel.svelte";
+  import WindowControls from "./lib/components/WindowControls.svelte";
   import { deleteConnection, describeInvokeError, listConnections } from "./lib/api";
   import type { ConnectionEntry } from "./lib/types";
 
@@ -263,8 +264,12 @@ function openCreate() {
   <SchemaViewer connection={opened} onClose={() => (opened = null)} />
 {:else}
 <div class="home">
-  <!-- Thin app title bar (--bg-topbar; shared with KES-12 — DO NOT modify) -->
-  <header class="topbar">
+  <!-- Thin app title bar (--bg-topbar; shared with KES-12 — tokens untouched).
+       KES-16: whole bar is a deep drag region (brand text + empty space move
+       the window, double-click maximizes natively via Tauri's drag.js on
+       Linux). Buttons below (Python, gear, WindowControls) are excluded
+       automatically by Tauri's isClickableElement check, so they stay clickable. -->
+  <header class="topbar" data-tauri-drag-region="deep">
     <span class="topbar-brand">Kestrel</span>
     <div class="topbar-actions">
       <button
@@ -280,6 +285,9 @@ function openCreate() {
       <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
         {@render iconGear()}
       </button>
+      <!-- KES-16: window controls cluster (min/max/close) — always last in the
+           right-hand group so it sits flush at the topbar's right edge. -->
+      <WindowControls />
     </div>
   </header>
 
