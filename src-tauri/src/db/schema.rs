@@ -101,9 +101,7 @@ pub fn load_schema(entry: &ConnectionEntry) -> Result<SchemaTree, String> {
         .to_db_config()
         .map_err(|err| format!("{}: {err}", entry.engine.as_str()))?;
     let mut connector = db_connect(db_config).map_err(|err| friendly_error(entry, err))?;
-    connector
-        .schema()
-        .map_err(|err| friendly_error(entry, err))
+    connector.schema().map_err(|err| friendly_error(entry, err))
 }
 
 /// Introspect the schema of a saved connection. Runs on a blocking thread
