@@ -252,9 +252,9 @@
       "id": "KES-15",
       "nombre": "Bug MySQL: execute traga errores de sentencias posteriores en batch multi-set",
       "descripcion": "Detectado por tester en KES-2 (H1): en un batch multi-statement, un ERR packet de una sentencia posterior (sin columnas) cae en la rama columns.is_empty() -> affected_rows se pone a 0 y el drop-drain del ResultSet se traga el Some(Err), devolviendo Ok en vez de ConnectorError. Repro: 'INSERT INTO t VALUES (1); SELECT * FROM missing' -> Ok{columns:[],rows:[],affected_rows:0}; 'SELECT 1; SELECT * FROM missing' -> Ok con primer set y error silencioso; un fallo posterior tambien anula el affected_rows de un DML anterior. Relevante para KES-7 (ver resultados y errores). Revisar el drenado del ResultSet (while self.next().is_some() {}) para no descartar errores; cerrar con E2E cuando haya motor MySQL/MariaDB live (comandos en adr-002-connectors.md seccion 4).",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-09-24",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
