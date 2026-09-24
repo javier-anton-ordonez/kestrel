@@ -288,6 +288,21 @@
         "Doble-click en la topbar maximiza/restaura",
         "La ventana se ve bien a 1280x800 y 900x600 sin roturas"
       ]
+    },
+    {
+      "id": "KES-17",
+      "nombre": "Coherencia config-path KES-3/KES-12 + race de env en tests",
+      "descripcion": "Dos hallazgos de la integracion de ramas (2026-09-24), resueltos juntos por tocar la misma zona de config: (1) [reviewer KES-12, moderado] python::config_path() reimplementa la resolucion del config con su propio override 'KESTREL_CONFIG' e ignora XDG_CONFIG_HOME y KESTREL_CONFIG_DIR que si honra config::kestrel_config_dir() de KES-3 -> en un entorno XDG, el runner Python pasaria al hijo un path distinto al que usa la app. Solucion: python.rs debe delegar en config::kestrel_config_dir().join(\"connections.json\"). (2) [merge KES-12, fallo determinista] config::tests::config_dir_resolution hace remove_var(\"HOME\") a nivel de proceso sin restaurarlo (SAFETY claim 'single-threaded' falso bajo cargo test paralelo) -> python::tests::config_path_falls_back_to_home panic (lee HOME). Solucion: scope de mutacion de env con guard RAII que restaura HOME/XDG_CONFIG_HOME/KESTREL_CONFIG_DIR al final del test (o equivalente). No es bug de produccion (ficheros identicos a las ramas); solo emerge al combinar.",
+      "estado": "Doing",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-09-24",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "python.rs usa config::kestrel_config_dir() como fuente unica del path de connections.json (mismo comportamiento que KES-3 ante XDG/KESTREL_CONFIG_DIR)",
+        "Los tests de config.rs restauran el env mutado (al menos HOME y las vars que toquen) tras ejecutarse; cargo test completo pasa en main mergeado (el test python::tests::config_path_falls_back_to_home YA NO falla)",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+      ]
     }
   ]
 }
