@@ -199,11 +199,15 @@
       "id": "KES-12",
       "nombre": "Python 'serverless' (subproceso python3)",
       "descripcion": "Editor integrado para scripts Python que se ejecutan como subproceso 'python3' con acceso a las conexiones definidas (DSN/credenciales vía env), consola de salida y errores. Permite consultas programadas sin levantar un servicio.",
-      "estado": "Todo",
+      "estado": "Done",
       "prioridad": "P1",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-09-23",
+      "fecha_fin": "2026-09-24",
+      "commit": {
+        "hash": "278e02d",
+        "mensaje": "KES-12: Python serverless - subprocess runner (spawn_blocking, Tauri events, process-group stop), kestrel.py helper API (sqlite full, mysql/redis optional), PythonPanel UI + topbar button, ADR-003",
+        "fecha": "2026-09-23"
+      },
       "criterios_aceptacion": [
         "Ejecutar script -> salida en consola",
         "Errores de proceso visibles",

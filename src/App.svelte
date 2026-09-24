@@ -1,13 +1,15 @@
 <script lang="ts">
-  /* KES-14 home screen (DB Pro aesthetic) + KES-3 real connection data.
-     App.svelte only composes: ConnectionForm / ConnectionCard / ConfirmDialog
-     live under src/lib/components/ and talk to the Rust config module via
-     the typed wrappers in src/lib/api.ts. The topbar strip (brand + gear) is
-     shared with KES-12 — not modified here. */
+  /* KES-14 home screen (DB Pro aesthetic) + KES-3 real connection data
+     + KES-12 Python panel.
+     App.svelte only composes: ConnectionForm / ConnectionCard / ConfirmDialog /
+     PythonPanel live under src/lib/components/ and talk to the Rust config and
+     python modules via the typed wrappers in src/lib/api.ts. The topbar strip
+     (brand + gear) is shared with KES-12 — not modified here. */
   import { onMount } from "svelte";
   import ConnectionCard from "./lib/components/ConnectionCard.svelte";
   import ConnectionForm from "./lib/components/ConnectionForm.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
+  import PythonPanel from "./lib/components/python/PythonPanel.svelte";
   import { deleteConnection, describeInvokeError, listConnections } from "./lib/api";
   import type { ConnectionEntry } from "./lib/types";
 
@@ -50,7 +52,7 @@
 
   onMount(loadConnections);
 
-  function openCreate() {
+function openCreate() {
     editing = null;
     formOpen = true;
   }
@@ -89,6 +91,9 @@
       deletingBusy = false;
     }
   }
+
+  /* KES-12: visibilidad del panel Python (un único punto de montaje). */
+  let pythonOpen = $state(false);
 </script>
 
 {#snippet iconSearch()}
@@ -174,6 +179,24 @@
   </svg>
 {/snippet}
 
+{#snippet iconPython()}
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="3" y="4" width="18" height="14" rx="2" />
+    <path d="m8 9 3 2.5L8 14" />
+    <path d="M12.5 14.5H16" />
+  </svg>
+{/snippet}
+
 {#snippet iconTable()}
   <svg
     width="14"
@@ -232,9 +255,21 @@
   <!-- Thin app title bar (--bg-topbar; shared with KES-12 — DO NOT modify) -->
   <header class="topbar">
     <span class="topbar-brand">Kestrel</span>
-    <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
-      {@render iconGear()}
-    </button>
+    <div class="topbar-actions">
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label="Python scripts"
+        title="Python scripts"
+        class:is-active={pythonOpen}
+        onclick={() => (pythonOpen = !pythonOpen)}
+      >
+        {@render iconPython()}
+      </button>
+      <button class="icon-btn" type="button" aria-label="Settings" title="Settings">
+        {@render iconGear()}
+      </button>
+    </div>
   </header>
 
   <div class="home-scroll">
@@ -362,6 +397,8 @@
       </section>
     </main>
   </div>
+<!-- KES-12: panel Python (único punto de montaje; overlay sobre la home). -->
+  <PythonPanel open={pythonOpen} onclose={() => (pythonOpen = false)} />
 </div>
 
 {#if formOpen}
@@ -422,5 +459,17 @@
     margin: 0 0 14px;
     font-size: 12px;
     color: var(--text-muted);
+  }
+
+  /* KES-12: clúster derecho de la topbar (botón Python añadido junto al gear). */
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .icon-btn.is-active {
+    background: var(--surface-selected);
+    color: var(--text-primary);
   }
 </style>

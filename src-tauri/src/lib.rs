@@ -1,5 +1,6 @@
 pub mod config;
 pub mod db;
+pub mod python;
 
 use tauri::Manager;
 
@@ -7,8 +8,11 @@ use tauri::Manager;
 ///
 /// - `config::ConfigStore` (the local `connections.json` store, CONTRACT in
 ///   KES-3) is created from the resolved config dir and managed as app state.
+/// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
+///   managed as app state.
 /// - Commands: `list_connections`, `save_connection`, `delete_connection`,
-///   `test_connection` (see `config.rs`).
+///   `test_connection` (see `config.rs`) and `python::run_python_script`,
+///   `python::stop_python` (see `python.rs`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -16,11 +20,14 @@ pub fn run() {
             app.manage(config::ConfigStore::new(config::kestrel_config_dir()));
             Ok(())
         })
+        .manage(python::PythonState::new())
         .invoke_handler(tauri::generate_handler![
             config::list_connections,
             config::save_connection,
             config::delete_connection,
             config::test_connection,
+            python::run_python_script,
+            python::stop_python,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
