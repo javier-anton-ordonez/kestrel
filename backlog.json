@@ -284,7 +284,7 @@
     {
       "id": "KES-16",
       "nombre": "Polish ventana: sin decoraciones del SO + chrome custom estilo DBPro",
-      "descripcion": "Peticion del usuario (2026-09-23): quitar las decoraciones nativas de la ventana (titlebar del sistema) para una estetica mas limpia tipo DBPro. En Tauri 2 (Linux v1): decorations:false en tauri.conf.json, region de arrastre (drag region) en la topbar para mover la ventana, y controles custom minimizar/maximizar/cerrar dibujados en la topbar con los tokens de la spec (iconos lineales 14-16px stroke 1.5, hover states, alineados a la derecha junto al gear/boton Python). Cuidar: doble-click en topbar maximiza/restaura, el drag region no debe interferir con los botones existentes (brand Kestrel, gear, boton Python de KES-12), y el layout sigue bien a 1280x800 y 900x600.",
+      "descripcion": "Peticion del usuario (2026-09-23): quitar las decoraciones nativas de la ventana (titlebar del sistema) para una estetica mas limpia tipo DBPro. En Tauri 2 (Linux v1): decorations:false en tauri.conf.json, region de arrastre (drag region) en la topbar para mover la ventana, y controles custom minimizar/maximizar/cerrar dibujados en la topbar con los tokens de la spec (iconos lineales 14-16px stroke 1.5, hover states, alineados a la derecha junto al gear/boton Python). Cuidar: doble-click en topbar maximiza/restaura, el drag region no debe interferir con los botones existentes (brand Kestrel, gear, boton Python de KES-12), y el layout sigue bien a 1280x800 y 900x600. RE-CONFIRMADO por el jefe 2026-09-24 ('quiero que quites las decoraciones de la ventana de la aplicacion, me parecen feas') — primera tarea de la proxima sesion.",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -311,6 +311,40 @@
         "python.rs usa config::kestrel_config_dir() como fuente unica del path de connections.json (mismo comportamiento que KES-3 ante XDG/KESTREL_CONFIG_DIR)",
         "Los tests de config.rs restauran el env mutado (al menos HOME y las vars que toquen) tras ejecutarse; cargo test completo pasa en main mergeado (el test python::tests::config_path_falls_back_to_home YA NO falla)",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+      ]
+    },
+    {
+      "id": "KES-18",
+      "nombre": "Espacio Python embebido por conexion (mini-entorno sin setup)",
+      "descripcion": "Junto al boton de ejecutar sentencias SQL, un boton 'Ejecutar Python' abre un mini-entorno embebido: la conexion activa del visor ya viene montada (host/puerto/credenciales/BD y drivers Python resueltos) de modo que el usuario solo escribe la logica de la sentencia (helper predefinido tipo query()/conn), sin crear venv, sin requirements, sin importar librerias ni escribir credenciales: 'como si fuese un mini entorno de desarrollo embebido para no salir de la app' (vision del jefe 2026-09-24). Ejecucion sobre el runner serverless de KES-12 (subproceso python3, UI no bloqueada).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Boton 'Ejecutar Python' junto al de ejecutar SQL, con la conexion activa del visor ya montada (sin credenciales/DSN en el codigo del usuario)",
+        "El script de usuario solo escribe logica con helper predefinido (p.ej. query()) - sin imports de drivers, sin venv, sin requirements",
+        "Funciona contra SQLite y MySQL/MariaDB; los drivers Python los resuelve el runner en el entorno efimero",
+        "Resultados y errores visibles en consola embebida; la UI no se bloquea durante la ejecucion",
+        "Cambiar de conexion re-monta el contexto Python (o bloquea la ejecucion si no hay conexion abierta)",
+        "ADR actualizado con el contrato del contexto Python por conexion"
+      ]
+    },
+    {
+      "id": "KES-19",
+      "nombre": "Hotfix: comentario CSS colado en el markup de SchemaViewer",
+      "descripcion": "Bug visual reportado por el jefe al probar (2026-09-24): al abrir el explorador de esquema se veia el texto '/* ---- line icons (14-16px, stroke 1.5, currentColor) ---- */' arriba a la izquierda. Causa: comentario CSS entre </script> y el markup (linea 86 de SchemaViewer.svelte) que Svelte renderiza como texto literal. Fix: eliminar la linea. Se aprovecha para registrar la feature custom-protocol de Cargo.toml (build de produccion, ver notas).",
+      "estado": "Doing",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-09-24",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Al abrir el explorador de esquema no aparece texto sobrante en la esquina superior",
+        "El resto del SchemaViewer queda visualmente identico (iconos linea intactos)",
+        "npm run check y check:ts siguen verdes",
+        "El binario release reconstruido muestra el fix"
       ]
     }
   ]

@@ -83,7 +83,7 @@
   }
 </script>
 
-  /* ---- line icons (14-16px, stroke 1.5, currentColor) ---- */
+  
 
   {#snippet iconBack()}
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
