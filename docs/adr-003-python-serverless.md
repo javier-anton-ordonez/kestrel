@@ -38,8 +38,11 @@ salida desbocada, y una API Python mínima (`kestrel.connections()`,
 
 | Variable | Contenido |
 |---|---|
-| `KESTREL_CONFIG` | Ruta al config de conexiones (por defecto `~/.config/kestrel/connections.json`; el runner permite override por env al lanzar la app) |
+| `KESTREL_CONFIG` | Ruta al config de conexiones que el runner **inyecta en el hijo** (salida hacia el subproceso): la resuelve SIEMPRE vía `config::kestrel_config_dir()` — fuente única (KES-3/KES-17) — y NO es override de entrada: el runner ya no lee esta variable al arrancar (pre-KES-17 sí lo hacía). Precedencia de override *de entrada*: `KESTREL_CONFIG_DIR` → `XDG_CONFIG_HOME` → `HOME` |
 | `PYTHONPATH` | Directorio temporal con el helper `kestrel.py` |
+
+El subproceso la recibe ya resuelta; el helper Python usa `KESTREL_CONFIG`
+como override de su fallback standalone (ver §7).
 
 El helper no recibe credenciales por argumento: las lee del config (env →
 fichero). Las credenciales viajan en claro en el config en v1 (decisión del
@@ -91,8 +94,10 @@ El frontend se suscribe con `@tauri-apps/api/event.listen` (capability
 
 Superficie (docstring completa en el propio módulo):
 
-- `kestrel.connections()` → lista de dicts del config (`KESTREL_CONFIG` o
-  por defecto `~/.config/kestrel/connections.json`); error claro si falta.
+- `kestrel.connections()` → lista de dicts del config (`KESTREL_CONFIG` o,
+  en uso standalone, `_default_config_path()`: `KESTREL_CONFIG_DIR` →
+  `XDG_CONFIG_HOME` → `HOME/.config/kestrel` → temp del SO, espejo de la
+  resolución del runner); error claro si falta.
 - `kestrel.find_connection(name_or_id)` → un dict por id o name.
 - `kestrel.connect(dict)` → despacha por `engine` a sqlite/mysql/redis.
 - `kestrel.sqlite(path)` → helper SQLite con `query(sql, params)` y
