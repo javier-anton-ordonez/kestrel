@@ -30,3 +30,11 @@ thiserror = "2"
 # ids for saved connections (KES-3): uuid v4. getrandom is already in the tree
 # via tauri, so this adds no new transitive deps; the CONTRACT pins "<uuid>".
 uuid = { version = "1", features = ["v4"] }
+
+
+# Production asset serving (Tauri v2): without this feature the standalone
+# binary cannot serve the embedded frontend (tauri://localhost) -> white
+# window. `npm run tauri build` enables it automatically; manual build:
+#   cargo build --release --features custom-protocol
+[features]
+custom-protocol = ["tauri/custom-protocol"]
