@@ -54,7 +54,7 @@
 </script>
 
 <div class="connection-card">
-  <button class="card-main" type="button" onclick={() => onEdit(connection)}>
+  <button class="card-main" type="button" title="Open schema explorer" aria-label="Open schema explorer" onclick={() => onOpen(connection)}>
     <span class="engine-tile engine-{connection.engine}">
       <svg
         width="14"

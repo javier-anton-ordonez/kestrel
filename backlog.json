@@ -335,16 +335,33 @@
       "id": "KES-19",
       "nombre": "Hotfix: comentario CSS colado en el markup de SchemaViewer",
       "descripcion": "Bug visual reportado por el jefe al probar (2026-09-24): al abrir el explorador de esquema se veia el texto '/* ---- line icons (14-16px, stroke 1.5, currentColor) ---- */' arriba a la izquierda. Causa: comentario CSS entre </script> y el markup (linea 86 de SchemaViewer.svelte) que Svelte renderiza como texto literal. Fix: eliminar la linea. Se aprovecha para registrar la feature custom-protocol de Cargo.toml (build de produccion, ver notas).",
+      "estado": "Done",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-09-24",
+      "fecha_fin": "2026-09-24",
+      "commit": "91fa717",
+      "criterios_aceptacion": [
+        "Al abrir el explorador de esquema no aparece texto sobrante en la esquina superior",
+        "El resto del SchemaViewer queda visualmente identico (iconos linea intactos)",
+        "npm run check y check:ts siguen verdes",
+        "El binario release reconstruido muestra el fix"
+      ]
+    },
+    {
+      "id": "KES-20",
+      "nombre": "Abrir BD con clic en toda la tarjeta de conexion",
+      "descripcion": "Peticion del jefe al probar (2026-09-24): 'no quiero apuntar exactamente a ese boton pequeño, quiero que todo el boton de la base de datos al darle se abra'. El clic en el cuerpo de la tarjeta pasa de abrir Editar (KES-3) a abrir el explorador de esquema (KES-4); editar sigue accesible via el boton editar pequeño de la tarjeta.",
       "estado": "Doing",
       "prioridad": "P1",
       "fecha_inicio": "2026-09-24",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Al abrir el explorador de esquema no aparece texto sobrante en la esquina superior",
-        "El resto del SchemaViewer queda visualmente identico (iconos linea intactos)",
-        "npm run check y check:ts siguen verdes",
-        "El binario release reconstruido muestra el fix"
+        "Clic en cualquier punto del cuerpo de la tarjeta abre el explorador de esquema",
+        "Editar sigue disponible (boton editar explicito en la tarjeta)",
+        "Tooltip/aria-label coherentes en toda la tarjeta",
+        "check:ts y svelte-check verdes",
+        "El binario release reconstruido refleja el cambio"
       ]
     }
   ]
