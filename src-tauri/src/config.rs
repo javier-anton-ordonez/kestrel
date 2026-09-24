@@ -728,9 +728,14 @@ mod tests {
     /// The config directory resolver follows XDG/HOME and respects the override.
     #[test]
     fn config_dir_resolution() {
+        // Guard RAII (KES-17): restaura HOME/XDG_CONFIG_HOME/KESTREL_CONFIG_DIR
+        // al salir del test, aunque falle — paralelo-safe con el resto de tests
+        // del binario (antes dejaba HOME borrado y python::config_path_falls_
+        // back_to_home paniqueba bajo el runner paralelo de cargo test).
+        let _guard =
+            crate::test_env::EnvGuard::capture(&["KESTREL_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"]);
         let override_dir = std::env::temp_dir().join("kestrel-cfg-override");
-        // SAFETY: dedicated test process env — single-threaded, no concurrent
-        // reads of these variables (Rust 2024 marks set_var/remove_var unsafe).
+        // SAFETY: el guard restaura las tres variables al salir del test.
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", &override_dir);
         }
@@ -762,5 +767,6 @@ mod tests {
         unsafe {
             std::env::remove_var("HOME");
         }
+        // `_guard` restaura el entorno original al salir (incluido HOME).
     }
 }

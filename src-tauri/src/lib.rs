@@ -1,6 +1,8 @@
 pub mod config;
 pub mod db;
 pub mod python;
+#[cfg(test)]
+pub(crate) mod test_env;
 
 use tauri::Manager;
 
