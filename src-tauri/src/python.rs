@@ -22,8 +22,12 @@
 //!
 //! Variables de entorno del hijo:
 //!
-//! - `KESTREL_CONFIG` → ruta al config de conexiones (contrato KES-3,
-//!   por defecto `~/.config/kestrel/connections.json`).
+//! - `KESTREL_CONFIG` → ruta al config de conexiones (contrato KES-3). El
+//!   runner la resuelve SIEMPRE a través de `config::kestrel_config_dir()`
+//!   (`KESTREL_CONFIG_DIR` → `XDG_CONFIG_HOME` → `HOME`; fuente única, KES-3 /
+//!   KES-17) y se la pasa al hijo tal cual: `KESTREL_CONFIG` es **salida**
+//!   hacia el subproceso, no un override de entrada para el runner. `kestrel.py`
+//!   la usa como override de su fallback standalone (ver `kestrel.py`).
 //! - `PYTHONPATH` → directorio temporal donde se escribe el helper
 //!   `kestrel.py` (embebido en el binario vía `include_str!`).
 
@@ -113,19 +117,16 @@ pub struct ExitEvent {
     pub code: i32,
 }
 
-/// Ruta del config de conexiones (env `KESTREL_CONFIG` o `~/.config/kestrel/connections.json`).
+/// Ruta del config de conexiones (contrato KES-3).
+///
+/// Fuente única: delega en `config::kestrel_config_dir()` (KES-3), que honra
+/// `KESTREL_CONFIG_DIR` → `XDG_CONFIG_HOME` → `HOME`. python.rs **no**
+/// reimplementa la resolución (fix KES-17: el resolver propio ignoraba XDG y
+/// podía divergir del path que usa la app). El path resuelto se pasa al hijo
+/// vía la env `KESTREL_CONFIG` en [`spawn_python`] — esa env es *salida* hacia
+/// el subproceso, no un override de entrada para el runner.
 pub fn config_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("KESTREL_CONFIG") {
-        return PathBuf::from(p);
-    }
-    #[cfg(unix)]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join(".config")
-            .join("kestrel")
-            .join("connections.json");
-    }
-    PathBuf::from("connections.json")
+    crate::config::kestrel_config_dir().join("connections.json")
 }
 
 /// Busca el ejecutable `python3` en el PATH actual.
@@ -417,23 +418,114 @@ mod tests {
         assert!(find_python3().is_some());
     }
 
+    /// `config_path()` delega en la resolución de KES-3 (`kestrel_config_dir`)
+    /// y añade el nombre de fichero del contrato; no tiene lógica propia.
     #[test]
     fn config_path_falls_back_to_home() {
-        let prev = std::env::var_os("KESTREL_CONFIG");
-        // Safety: solo este test toca KESTREL_CONFIG dentro del binario de tests;
-        // el resto de tests pasa el config explícitamente a run_script_with.
-        unsafe { std::env::remove_var("KESTREL_CONFIG") };
-        let p = config_path();
+        // Guard RAII (KES-17): fija y restaura el entorno de forma
+        // paralelo-safe. Antes, `config::tests::config_dir_resolution` dejaba
+        // HOME borrado a nivel de proceso y este test (que leía el HOME
+        // ambiente) paniqueba bajo el runner paralelo de cargo test. Ahora el
+        // test ni siquiera depende del HOME ambiente: fija el suyo.
+        let _guard =
+            crate::test_env::EnvGuard::capture(&["KESTREL_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"]);
+        // SAFETY: el guard restaura las tres variables al salir del test.
+        unsafe {
+            std::env::remove_var("KESTREL_CONFIG_DIR");
+            std::env::remove_var("XDG_CONFIG_HOME");
+            std::env::set_var("HOME", "/tmp/kestrel-py-home");
+        }
         assert_eq!(
-            p,
-            PathBuf::from(std::env::var_os("HOME").unwrap())
+            config_path(),
+            PathBuf::from("/tmp/kestrel-py-home")
                 .join(".config")
                 .join("kestrel")
                 .join("connections.json")
         );
-        if let Some(v) = prev {
-            unsafe { std::env::set_var("KESTREL_CONFIG", v) };
+
+        // XDG gana a HOME (resolución idéntica a config::kestrel_config_dir).
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", "/tmp/kestrel-py-xdg");
         }
+        assert_eq!(
+            config_path(),
+            PathBuf::from("/tmp/kestrel-py-xdg")
+                .join("kestrel")
+                .join("connections.json")
+        );
+
+        // El override KESTREL_CONFIG_DIR también se aplica (mismo resolver).
+        unsafe {
+            std::env::remove_var("XDG_CONFIG_HOME");
+            std::env::set_var("KESTREL_CONFIG_DIR", "/tmp/kestrel-py-override");
+        }
+        assert_eq!(
+            config_path(),
+            PathBuf::from("/tmp/kestrel-py-override").join("connections.json")
+        );
+        // `_guard` restaura HOME/XDG_CONFIG_HOME/KESTREL_CONFIG_DIR al salir.
+    }
+
+    /// El fallback *standalone* de `kestrel.py` (sin `KESTREL_CONFIG`)
+    /// reproduce el orden de resolución de `config::kestrel_config_dir`
+    /// (KESTREL_CONFIG_DIR → XDG_CONFIG_HOME → HOME; KES-17). El env se fija
+    /// solo en el proceso hijo (`Command::env`/`env_remove`), así que este
+    /// test es paralelo-safe sin tocar el entorno del proceso de tests.
+    #[test]
+    fn kestrel_py_default_config_mirrors_kestrel_resolution() {
+        let (run_dir, _script, _helper) = prepare_run_dir("").unwrap();
+        let python = python3();
+        let default_config = |override_dir: Option<&str>, xdg: Option<&str>| -> String {
+            let mut cmd = Command::new(&python);
+            cmd.arg("-c")
+                .arg("import kestrel; print(kestrel.config_path())")
+                .env("PYTHONPATH", &run_dir)
+                .env("HOME", "/tmp/kestrel-py-default-home")
+                .env_remove("KESTREL_CONFIG");
+            match override_dir {
+                Some(dir) => {
+                    cmd.env("KESTREL_CONFIG_DIR", dir);
+                }
+                None => {
+                    cmd.env_remove("KESTREL_CONFIG_DIR");
+                }
+            }
+            match xdg {
+                Some(dir) => {
+                    cmd.env("XDG_CONFIG_HOME", dir);
+                }
+                None => {
+                    cmd.env_remove("XDG_CONFIG_HOME");
+                }
+            }
+            let out = cmd.output().expect("python3 -c kestrel.config_path");
+            assert!(out.status.success(), "kestrel.config_path debe imprimir");
+            String::from_utf8(out.stdout)
+                .expect("stdout utf-8")
+                .trim()
+                .to_string()
+        };
+
+        // Sin XDG ni override → HOME/.config/kestrel/connections.json.
+        assert_eq!(
+            default_config(None, None),
+            "/tmp/kestrel-py-default-home/.config/kestrel/connections.json"
+        );
+        // XDG gana a HOME — el fallback ya no ignora XDG (hallazgo KES-17).
+        assert_eq!(
+            default_config(None, Some("/tmp/kestrel-py-xdg")),
+            "/tmp/kestrel-py-xdg/kestrel/connections.json"
+        );
+        // KESTREL_CONFIG_DIR gana a todo, igual que el resolver Rust.
+        assert_eq!(
+            default_config(
+                Some("/tmp/kestrel-py-override"),
+                Some("/tmp/kestrel-py-xdg")
+            ),
+            "/tmp/kestrel-py-override/connections.json"
+        );
+
+        let _ = fs::remove_dir_all(&run_dir);
     }
 
     #[test]

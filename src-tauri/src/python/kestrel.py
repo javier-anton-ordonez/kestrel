@@ -17,10 +17,12 @@ configuradas en Kestrel sin levantar ningún servicio:
     # my = kestrel.mysql("127.0.0.1", 3306, "root", "secreto", "mibd")
     # rd = kestrel.redis("127.0.0.1", 6379, None, 0)
 
-El fichero de configuración se lee de la variable de entorno ``KESTREL_CONFIG``
-(línea de comandos del runner de Kestrel) y, si no existe, del camino por
-defecto ``~/.config/kestrel/connections.json`` — el mismo contrato que consume
-la propia app (ver KES-3 / ADR-003):
+El fichero de configuración se lee de la variable de entorno ``KESTREL_CONFIG``:
+la app resuelve la ruta UNA sola vez en Rust (`config::kestrel_config_dir()`,
+que honra ``KESTREL_CONFIG_DIR`` → ``XDG_CONFIG_HOME`` → ``~/.config/kestrel``;
+ver KES-3 / KES-17) y se la pasa al subproceso. Si kestrel.py se usa
+*standalone* (fuera de la app) sin ``KESTREL_CONFIG``, se aplica
+``_default_config_path()``, espejo del mismo orden de resolución:
 
     {"version": 1, "connections": [{"id", "name", "engine",
       "host", "port", "username", "password", "database", "path"}]}
@@ -46,6 +48,7 @@ import json
 import os
 import shlex
 import sqlite3
+import tempfile
 
 __all__ = [
     "config_path",
@@ -56,10 +59,6 @@ __all__ = [
     "mysql",
     "redis",
 ]
-
-DEFAULT_CONFIG = os.path.join(
-    os.path.expanduser("~"), ".config", "kestrel", "connections.json"
-)
 
 # Mensajes de error para motores cuyo driver Python no es stdlib (v1).
 _MSG_MYSQL = (
@@ -73,9 +72,39 @@ _MSG_REDIS = (
 )
 
 
+def _default_config_path() -> str:
+    """Camino por defecto al config, espejo de `config::kestrel_config_dir()`
+    de Kestrel (KES-3 / KES-17): `KESTREL_CONFIG_DIR` → `XDG_CONFIG_HOME` →
+    `HOME/.config/kestrel`; último recurso, el directorio temporal del SO
+    (solo si ni XDG ni HOME existen, p.ej. sandboxes sin home).
+
+    Este fallback **solo** se consulta cuando kestrel.py se usa standalone
+    (fuera de la app): el runner de Kestrel resuelve la ruta UNA sola vez en
+    Rust (fuente única, ver `config::kestrel_config_dir`) y la pasa al
+    subproceso por la env `KESTREL_CONFIG`, así que en la app `config_path()`
+    siempre devuelve el valor inyectado y esta función no llega a ejecutarse.
+    """
+    override_dir = os.environ.get("KESTREL_CONFIG_DIR")
+    if override_dir:
+        return os.path.join(override_dir, "connections.json")
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return os.path.join(xdg, "kestrel", "connections.json")
+    home = os.environ.get("HOME")
+    if home:
+        return os.path.join(home, ".config", "kestrel", "connections.json")
+    return os.path.join(tempfile.gettempdir(), "kestrel", "connections.json")
+
+
 def config_path() -> str:
-    """Camino al fichero de config (env KESTREL_CONFIG o el valor por defecto)."""
-    return os.environ.get("KESTREL_CONFIG", DEFAULT_CONFIG)
+    """Camino al fichero de config de conexiones.
+
+    La app resuelve la ruta (contrato KES-3) y la inyecta por la env
+    ``KESTREL_CONFIG``: ese valor manda. Sin ``KESTREL_CONFIG`` (uso
+    standalone de kestrel.py) se aplica ``_default_config_path()``, espejo
+    del mismo orden de resolución del runner (ver arriba).
+    """
+    return os.environ.get("KESTREL_CONFIG", _default_config_path())
 
 
 def _load_config() -> dict:
