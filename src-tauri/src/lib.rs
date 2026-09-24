@@ -13,8 +13,9 @@ use tauri::Manager;
 /// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
 ///   managed as app state.
 /// - Commands: `list_connections`, `save_connection`, `delete_connection`,
-///   `test_connection` (see `config.rs`) and `python::run_python_script`,
-///   `python::stop_python` (see `python.rs`).
+///   `test_connection` (see `config.rs`), `get_schema` (see `db::schema`,
+///   KES-4) and `python::run_python_script`, `python::stop_python` (see
+///   `python.rs`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -28,6 +29,7 @@ pub fn run() {
             config::save_connection,
             config::delete_connection,
             config::test_connection,
+            db::schema::get_schema,
             python::run_python_script,
             python::stop_python,
         ])

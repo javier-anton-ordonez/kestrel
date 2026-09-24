@@ -14,6 +14,7 @@
 
 use std::path::PathBuf;
 
+use crate::db::schema::{SchemaTree, unsupported_schema};
 use crate::db::{mysql::MySqlConnector, redis::RedisConnector, sqlite::SqliteConnector};
 
 /// A single cell value, engine-agnostic and explicitly typed.
@@ -92,6 +93,16 @@ pub trait Connector: Send {
 
     /// Execute a query/command and return typed results.
     fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError>;
+
+    /// Introspect the database schema — KES-4 (see `docs/adr-004`).
+    ///
+    /// SQL engines return the full tree (tables/views → columns, PK, FKs,
+    /// indexes). Engines without a schema (Redis) keep this default, which
+    /// fails with a clear "not supported" message the UI maps to a friendly
+    /// placeholder (the Redis browser is KES-11).
+    fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
+        Err(unsupported_schema(self.engine_name()))
+    }
 }
 
 /// Connection parameters for the v1 engines. The connection form (KES-3) will
