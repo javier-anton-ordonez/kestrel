@@ -134,7 +134,38 @@ error-path (`tests/connector_offline.rs`) al baseline:
 
   # Test de error-path sin servidor (parte del baseline):
   cargo test --test connector_offline
+
+  # Regression KES-15 (bug: execute se tragaba el ERR de sentencias posteriores
+  # en batch multi-set): test LIVE con MySQL/MariaDB en marcha. Si la variable
+  # no esta definida o el motor no responde, el test se salta (exit 0) — el
+  # baseline sigue verde sin motor.
+  KESTREL_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
+    cargo test --test connector_mysql_live
+
+  # Arrancar un MySQL 8 dockerizado para la verificacion en vivo (imagen ya
+  # presente en el host; puerto 3306):
+  docker run -d --name kestrel-mysql-kes15 -e MYSQL_ROOT_PASSWORD=secret \
+    -e MYSQL_DATABASE=mydb -p 3306:3306 mysql:8
   ```
+
+### 4.1 Regression KES-15 — ERR de sentencias posteriores en batch multi-set
+
+- Bug: en `MySqlConnector::execute`, un ERR packet de una sentencia posterior
+  (sin columnas) caia en la rama `columns.is_empty()`: `affected_rows()` se
+  ponía a 0 (el estado `Errored` no tiene OK packet) y el drop-drain del
+  `ResultSet` (`while self.next().is_some() {}` del crate) consumia y
+  descartaba el `Some(Err)` final — `execute` devolvia `Ok` silencioso.
+- Fix: los sets sin columnas se drenan **explícitamente** (`for item in
+  result_set { item?; }`), propagando el `Err` pendiente como
+  `ConnectorError::MySql`; el `affected_rows` se lee **antes** del drenado
+  (mientras el estado es aun el OK packet) para que un error posterior no lo
+  anule.
+- Test: `tests/connector_mysql_live.rs` (motor live requerido; skip si no hay
+  motor). Cubre: (1) `INSERT; SELECT * FROM missing` -> Err, nunca Ok con
+  affected_rows=0; (2) `SELECT 1; SELECT * FROM missing` -> Err (no Ok con
+  primer set y error silencioso); (3) `INSERT; SELECT` -> Ok conservando el
+  `affected_rows` del DML previo; (4) conexion usable tras un batch fallido.
+- Verificado live el 2026-09-24 contra `mysql:8` dockerizado (ver §4).
 
 ## Consecuencias
 
