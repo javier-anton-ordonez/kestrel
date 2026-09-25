@@ -99,9 +99,9 @@
       "id": "KES-5",
       "nombre": "Data grid virtualizado",
       "descripcion": "Grilla de filas con virtualizacion que soporte >100k filas, ordenacion por columna, filtro y paginacion sin bloquear la UI (ejecucion async en backend Rust).",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-09-25",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [

@@ -5,6 +5,9 @@
 - **Decisor:** desarrollador (validado por reviewer/tester en KES-2)
 - **Relacionado:** [ADR-001](./adr-001-stack.md) §3 (motores v1) y §7 (crates TBD)
 
+> **Follow-up note (KES-5):** the original spike deferred unbounded result streaming. KES-5
+> implements bounded server-side pages instead; see [ADR-006](./adr-006-virtualized-data-grid.md).
+
 ## Contexto
 
 Kestrel necesita acceder a SQLite, MySQL/MariaDB y Redis (v1) con una API comun
