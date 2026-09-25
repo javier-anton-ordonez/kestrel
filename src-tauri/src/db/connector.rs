@@ -277,6 +277,128 @@ pub(crate) fn bounded_table_offset(requested: u64, total_rows: u64, limit: u32) 
     requested.min(last_page_start)
 }
 
+/// Build the shared deterministic order contract for SQL table pages.
+///
+/// The requested sort is always the first term. When the object exposes a
+/// primary key or a usable unique index, its columns are appended as stable
+/// tie-breakers. Every remaining result column is then appended as a final
+/// tie-break, which is important for views: their source order is not a
+/// relational contract and they generally have no key metadata. Exact
+/// duplicate result rows remain interchangeable, but rows that differ in any
+/// displayed value have a deterministic order.
+///
+/// Terms use 1-based result positions rather than interpolating identifiers.
+/// This keeps the contract safe even for a view with duplicate column aliases
+/// and means no untrusted name can become an ORDER BY fragment. The caller
+/// still quotes the table and filter identifiers with its engine's rules.
+pub(crate) fn table_order_clause(
+    columns: &[String],
+    primary_key: &[String],
+    unique_keys: &[Vec<String>],
+    sort: Option<&TableSort>,
+) -> Result<String, ConnectorError> {
+    if columns.is_empty() {
+        if let Some(sort) = sort {
+            return Err(ConnectorError::Other(format!(
+                "sort column '{}' is not present in the table/view result",
+                sort.column
+            )));
+        }
+        return Ok(String::new());
+    }
+
+    let mut used = vec![false; columns.len()];
+    let mut terms = Vec::with_capacity(columns.len() + primary_key.len());
+    if let Some(sort) = sort {
+        let index = table_column_index(columns, &sort.column).ok_or_else(|| {
+            ConnectorError::Other(format!(
+                "sort column '{}' is not present in the table/view result",
+                sort.column
+            ))
+        })?;
+        terms.push(format!(
+            "{} {}",
+            index + 1,
+            if sort.ascending { "ASC" } else { "DESC" }
+        ));
+        used[index] = true;
+    }
+
+    // A primary key is the strongest available key. It is safe to append even
+    // when the view metadata happens to expose one, provided all of its names
+    // are present in the returned columns.
+    let has_primary_key = append_order_key(columns, primary_key, &mut used, &mut terms);
+
+    // One usable unique index is enough to make a table without a primary key
+    // cheap to order. Other unique indexes are unnecessary because the full
+    // result-column fallback below is already deterministic.
+    if !has_primary_key {
+        for key in unique_keys {
+            if append_order_key(columns, key, &mut used, &mut terms) {
+                break;
+            }
+        }
+    }
+
+    for (index, is_used) in used.iter().enumerate() {
+        if !is_used {
+            terms.push(format!("{} ASC", index + 1));
+        }
+    }
+
+    Ok(format!(" ORDER BY {}", terms.join(", ")))
+}
+
+/// Resolve a result-column name to its 1-based position. SQL identifier case
+/// rules differ between engines; exact matches win, with an ASCII-insensitive
+/// fallback matching the usual SQLite/MySQL behavior.
+fn table_column_index(columns: &[String], name: &str) -> Option<usize> {
+    columns
+        .iter()
+        .position(|column| column == name)
+        .or_else(|| {
+            columns
+                .iter()
+                .position(|column| column.eq_ignore_ascii_case(name))
+        })
+}
+
+/// Append a key if every component names a distinct returned column. The
+/// boolean reports whether the key was usable; this lets callers skip
+/// expression/partial indexes and try the next candidate.
+fn append_order_key(
+    columns: &[String],
+    key: &[String],
+    used: &mut [bool],
+    terms: &mut Vec<String>,
+) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+
+    let mut indices = Vec::with_capacity(key.len());
+    for name in key {
+        if name == "(expression)" {
+            return false;
+        }
+        let Some(index) = table_column_index(columns, name) else {
+            return false;
+        };
+        if indices.contains(&index) {
+            return false;
+        }
+        indices.push(index);
+    }
+
+    for index in indices {
+        if !used[index] {
+            terms.push(format!("{} ASC", index + 1));
+            used[index] = true;
+        }
+    }
+    true
+}
+
 /// Convert the generic in-memory query result into the bounded IPC model.
 pub(crate) fn table_page_from_query(
     result: QueryResult,
@@ -407,5 +529,30 @@ mod tests {
         let value = serde_json::to_value(TableCell::Blob { byte_length: 4096 }).unwrap();
         assert_eq!(value["type"], "blob");
         assert_eq!(value["value"]["byteLength"], 4096);
+    }
+
+    #[test]
+    fn order_clause_keeps_sort_first_and_falls_back_to_result_positions() {
+        let columns = vec!["group".to_string(), "id".to_string(), "label".to_string()];
+        let sort = TableSort {
+            column: "label".to_string(),
+            ascending: false,
+        };
+
+        assert_eq!(
+            table_order_clause(&columns, &[], &[], Some(&sort)).expect("order clause"),
+            " ORDER BY 3 DESC, 1 ASC, 2 ASC"
+        );
+    }
+
+    #[test]
+    fn order_clause_rejects_a_sort_column_outside_the_result() {
+        let columns = vec!["id".to_string()];
+        let sort = TableSort {
+            column: "missing".to_string(),
+            ascending: true,
+        };
+
+        assert!(table_order_clause(&columns, &[], &[], Some(&sort)).is_err());
     }
 }

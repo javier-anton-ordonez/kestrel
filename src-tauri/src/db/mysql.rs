@@ -10,7 +10,8 @@ use mysql::{Conn, OptsBuilder, Value};
 
 use super::connector::{
     Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, TablePage, TablePageRequest,
-    bounded_table_offset, table_filter_pattern, table_page_from_query, validate_table_page_request,
+    bounded_table_offset, table_filter_pattern, table_order_clause, table_page_from_query,
+    validate_table_page_request,
 };
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
@@ -207,17 +208,31 @@ impl Connector for MySqlConnector {
         };
         let offset = bounded_table_offset(requested_offset, count, limit);
 
+        // A view normally has no primary/unique metadata. Read the actual
+        // `SELECT *` result metadata (rather than assuming schema metadata
+        // describes every visible column), then use result ordinals rather
+        // than untrusted or ambiguous view aliases in the shared contract.
+        let columns = self
+            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
+            .columns;
+        let primary_key = self.introspect_primary_key(&request.table)?;
+        let unique_keys: Vec<Vec<String>> = self
+            .introspect_indexes(&request.table)?
+            .into_iter()
+            .filter(|index| index.unique)
+            .map(|index| index.columns)
+            .collect();
+
         let mut page_query = format!("SELECT * FROM {table}");
         if let Some(where_clause) = where_clause {
             page_query.push_str(&where_clause);
         }
-        if let Some(sort) = &request.sort {
-            page_query.push_str(&format!(
-                " ORDER BY {} {}",
-                quoted(&sort.column),
-                if sort.ascending { "ASC" } else { "DESC" }
-            ));
-        }
+        page_query.push_str(&table_order_clause(
+            &columns,
+            &primary_key,
+            &unique_keys,
+            request.sort.as_ref(),
+        )?);
         // These two values are validated/clamped integers rather than text.
         page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
 
@@ -330,19 +345,22 @@ impl MySqlConnector {
 
     /// Indexes via `STATISTICS` (PRIMARY excluded — exposed separately).
     /// Rows come ordered by (INDEX_NAME, SEQ_IN_INDEX) and are grouped here
-    /// so each index carries its column list.
+    /// so each index carries its column list. Functional index parts have no
+    /// `COLUMN_NAME`; the same expression marker used by SQLite lets the grid
+    /// safely fall back to the displayed columns.
     fn introspect_indexes(&mut self, table: &str) -> Result<Vec<SchemaIndex>, ConnectorError> {
-        let rows: Vec<(String, i64, String)> = self.conn.exec_map(
+        let rows: Vec<(String, i64, Option<String>)> = self.conn.exec_map(
             "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME \
              FROM information_schema.STATISTICS \
              WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table AND INDEX_NAME <> 'PRIMARY' \
              ORDER BY INDEX_NAME, SEQ_IN_INDEX",
             params! { "schema" => self.database.as_str(), "table" => table },
-            |row: (String, i64, String)| row,
+            |row: (String, i64, Option<String>)| row,
         )?;
 
         let mut grouped: Vec<(String, bool, Vec<String>)> = Vec::new();
         for (name, non_unique, column) in rows {
+            let column = column.unwrap_or_else(|| "(expression)".to_string());
             match grouped.last_mut() {
                 Some((last_name, _, columns)) if *last_name == name => columns.push(column),
                 _ => grouped.push((name, non_unique == 0, vec![column])),

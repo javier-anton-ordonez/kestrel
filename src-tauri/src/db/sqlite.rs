@@ -9,7 +9,8 @@ use rusqlite::{Connection, types::ValueRef};
 
 use super::connector::{
     Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, TablePage, TablePageRequest,
-    bounded_table_offset, table_filter_pattern, table_page_from_query, validate_table_page_request,
+    bounded_table_offset, table_filter_pattern, table_order_clause, table_page_from_query,
+    validate_table_page_request,
 };
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
@@ -127,17 +128,31 @@ impl Connector for SqliteConnector {
         })?;
         let offset = bounded_table_offset(requested_offset, total_rows, limit);
 
+        // Views do not expose reliable key metadata. Read the actual `SELECT
+        // *` result metadata (rather than assuming schema metadata describes
+        // every visible column), then build one shared order contract from
+        // result positions so duplicate view aliases remain safe as well.
+        let columns = self
+            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
+            .columns;
+        let primary_key = self.introspect_primary_key(&request.table)?;
+        let unique_keys: Vec<Vec<String>> = self
+            .introspect_indexes(&request.table)?
+            .into_iter()
+            .filter(|index| index.unique)
+            .map(|index| index.columns)
+            .collect();
+
         let mut page_query = format!("SELECT * FROM {table}");
         if let Some(where_clause) = where_clause {
             page_query.push_str(&where_clause);
         }
-        if let Some(sort) = &request.sort {
-            page_query.push_str(&format!(
-                " ORDER BY {} {}",
-                quoted(&sort.column),
-                if sort.ascending { "ASC" } else { "DESC" }
-            ));
-        }
+        page_query.push_str(&table_order_clause(
+            &columns,
+            &primary_key,
+            &unique_keys,
+            request.sort.as_ref(),
+        )?);
         // `limit` and the validated/clamped `offset` are integers, never user
         // text, so interpolating them here is safe and keeps `execute` generic.
         page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));

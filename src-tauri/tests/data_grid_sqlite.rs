@@ -5,6 +5,7 @@
 //! returning only the requested rows, and covers sorting, filtering,
 //! pagination, last-page clamping and identifier quoting without a live server.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use kestrel_lib::db::{
@@ -61,6 +62,13 @@ fn page_request(table: &str, offset: u64, limit: u32) -> TablePageRequest {
         limit,
         sort: None,
         filter: None,
+    }
+}
+
+fn integer_cell(cell: &TableCell) -> i64 {
+    match cell {
+        TableCell::Integer(value) => *value,
+        other => panic!("expected an integer cell, got {other:?}"),
     }
 }
 
@@ -289,6 +297,77 @@ fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
             .table_page(&page_request("sort\"table", u64::MAX, 10))
             .is_err()
     );
+
+    cleanup(&path);
+}
+
+#[test]
+fn pages_view_with_tied_sort_are_stable_and_complete() {
+    const VIEW_ROWS: usize = 1_000;
+    let path = temp_db_path("stable-view");
+    let seed = Connection::open(&path).expect("open stable-view database");
+    seed.execute_batch(
+        "CREATE TABLE source_rows (
+             id INTEGER NOT NULL,
+             sort_key INTEGER NOT NULL,
+             value TEXT NOT NULL
+         );
+         WITH RECURSIVE counter(id) AS (
+             VALUES(1)
+             UNION ALL
+             SELECT id + 1 FROM counter WHERE id < 1000
+         )
+         INSERT INTO source_rows(id, sort_key, value)
+         SELECT id, id % 4, printf('value-%04d', id) FROM counter;
+         -- The view deliberately has no key metadata and an unstable source
+         -- order. The outer page query must impose its own stable order.
+         CREATE VIEW unstable_view AS
+             SELECT id, sort_key, value FROM source_rows ORDER BY random();",
+    )
+    .expect("seed unstable view");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+    let mut first_request = page_request("unstable_view", 0, 500);
+    first_request.sort = Some(TableSort {
+        column: "sort_key".to_string(),
+        ascending: true,
+    });
+    let mut second_request = page_request("unstable_view", 500, 500);
+    second_request.sort = first_request.sort.clone();
+
+    let first = connector
+        .table_page(&first_request)
+        .expect("load first stable page");
+    let second = connector
+        .table_page(&second_request)
+        .expect("load second stable page");
+
+    assert_eq!(first.total_rows, VIEW_ROWS as u64);
+    assert_eq!(second.total_rows, VIEW_ROWS as u64);
+    assert_eq!(first.rows.len(), 500);
+    assert_eq!(second.rows.len(), 500);
+
+    let first_ids: HashSet<i64> = first.rows.iter().map(|row| integer_cell(&row[0])).collect();
+    let second_ids: HashSet<i64> = second
+        .rows
+        .iter()
+        .map(|row| integer_cell(&row[0]))
+        .collect();
+    assert!(
+        first_ids.is_disjoint(&second_ids),
+        "stable pages must not repeat an observable row"
+    );
+    assert_eq!(first_ids.union(&second_ids).count(), VIEW_ROWS);
+
+    for page in [&first, &second] {
+        let sort_keys: Vec<i64> = page.rows.iter().map(|row| integer_cell(&row[1])).collect();
+        assert!(
+            sort_keys.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the requested sort must remain the primary ordering"
+        );
+    }
 
     cleanup(&path);
 }
