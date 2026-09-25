@@ -3,16 +3,18 @@
 //! Rationale for the trait shape lives in `docs/adr-002-connectors.md`. The
 //! short version:
 //!
-//! - **Sync by design.** All v1 engines are blocked on cheap blocking drivers
-//!   (`rusqlite`, `mysql`, `redis-rs` sync). Tauri commands can offload blocking
-//!   work with `spawn_blocking` when the UI lands; streaming large result sets
-//!   is deferred to the data-grid ticket (KES-5) and intentionally not built here.
+//! - **Sync by design.** All v1 engines use blocking drivers (`rusqlite`,
+//!   `mysql`, `redis-rs` sync). Tauri commands offload every potentially slow
+//!   operation with `spawn_blocking`; KES-5 adds bounded table pages so a large
+//!   table is never materialized as one in-memory result.
 //! - **One trait, per-engine semantics.** `list_objects` means *tables* for SQL
 //!   engines and *keys* for Redis; `execute` is SQL for SQL engines and an
 //!   arbitrary Redis command for Redis. Results are typed (`Cell`,
 //!   `QueryResult`, `ConnectorMetadata`) — no string soup.
 
 use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
 
 use crate::db::schema::{SchemaTree, unsupported_schema};
 use crate::db::{mysql::MySqlConnector, redis::RedisConnector, sqlite::SqliteConnector};
@@ -48,6 +50,93 @@ pub struct QueryResult {
     pub rows: Vec<Vec<Cell>>,
     /// Rows affected by DML/DDL statements (0 for read-only queries).
     pub affected_rows: u64,
+}
+
+/// Maximum number of rows a single table-grid request may return.
+///
+/// The frontend defaults to 500 rows and offers smaller/larger bounded choices.
+/// A cap is important: even if a caller bypasses the UI, Rust never serializes
+/// an unbounded table into the IPC response.
+pub const MAX_TABLE_PAGE_SIZE: u32 = 1_000;
+
+/// Maximum filter length accepted by a table-grid request.
+pub const MAX_TABLE_FILTER_CHARS: usize = 1_024;
+
+/// A column sort requested by the data grid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableSort {
+    pub column: String,
+    pub ascending: bool,
+}
+
+/// A contains-style filter requested by the data grid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableFilter {
+    pub column: String,
+    pub query: String,
+}
+
+/// One bounded page request for a SQL table or view.
+///
+/// `offset` and `limit` are pagination coordinates, not a request to load the
+/// complete table. `limit` is validated against [`MAX_TABLE_PAGE_SIZE`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TablePageRequest {
+    pub table: String,
+    pub offset: u64,
+    pub limit: u32,
+    #[serde(default)]
+    pub sort: Option<TableSort>,
+    #[serde(default)]
+    pub filter: Option<TableFilter>,
+}
+
+/// JSON-safe value returned for one grid cell.
+///
+/// BLOBs expose their byte length rather than copying arbitrary binary data
+/// through the Tauri IPC bridge. The frontend renders a compact placeholder;
+/// KES-6 can extend this value contract when inline editing is introduced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum TableCell {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob {
+        #[serde(rename = "byteLength")]
+        byte_length: usize,
+    },
+}
+
+impl From<Cell> for TableCell {
+    fn from(cell: Cell) -> Self {
+        match cell {
+            Cell::Null => Self::Null,
+            Cell::Integer(value) => Self::Integer(value),
+            Cell::Real(value) => Self::Real(value),
+            Cell::Text(value) => Self::Text(value),
+            Cell::Blob(bytes) => Self::Blob {
+                byte_length: bytes.len(),
+            },
+        }
+    }
+}
+
+/// A bounded page plus the total row count after filtering.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TablePage {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<TableCell>>,
+    pub total_rows: u64,
+    /// Actual page start. It can be lower than requested when a concurrent
+    /// filter/delete leaves the requested last page empty.
+    pub offset: u64,
+    pub limit: u32,
 }
 
 /// Connection-level metadata reported by [`Connector::metadata`].
@@ -94,6 +183,17 @@ pub trait Connector: Send {
     /// Execute a query/command and return typed results.
     fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError>;
 
+    /// Return one bounded, sorted and filtered SQL table/view page — KES-5.
+    ///
+    /// SQL connectors override this method. Redis inherits a clear unsupported
+    /// error because its data browser is a different domain (KES-11).
+    fn table_page(&mut self, _request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
+        Err(ConnectorError::Other(format!(
+            "table browsing is not supported for the {} engine",
+            self.engine_name()
+        )))
+    }
+
     /// Introspect the database schema — KES-4 (see `docs/adr-004`).
     ///
     /// SQL engines return the full tree (tables/views → columns, PK, FKs,
@@ -102,6 +202,99 @@ pub trait Connector: Send {
     /// placeholder (the Redis browser is KES-11).
     fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
         Err(unsupported_schema(self.engine_name()))
+    }
+}
+
+/// Validate the parts of a page request that are common to every SQL engine.
+///
+/// Identifiers cannot be bind parameters in SQL, so each connector quotes them
+/// with its native escaping rules. NUL bytes are rejected up front because
+/// neither engine accepts them in an identifier.
+pub(crate) fn validate_table_page_request(
+    request: &TablePageRequest,
+) -> Result<(u32, u64), ConnectorError> {
+    validate_table_identifier("table", &request.table)?;
+    if request.limit == 0 || request.limit > MAX_TABLE_PAGE_SIZE {
+        return Err(ConnectorError::Other(format!(
+            "table page limit must be between 1 and {MAX_TABLE_PAGE_SIZE}"
+        )));
+    }
+    if request.offset > i64::MAX as u64 {
+        return Err(ConnectorError::Other(
+            "table page offset is outside the supported range".to_string(),
+        ));
+    }
+    if let Some(sort) = &request.sort {
+        validate_table_identifier("sort column", &sort.column)?;
+    }
+    if let Some(filter) = &request.filter {
+        validate_table_identifier("filter column", &filter.column)?;
+        if filter.query.chars().count() > MAX_TABLE_FILTER_CHARS {
+            return Err(ConnectorError::Other(format!(
+                "table filter must be at most {MAX_TABLE_FILTER_CHARS} characters"
+            )));
+        }
+    }
+    Ok((request.limit, request.offset))
+}
+
+fn validate_table_identifier(label: &str, value: &str) -> Result<(), ConnectorError> {
+    if value.trim().is_empty() {
+        return Err(ConnectorError::Other(format!("{label} is required")));
+    }
+    if value.contains('\0') {
+        return Err(ConnectorError::Other(format!(
+            "{label} contains an invalid NUL character"
+        )));
+    }
+    Ok(())
+}
+
+/// Escape a user filter into a literal contains-pattern.
+///
+/// `!` is the LIKE escape character. Escaping it first, then `%` and `_`, makes
+/// user input literal (searching for `100%` does not become a wildcard query).
+pub(crate) fn table_filter_pattern(filter: &TableFilter) -> String {
+    let mut escaped = String::with_capacity(filter.query.len() + 2);
+    escaped.push('%');
+    for character in filter.query.chars() {
+        if matches!(character, '!' | '%' | '_') {
+            escaped.push('!');
+        }
+        escaped.push(character);
+    }
+    escaped.push('%');
+    escaped
+}
+
+/// Clamp a requested page start to the last available page after counting.
+pub(crate) fn bounded_table_offset(requested: u64, total_rows: u64, limit: u32) -> u64 {
+    if total_rows == 0 {
+        return 0;
+    }
+    let page_size = u64::from(limit);
+    let last_page_start = ((total_rows - 1) / page_size) * page_size;
+    requested.min(last_page_start)
+}
+
+/// Convert the generic in-memory query result into the bounded IPC model.
+pub(crate) fn table_page_from_query(
+    result: QueryResult,
+    total_rows: u64,
+    offset: u64,
+    limit: u32,
+) -> TablePage {
+    TablePage {
+        columns: result.columns,
+        rows: result
+            .rows
+            .into_iter()
+            .take(limit as usize)
+            .map(|row| row.into_iter().map(TableCell::from).collect())
+            .collect(),
+        total_rows,
+        offset,
+        limit,
     }
 }
 
@@ -155,5 +348,64 @@ pub fn connect(config: ConnectionConfig) -> Result<Box<dyn Connector>, Connector
             password.as_deref(),
             db_index,
         )?)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(limit: u32, offset: u64) -> TablePageRequest {
+        TablePageRequest {
+            table: "items".to_string(),
+            offset,
+            limit,
+            sort: None,
+            filter: None,
+        }
+    }
+
+    #[test]
+    fn table_page_request_validation_is_bounded() {
+        assert_eq!(
+            validate_table_page_request(&request(MAX_TABLE_PAGE_SIZE, 12)).unwrap(),
+            (MAX_TABLE_PAGE_SIZE, 12)
+        );
+        assert!(validate_table_page_request(&request(0, 0)).is_err());
+        assert!(validate_table_page_request(&request(MAX_TABLE_PAGE_SIZE + 1, 0)).is_err());
+
+        let mut invalid = request(100, 0);
+        invalid.table = "  ".to_string();
+        assert!(validate_table_page_request(&invalid).is_err());
+
+        invalid = request(100, 0);
+        invalid.filter = Some(TableFilter {
+            column: "name".to_string(),
+            query: "x".repeat(MAX_TABLE_FILTER_CHARS + 1),
+        });
+        assert!(validate_table_page_request(&invalid).is_err());
+    }
+
+    #[test]
+    fn table_filter_escapes_like_wildcards_literally() {
+        let filter = TableFilter {
+            column: "name".to_string(),
+            query: "100%_done!ok".to_string(),
+        };
+        assert_eq!(table_filter_pattern(&filter), "%100!%!_done!!ok%");
+    }
+
+    #[test]
+    fn table_offset_clamps_to_last_page_and_empty_result() {
+        assert_eq!(bounded_table_offset(900, 0, 100), 0);
+        assert_eq!(bounded_table_offset(900, 1_005, 100), 900);
+        assert_eq!(bounded_table_offset(2_000, 1_005, 100), 1_000);
+    }
+
+    #[test]
+    fn table_cell_json_contract_is_typed_and_blob_safe() {
+        let value = serde_json::to_value(TableCell::Blob { byte_length: 4096 }).unwrap();
+        assert_eq!(value["type"], "blob");
+        assert_eq!(value["value"]["byteLength"], 4096);
     }
 }

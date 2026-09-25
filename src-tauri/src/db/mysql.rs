@@ -8,7 +8,10 @@ use mysql::params;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
 
-use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
+use super::connector::{
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, TablePage, TablePageRequest,
+    bounded_table_offset, table_filter_pattern, table_page_from_query, validate_table_page_request,
+};
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
@@ -20,6 +23,45 @@ pub struct MySqlConnector {
 }
 
 impl MySqlConnector {
+    /// Execute one table-grid SELECT. When filtering, the LIKE value is sent
+    /// through the prepared-statement binary protocol and never interpolated.
+    fn execute_page_query(
+        &mut self,
+        query: &str,
+        filter_pattern: Option<&str>,
+    ) -> Result<QueryResult, ConnectorError> {
+        let Some(filter_pattern) = filter_pattern else {
+            return self.execute(query);
+        };
+
+        let mut result = query
+            .with(params! { "filter" => filter_pattern })
+            .run(&mut self.conn)?;
+        let Some(result_set) = result.iter() else {
+            return Ok(QueryResult::default());
+        };
+        let columns: Vec<String> = result_set
+            .columns()
+            .as_ref()
+            .iter()
+            .map(|column| column.name_str().into_owned())
+            .collect();
+        let mut rows = Vec::new();
+        for row in result_set {
+            let row = row?;
+            rows.push(
+                (0..columns.len())
+                    .map(|index| cell_from_value(row.as_ref(index).cloned().unwrap_or(Value::NULL)))
+                    .collect(),
+            );
+        }
+        Ok(QueryResult {
+            columns,
+            rows,
+            affected_rows: 0,
+        })
+    }
+
     pub fn connect(
         host: &str,
         port: u16,
@@ -135,6 +177,53 @@ impl Connector for MySqlConnector {
             rows,
             affected_rows,
         })
+    }
+
+    /// KES-5: count filtered rows, then execute one bounded page. MySQL and
+    /// MariaDB use backtick-quoted identifiers; the filter stays parameterized.
+    fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
+        let (limit, requested_offset) = validate_table_page_request(request)?;
+        let table = quoted(&request.table);
+        let where_clause = request.filter.as_ref().map(|filter| {
+            format!(
+                " WHERE LOWER(CAST({} AS CHAR)) LIKE LOWER(:filter) ESCAPE '!'",
+                quoted(&filter.column)
+            )
+        });
+
+        let count_query = format!(
+            "SELECT COUNT(*) FROM {table}{}",
+            where_clause.as_deref().unwrap_or_default()
+        );
+        let count: u64 = if let Some(filter) = &request.filter {
+            let pattern = table_filter_pattern(filter);
+            self.conn
+                .exec_first::<u64, _, _>(&count_query, params! { "filter" => pattern })?
+                .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?
+        } else {
+            self.conn
+                .query_first::<u64, _>(&count_query)?
+                .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?
+        };
+        let offset = bounded_table_offset(requested_offset, count, limit);
+
+        let mut page_query = format!("SELECT * FROM {table}");
+        if let Some(where_clause) = where_clause {
+            page_query.push_str(&where_clause);
+        }
+        if let Some(sort) = &request.sort {
+            page_query.push_str(&format!(
+                " ORDER BY {} {}",
+                quoted(&sort.column),
+                if sort.ascending { "ASC" } else { "DESC" }
+            ));
+        }
+        // These two values are validated/clamped integers rather than text.
+        page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
+
+        let filter_pattern = request.filter.as_ref().map(table_filter_pattern);
+        let result = self.execute_page_query(&page_query, filter_pattern.as_deref())?;
+        Ok(table_page_from_query(result, count, offset, limit))
     }
 
     /// Schema tree via `information_schema` — see
@@ -268,6 +357,12 @@ impl MySqlConnector {
             })
             .collect())
     }
+}
+
+/// Quote a table/column identifier for MySQL and MariaDB. The value is treated
+/// as one identifier (a dot in a table name is not schema traversal).
+fn quoted(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
 }
 
 fn cell_from_value(value: Value) -> Cell {

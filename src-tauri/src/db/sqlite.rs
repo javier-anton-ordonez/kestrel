@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, types::ValueRef};
 
-use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
+use super::connector::{
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, TablePage, TablePageRequest,
+    bounded_table_offset, table_filter_pattern, table_page_from_query, validate_table_page_request,
+};
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
@@ -95,6 +98,55 @@ impl Connector for SqliteConnector {
         })
     }
 
+    /// KES-5: count filtered rows, then execute one bounded page. Identifiers
+    /// use SQLite's `"..."` escaping; the filter value remains a bind parameter.
+    fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
+        let (limit, requested_offset) = validate_table_page_request(request)?;
+        let table = quoted(&request.table);
+        let where_clause = request.filter.as_ref().map(|filter| {
+            format!(
+                " WHERE LOWER(CAST({} AS TEXT)) LIKE LOWER(?) ESCAPE '!'",
+                quoted(&filter.column)
+            )
+        });
+
+        let count_query = format!(
+            "SELECT COUNT(*) FROM {table}{}",
+            where_clause.as_deref().unwrap_or_default()
+        );
+        let count = if let Some(filter) = &request.filter {
+            let pattern = table_filter_pattern(filter);
+            self.conn
+                .query_row(&count_query, [pattern], |row| row.get::<_, i64>(0))?
+        } else {
+            self.conn
+                .query_row(&count_query, [], |row| row.get::<_, i64>(0))?
+        };
+        let total_rows = u64::try_from(count).map_err(|_| {
+            ConnectorError::Other("SQLite returned a negative row count".to_string())
+        })?;
+        let offset = bounded_table_offset(requested_offset, total_rows, limit);
+
+        let mut page_query = format!("SELECT * FROM {table}");
+        if let Some(where_clause) = where_clause {
+            page_query.push_str(&where_clause);
+        }
+        if let Some(sort) = &request.sort {
+            page_query.push_str(&format!(
+                " ORDER BY {} {}",
+                quoted(&sort.column),
+                if sort.ascending { "ASC" } else { "DESC" }
+            ));
+        }
+        // `limit` and the validated/clamped `offset` are integers, never user
+        // text, so interpolating them here is safe and keeps `execute` generic.
+        page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
+
+        let filter_pattern = request.filter.as_ref().map(table_filter_pattern);
+        let result = self.execute_page_query(&page_query, filter_pattern.as_deref())?;
+        Ok(table_page_from_query(result, total_rows, offset, limit))
+    }
+
     /// Schema tree via PRAGMA introspection — see `docs/adr-004-schema-introspection.md` §SQLite.
     /// `sqlite_master` yields tables AND views (ordered); each object is then
     /// introspected with `table_info` (columns + PK), `foreign_key_list` and
@@ -109,6 +161,39 @@ impl Connector for SqliteConnector {
 }
 
 impl SqliteConnector {
+    /// Execute one table-grid SELECT with an optional bound LIKE pattern.
+    /// Only the requested page is materialized in memory.
+    fn execute_page_query(
+        &self,
+        query: &str,
+        filter_pattern: Option<&str>,
+    ) -> Result<QueryResult, ConnectorError> {
+        let mut stmt = self.conn.prepare(query)?;
+        let columns: Vec<String> = stmt
+            .column_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        let mut rows_iter = if let Some(pattern) = filter_pattern {
+            stmt.query([pattern])?
+        } else {
+            stmt.query([])?
+        };
+        let mut rows = Vec::new();
+        while let Some(row) = rows_iter.next()? {
+            let mut cells = Vec::with_capacity(columns.len());
+            for index in 0..columns.len() {
+                cells.push(cell_from_value_ref(row.get_ref(index)?));
+            }
+            rows.push(cells);
+        }
+        Ok(QueryResult {
+            columns,
+            rows,
+            affected_rows: 0,
+        })
+    }
+
     /// All tables/views plus their per-object detail.
     fn introspect_objects(&self) -> Result<Vec<SchemaObject>, ConnectorError> {
         let names: Vec<(String, String)> = {
