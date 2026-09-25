@@ -32,7 +32,11 @@
   let page = $state<TablePage | null>(null);
   let loading = $state(false);
   let error = $state<string | null>(null);
-  let currentPage = $state(1);
+  // `loadedPage` is the page represented by the rows currently in `page`.
+  // `requestedPage` is only a pending navigation target; it is committed after
+  // the backend confirms the page (including any server-side clamping).
+  let loadedPage = $state(1);
+  let requestedPage = $state<number | null>(null);
   let pageSize = $state(DEFAULT_PAGE_SIZE);
   let sortColumn = $state<string | null>(null);
   let sortAscending = $state(true);
@@ -85,7 +89,7 @@
   );
 
   onMount(() => {
-    void load();
+    void load(1);
   });
 
   onDestroy(() => {
@@ -94,12 +98,17 @@
     if (filterTimer !== null) clearTimeout(filterTimer);
   });
 
-  async function load() {
+  async function load(targetPage: number = loadedPage) {
     if (filterColumn === "") {
       filterColumn = table.columns[0]?.name ?? "";
     }
 
     const version = ++requestVersion;
+    // Keep the loaded rows/page visible while a new page is pending. The
+    // footer continues to describe `page`; this target is committed only after
+    // a successful response, so a failed navigation cannot leave the two out
+    // of sync.
+    requestedPage = targetPage;
     loading = true;
     error = null;
     scrollTop = 0;
@@ -107,7 +116,7 @@
 
     const request = {
       table: table.name,
-      offset: (currentPage - 1) * pageSize,
+      offset: (targetPage - 1) * pageSize,
       limit: pageSize,
       sort:
         sortColumn === null
@@ -125,15 +134,20 @@
       page = result;
       // The backend clamps a stale last page to the current last page (for
       // example after a filter shrinks the result set).
-      currentPage = Math.floor(result.offset / result.limit) + 1;
+      loadedPage = Math.floor(result.offset / result.limit) + 1;
       if (!result.columns.includes(filterColumn)) {
         filterColumn = result.columns[0] ?? "";
       }
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
+      // Keep the last successful page and its rows together. `error` gives the
+      // user a clear retry path without advertising an uncommitted page.
       error = describeInvokeError(err);
     } finally {
-      if (!destroyed && version === requestVersion) loading = false;
+      if (!destroyed && version === requestVersion) {
+        requestedPage = null;
+        loading = false;
+      }
     }
   }
 
@@ -146,15 +160,13 @@
     } else {
       sortColumn = null;
     }
-    currentPage = 1;
-    void load();
+    void load(1);
   }
 
   function clearSort() {
     if (sortColumn === null) return;
     sortColumn = null;
-    currentPage = 1;
-    void load();
+    void load(1);
   }
 
   function queueFilter() {
@@ -167,35 +179,30 @@
     filterTimer = null;
     if (filterInput === filterQuery) return;
     filterQuery = filterInput;
-    currentPage = 1;
-    void load();
+    void load(1);
   }
 
   function clearFilter() {
     filterInput = "";
     if (filterQuery === "") return;
     filterQuery = "";
-    currentPage = 1;
-    void load();
+    void load(1);
   }
 
   function filterColumnChanged(event: Event) {
     filterColumn = (event.currentTarget as HTMLSelectElement).value;
-    currentPage = 1;
-    void load();
+    void load(1);
   }
 
   function pageSizeChanged(event: Event) {
     pageSize = Number((event.currentTarget as HTMLSelectElement).value);
-    currentPage = 1;
-    void load();
+    void load(1);
   }
 
   function goToPage(nextPage: number) {
     const bounded = Math.min(pageCount, Math.max(1, nextPage));
-    if (bounded === currentPage) return;
-    currentPage = bounded;
-    void load();
+    if (bounded === loadedPage || bounded === requestedPage) return;
+    void load(bounded);
   }
 
   function handleScroll(event: Event) {
@@ -457,14 +464,19 @@
       <option value={500}>500</option>
       <option value={1000}>1,000</option>
     </select>
-    <span class="page-label">Page {formatNumber(currentPage)} of {formatNumber(pageCount)}</span>
+    <span class="page-label">Page {formatNumber(loadedPage)} of {formatNumber(pageCount)}</span>
+    {#if loading && requestedPage !== null && requestedPage !== loadedPage}
+      <span class="page-pending" aria-live="polite">
+        Loading page {formatNumber(requestedPage)}…
+      </span>
+    {/if}
     <div class="page-buttons">
       <button type="button" aria-label="Previous page" title="Previous page"
-        disabled={currentPage <= 1 || loading} onclick={() => goToPage(currentPage - 1)}>
+        disabled={loadedPage <= 1 || loading} onclick={() => goToPage(loadedPage - 1)}>
         {@render iconPrevious()}
       </button>
       <button type="button" aria-label="Next page" title="Next page"
-        disabled={currentPage >= pageCount || loading} onclick={() => goToPage(currentPage + 1)}>
+        disabled={loadedPage >= pageCount || loading} onclick={() => goToPage(loadedPage + 1)}>
         {@render iconNext()}
       </button>
     </div>
@@ -912,6 +924,11 @@
 
   .page-size-label,
   .page-label {
+    white-space: nowrap;
+  }
+
+  .page-pending {
+    color: var(--text-secondary);
     white-space: nowrap;
   }
 

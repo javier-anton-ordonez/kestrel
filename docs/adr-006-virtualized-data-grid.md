@@ -34,6 +34,14 @@ A stale page request is clamped to the final available page after the count. The
 count is intentionally separate from the page so the UI can show the full result
 size without transferring all rows.
 
+Page ordering is a total order for the displayed dataset: the requested sort is
+followed by any safely discovered primary/unique key and then by every returned
+column as a final tie-break. The connector builds the terms from result-column
+positions, so a view without key metadata (or with duplicate aliases) is still
+safe. Exact duplicate displayed rows may be interchangeable, but distinct
+observable rows cannot drift between offset pages when the underlying dataset is
+stable.
+
 ### 2. Blocking drivers run on Tauri's blocking pool
 
 The `get_table_page` Tauri command is `async`, opens the connector and performs the
@@ -57,7 +65,9 @@ The grid provides:
 - click-to-sort ascending/descending/unsorted column headers;
 - a debounced (300ms) case-insensitive literal `contains` filter;
 - page-size and previous/next page controls; and
-- request-version protection so a slow response cannot overwrite a newer request.
+- request-version protection so a slow response cannot overwrite a newer request;
+  and a separate requested/loaded page state so a failed navigation keeps the
+  displayed rows and footer page indicator on the last successful page.
 
 NULL cells and BLOB cells are rendered as explicit placeholders. BLOBs cross the
 IPC boundary as byte length only, avoiding a second copy of arbitrary binary data.
@@ -101,6 +111,7 @@ characters. This keeps the command bounded even if called outside the UI.
 `src-tauri/tests/data_grid_sqlite.rs` seeds 100,005 rows and verifies that the
 connector reports the full count while materializing only the requested page. It
 also covers sorting, literal filtering, last-page clamping, quoted identifiers,
-and views. An optional live MySQL/MariaDB test covers the equivalent SQL path when
-`KESTREL_TEST_MYSQL_URL` is configured. The Svelte grid is validated by the
-project's TypeScript/Svelte and production build checks.
+views, and a tied-sort view regression that verifies two pages are complete and
+non-overlapping. An optional live MySQL/MariaDB test covers the equivalent SQL
+path when `KESTREL_TEST_MYSQL_URL` is configured. The Svelte grid is validated by
+the project's TypeScript/Svelte and production build checks.
