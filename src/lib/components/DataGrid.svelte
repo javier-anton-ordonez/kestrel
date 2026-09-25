@@ -2,22 +2,32 @@
   // KES-5: server-paginated + client-virtualized SQL data grid.
   // Rust returns at most one bounded page (default 500 rows); this component
   // mounts only the rows intersecting the viewport plus a small overscan.
-  import { onDestroy, onMount } from "svelte";
+  //
+  // The request/controls state machine lives in `../gridState` (pure, unit
+  // tested with `npm test`): `draft` is what the toolbar shows, `applied` is
+  // the control set that produced the rows on screen, and a failed request
+  // rolls the draft back, so no control or footer ever advertises a request the
+  // backend did not serve.
+  import { onDestroy, onMount, untrack } from "svelte";
   import { describeInvokeError, getTablePage } from "../api";
+  import {
+    appliedFilterQuery,
+    buildPageRequest,
+    createGridState,
+    pageCountFor,
+    pageNumberFor,
+    requestFailed,
+    requestStarted,
+    requestSucceeded,
+    withControls,
+  } from "../gridState";
   import WindowControls from "./WindowControls.svelte";
-  import type {
-    ConnectionEntry,
-    SchemaColumn,
-    SchemaObject,
-    TableCell,
-    TablePage,
-  } from "../types";
+  import type { ConnectionEntry, SchemaColumn, SchemaObject, TableCell } from "../types";
 
   const ROW_HEIGHT = 30;
   const HEADER_HEIGHT = 34;
   const OVERSCAN = 8;
   const FILTER_DEBOUNCE_MS = 300;
-  const DEFAULT_PAGE_SIZE = 500;
 
   let {
     connection,
@@ -29,20 +39,16 @@
     onBack: () => void;
   } = $props();
 
-  let page = $state<TablePage | null>(null);
-  let loading = $state(false);
-  let error = $state<string | null>(null);
-  // `loadedPage` is the page represented by the rows currently in `page`.
-  // `requestedPage` is only a pending navigation target; it is committed after
-  // the backend confirms the page (including any server-side clamping).
-  let loadedPage = $state(1);
-  let requestedPage = $state<number | null>(null);
-  let pageSize = $state(DEFAULT_PAGE_SIZE);
-  let sortColumn = $state<string | null>(null);
-  let sortAscending = $state(true);
-  let filterColumn = $state("");
+  // `table` is fixed for the lifetime of this component: the schema viewer
+  // unmounts the grid when the data view closes, so the initial controls are
+  // seeded once, from the initial columns.
+  let view = $state(
+    createGridState(untrack(() => table.columns.map((column) => column.name))),
+  );
+  // Raw text of the filter box. It reaches `view.draft.filterQuery` after the
+  // debounce, and rolls back to the applied text when a request that carried it
+  // fails — typing that was never part of a request stays untouched.
   let filterInput = $state("");
-  let filterQuery = $state("");
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewport = $state<HTMLDivElement | null>(null);
@@ -51,10 +57,23 @@
   let destroyed = false;
   let filterTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const page = $derived(view.page);
   const rows = $derived(page?.rows ?? []);
   const columns = $derived(page?.columns ?? table.columns.map((column) => column.name));
   const totalRows = $derived(page?.totalRows ?? 0);
-  const pageCount = $derived(Math.max(1, Math.ceil(totalRows / pageSize)));
+  const loading = $derived(view.loading);
+  const error = $derived(view.error);
+  const requestedPage = $derived(view.requestedPage);
+  const sortColumn = $derived(view.draft.sortColumn);
+  const sortAscending = $derived(view.draft.sortAscending);
+  const filterColumn = $derived(view.draft.filterColumn);
+  const pageSize = $derived(view.draft.pageSize);
+  // The page the rows on screen represent, including a server-side clamp. The
+  // pending navigation target stays separate until the backend confirms it.
+  const loadedPage = $derived(page === null ? 1 : pageNumberFor(page));
+  // Page count of the *loaded* result: the divisor is the limit that produced
+  // the rows, never a page size that has not been loaded.
+  const pageCount = $derived(pageCountFor(page, view.draft.pageSize));
   const bodyHeight = $derived(rows.length * ROW_HEIGHT);
   const gridTemplate = $derived(
     `64px repeat(${Math.max(columns.length, 1)}, minmax(160px, 1fr))`,
@@ -99,73 +118,47 @@
   });
 
   async function load(targetPage: number = loadedPage) {
-    if (filterColumn === "") {
-      filterColumn = table.columns[0]?.name ?? "";
-    }
-
     const version = ++requestVersion;
     // Keep the loaded rows/page visible while a new page is pending. The
     // footer continues to describe `page`; this target is committed only after
     // a successful response, so a failed navigation cannot leave the two out
     // of sync.
-    requestedPage = targetPage;
-    loading = true;
-    error = null;
+    view = requestStarted(view, targetPage);
     scrollTop = 0;
     viewport?.scrollTo({ top: 0 });
 
-    const request = {
-      table: table.name,
-      offset: (targetPage - 1) * pageSize,
-      limit: pageSize,
-      sort:
-        sortColumn === null
-          ? null
-          : { column: sortColumn, ascending: sortAscending },
-      filter:
-        filterQuery.trim() === ""
-          ? null
-          : { column: filterColumn, query: filterQuery },
-    };
+    const request = buildPageRequest(table.name, view.draft, targetPage);
 
     try {
       const result = await getTablePage(connection, request);
       if (destroyed || version !== requestVersion) return;
-      page = result;
-      // The backend clamps a stale last page to the current last page (for
-      // example after a filter shrinks the result set).
-      loadedPage = Math.floor(result.offset / result.limit) + 1;
-      if (!result.columns.includes(filterColumn)) {
-        filterColumn = result.columns[0] ?? "";
-      }
+      // Commits the controls, the page and the clamped page number together.
+      view = requestSucceeded(view, result);
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
-      // Keep the last successful page and its rows together. `error` gives the
-      // user a clear retry path without advertising an uncommitted page.
-      error = describeInvokeError(err);
-    } finally {
-      if (!destroyed && version === requestVersion) {
-        requestedPage = null;
-        loading = false;
+      // Keep the last successful page and its rows together, drop the pending
+      // target and roll every control back to the request that produced them.
+      view = requestFailed(view, describeInvokeError(err));
+      if (request.filter !== null) {
+        filterInput = appliedFilterQuery(view);
       }
     }
   }
 
   function sortBy(column: string) {
     if (sortColumn !== column) {
-      sortColumn = column;
-      sortAscending = true;
+      view = withControls(view, { sortColumn: column, sortAscending: true });
     } else if (sortAscending) {
-      sortAscending = false;
+      view = withControls(view, { sortAscending: false });
     } else {
-      sortColumn = null;
+      view = withControls(view, { sortColumn: null });
     }
     void load(1);
   }
 
   function clearSort() {
     if (sortColumn === null) return;
-    sortColumn = null;
+    view = withControls(view, { sortColumn: null });
     void load(1);
   }
 
@@ -177,25 +170,29 @@
   function applyFilter() {
     if (filterTimer !== null) clearTimeout(filterTimer);
     filterTimer = null;
-    if (filterInput === filterQuery) return;
-    filterQuery = filterInput;
+    if (filterInput === view.draft.filterQuery) return;
+    view = withControls(view, { filterQuery: filterInput });
     void load(1);
   }
 
   function clearFilter() {
     filterInput = "";
-    if (filterQuery === "") return;
-    filterQuery = "";
+    if (view.draft.filterQuery === "") return;
+    view = withControls(view, { filterQuery: "" });
     void load(1);
   }
 
   function filterColumnChanged(event: Event) {
-    filterColumn = (event.currentTarget as HTMLSelectElement).value;
+    const next = (event.currentTarget as HTMLSelectElement).value;
+    if (next === filterColumn) return;
+    view = withControls(view, { filterColumn: next });
     void load(1);
   }
 
   function pageSizeChanged(event: Event) {
-    pageSize = Number((event.currentTarget as HTMLSelectElement).value);
+    const next = Number((event.currentTarget as HTMLSelectElement).value);
+    if (next === pageSize) return;
+    view = withControls(view, { pageSize: next });
     void load(1);
   }
 
@@ -231,7 +228,9 @@
         return "NULL";
       case "integer":
       case "real":
-        return String(cell.value);
+        // Rust sends the exact decimal string, so a large i64 keeps every digit
+        // and a non-finite real stays visible. Never re-parse it as a double.
+        return cell.value;
       case "text":
         return cell.value;
       case "blob":
@@ -241,6 +240,14 @@
 
   function cellIsNull(cell: TableCell | undefined): boolean {
     return cell?.type === "null";
+  }
+
+  /** `NaN`, `Infinity` and `-Infinity` are real data, not a missing value. */
+  function cellIsNonFinite(cell: TableCell | undefined): boolean {
+    return (
+      cell?.type === "real" &&
+      (cell.value === "NaN" || cell.value === "Infinity" || cell.value === "-Infinity")
+    );
   }
 
   function formatNumber(value: number): string {
@@ -328,7 +335,7 @@
   <div class="grid-toolbar">
     <div class="filter-group">
       <span class="filter-label">{@render iconFilter()} Filter</span>
-      <select bind:value={filterColumn} onchange={filterColumnChanged}
+      <select value={filterColumn} onchange={filterColumnChanged}
         aria-label="Filter column" disabled={columns.length === 0}>
         {#each columns as column (column)}
           <option value={column}>{column}</option>
@@ -421,6 +428,7 @@
                 <div
                   class="data-cell"
                   class:data-cell--null={cellIsNull(row.cells[columnIndex])}
+                  class:data-cell--nonfinite={cellIsNonFinite(row.cells[columnIndex])}
                   role="gridcell"
                   title={cellText(row.cells[columnIndex])}
                 >
@@ -457,7 +465,7 @@
     <span class="page-size-label" id={`${table.name}-page-size`}>Rows per page</span>
     <select
       aria-labelledby={`${table.name}-page-size`}
-      bind:value={pageSize}
+      value={pageSize}
       onchange={pageSizeChanged}
     >
       <option value={100}>100</option>
@@ -874,6 +882,12 @@
   .data-cell--null {
     color: var(--text-disabled);
     font-style: italic;
+  }
+
+  /* A non-finite real is real data, so it is shown — just not as a normal
+     number, to keep it distinct from both NULL and a finite value. */
+  .data-cell--nonfinite {
+    color: var(--accent);
   }
 
   .loading-indicator {
