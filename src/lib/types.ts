@@ -82,3 +82,41 @@ export interface SchemaTree {
   /** Tables and views, sorted by name. */
   objects: SchemaObject[];
 }
+
+// ---------------------------------------------------------------------------
+// KES-5 virtualized data-grid types — mirror src-tauri/src/db/connector.rs
+// (`TablePageRequest`, `TablePage`, `TableCell`; serde camelCase/tagged values).
+// ---------------------------------------------------------------------------
+
+export interface TableSort {
+  column: string;
+  ascending: boolean;
+}
+
+export interface TableFilter {
+  column: string;
+  query: string;
+}
+
+export interface TablePageRequest {
+  table: string;
+  offset: number;
+  limit: number;
+  sort: TableSort | null;
+  filter: TableFilter | null;
+}
+
+export type TableCell =
+  | { type: "null" }
+  | { type: "integer"; value: number }
+  | { type: "real"; value: number }
+  | { type: "text"; value: string }
+  | { type: "blob"; value: { byteLength: number } };
+
+export interface TablePage {
+  columns: string[];
+  rows: TableCell[][];
+  totalRows: number;
+  offset: number;
+  limit: number;
+}

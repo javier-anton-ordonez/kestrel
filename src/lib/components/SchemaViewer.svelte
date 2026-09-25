@@ -4,9 +4,11 @@
   // Tables tree (expandable rows → columns) + right details panel showing
   // columns / PK / FKs / indexes of the selected object. Manual refresh
   // re-invokes the backend `get_schema`. Redis (KES-11) shows a placeholder
-  // without touching the backend. Deep data-grid/query views are KES-5/7.
+  // without touching the backend. The KES-5 data grid is opened from the
+  // selected object; the SQL editor remains KES-7.
   import { onMount } from "svelte";
   import { describeInvokeError, getSchema } from "../api";
+  import DataGrid from "./DataGrid.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { ENGINE_LABELS } from "../types";
   import type {
@@ -29,6 +31,8 @@
   let error = $state<string | null>(null);
   let expanded = $state<Record<string, boolean>>({});
   let selected = $state<string | null>(null);
+  let dataView = $state(false);
+  let dataTable = $state<SchemaObject | null>(null);
 
   const isRedis = $derived(connection.engine === "redis");
   const engineLabel = $derived(ENGINE_LABELS[connection.engine] ?? connection.engine);
@@ -67,6 +71,17 @@
 
   function selectObject(name: string) {
     selected = name;
+  }
+
+  function openData() {
+    if (isRedis || !selectedObject) return;
+    dataTable = selectedObject;
+    dataView = true;
+  }
+
+  function closeData() {
+    dataView = false;
+    dataTable = null;
   }
 
   /** Spec §15: small data-type glyphs ("A" text, "123" numeric, "#" other). */
@@ -142,6 +157,9 @@
     </svg>
   {/snippet}
 
+{#if dataView && dataTable}
+  <DataGrid connection={connection} table={dataTable} onBack={closeData} />
+{:else}
   <div class="workspace">
   <header class="ws-topbar" data-tauri-drag-region="deep">
     <button class="icon-btn" type="button" title="Back to connections"
@@ -284,6 +302,9 @@
           {#if tree}
             <span class="details-db">{tree.database}</span>
           {/if}
+          <button class="btn btn-primary open-data-button" type="button" onclick={openData}>
+            Open data
+          </button>
         </header>
 
         <section class="detail-section">
@@ -380,6 +401,7 @@
     </main>
   </div>
 </div>
+{/if}
 
 <style>
   .workspace {
@@ -677,6 +699,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+  }
+
+  .open-data-button {
+    height: 30px;
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0 10px;
+    font-size: 11px;
   }
 
   /* --- detail sections --- */
