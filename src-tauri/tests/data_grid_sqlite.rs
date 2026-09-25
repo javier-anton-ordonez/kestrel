@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use kestrel_lib::db::{
-    ConnectionConfig, TableCell, TableFilter, TablePageRequest, TableSort, connect,
+    ConnectionConfig, MAX_TABLE_PAGE_SIZE, TableCell, TableFilter, TablePageRequest, TableSort,
+    connect,
 };
 use rusqlite::Connection;
 
@@ -97,6 +98,20 @@ fn opens_100k_rows_but_materializes_only_the_requested_page() {
     assert_eq!(beyond.offset, 100_000);
     assert_eq!(beyond.rows.len(), 5);
 
+    // Exact interior page boundaries are retained, not approximated by the
+    // client's row-number label or a page-size conversion.
+    let mut middle = page_request("large_items", 1_000, 1_000);
+    middle.sort = Some(TableSort {
+        column: "id".to_string(),
+        ascending: true,
+    });
+    let middle = connector
+        .table_page(&middle)
+        .expect("load an exact interior page");
+    assert_eq!(middle.rows.len(), 1_000);
+    assert_eq!(middle.rows.first().unwrap()[0], TableCell::Integer(1_001));
+    assert_eq!(middle.rows.last().unwrap()[0], TableCell::Integer(2_000));
+
     cleanup(&path);
 }
 
@@ -162,6 +177,118 @@ fn sorts_filters_paginates_and_quotes_identifiers() {
         .expect("query view");
     assert_eq!(view.total_rows, 3);
     assert_eq!(view.rows.len(), 3);
+
+    cleanup(&path);
+}
+
+#[test]
+fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
+    let path = temp_db_path("edge-cases");
+    let seed_conn = Connection::open(&path).expect("open edge-case database");
+    seed_conn
+        .execute_batch(
+            "CREATE TABLE \"sort\"\"table\" (
+                 id INTEGER PRIMARY KEY,
+                 rank_value INTEGER,
+                 \"sort\"\"column\" TEXT,
+                 payload BLOB
+             );
+             INSERT INTO \"sort\"\"table\" (id, rank_value, \"sort\"\"column\", payload)
+             VALUES (1, 2, 'beta', X'CAFE'),
+                    (2, 1, NULL, NULL),
+                    (3, 3, 'alpha', NULL),
+                    (4, 4, 'literal%_done', NULL),
+                    (5, 5, 'literalXdone', NULL);",
+        )
+        .expect("seed edge cases");
+    drop(seed_conn);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // Sorting a quoted identifier is valid, and SQLite's NULL ordering is
+    // deterministic: NULLs first for ASC, then the remaining values.
+    let mut sorted = page_request("sort\"table", 0, 10);
+    sorted.sort = Some(TableSort {
+        column: "sort\"column".to_string(),
+        ascending: true,
+    });
+    let sorted = connector.table_page(&sorted).expect("sort quoted column");
+    assert_eq!(sorted.total_rows, 5);
+    assert_eq!(
+        sorted
+            .rows
+            .iter()
+            .map(|row| row[2].clone())
+            .collect::<Vec<_>>(),
+        vec![
+            TableCell::Null,
+            TableCell::Text("alpha".to_string()),
+            TableCell::Text("beta".to_string()),
+            TableCell::Text("literal%_done".to_string()),
+            TableCell::Text("literalXdone".to_string()),
+        ]
+    );
+    assert_eq!(sorted.rows[2][3], TableCell::Blob { byte_length: 2 });
+
+    // LIKE metacharacters and SQL punctuation are filter data, not executable
+    // syntax. Only the row containing the literal sequence is returned.
+    let mut literal = page_request("sort\"table", 0, 10);
+    literal.filter = Some(TableFilter {
+        column: "sort\"column".to_string(),
+        query: "%_".to_string(),
+    });
+    let literal = connector
+        .table_page(&literal)
+        .expect("literal wildcard filter");
+    assert_eq!(literal.total_rows, 1);
+    assert_eq!(literal.rows[0][0], TableCell::Integer(4));
+
+    let mut injection_value = page_request("sort\"table", 0, 10);
+    injection_value.filter = Some(TableFilter {
+        column: "sort\"column".to_string(),
+        query: "' OR 1=1 --".to_string(),
+    });
+    let injection_value = connector
+        .table_page(&injection_value)
+        .expect("treat SQL punctuation as literal data");
+    assert_eq!(injection_value.total_rows, 0);
+    assert!(injection_value.rows.is_empty());
+    assert_eq!(injection_value.offset, 0);
+
+    // A malicious identifier is quoted as one identifier. SQLite's legacy
+    // double-quoted-string fallback may treat an unknown identifier as text,
+    // but the injected DDL must never execute.
+    let mut injection_identifier = page_request("sort\"table", 0, 10);
+    injection_identifier.filter = Some(TableFilter {
+        column: "rank_value\"; DROP TABLE \"sort\"\"table\"; --".to_string(),
+        query: "anything".to_string(),
+    });
+    let injection_identifier = connector
+        .table_page(&injection_identifier)
+        .expect("malicious identifier remains a single quoted identifier");
+    assert_eq!(injection_identifier.total_rows, 0);
+    let still_present = connector
+        .table_page(&page_request("sort\"table", 0, 10))
+        .expect("quoted table still exists after injection attempt");
+    assert_eq!(still_present.total_rows, 5);
+
+    // Caller-side bounds are enforced before any query is constructed.
+    assert!(
+        connector
+            .table_page(&page_request("sort\"table", 0, 0))
+            .is_err()
+    );
+    assert!(
+        connector
+            .table_page(&page_request("sort\"table", 0, MAX_TABLE_PAGE_SIZE + 1))
+            .is_err()
+    );
+    assert!(
+        connector
+            .table_page(&page_request("sort\"table", u64::MAX, 10))
+            .is_err()
+    );
 
     cleanup(&path);
 }
