@@ -5,7 +5,7 @@
 //! returning only the requested rows, and covers sorting, filtering,
 //! pagination, last-page clamping and identifier quoting without a live server.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use kestrel_lib::db::{
@@ -464,6 +464,246 @@ fn pages_unordered_duplicate_alias_view_and_expression_index() {
         .collect();
     assert!(table_first_ids.is_disjoint(&table_second_ids));
     assert_eq!(table_first_ids.union(&table_second_ids).count(), VIEW_ROWS);
+
+    cleanup(&path);
+}
+
+#[test]
+fn pages_view_with_nocase_sort_break_are_bytewise_stable() {
+    const VIEW_ROWS: usize = 1_000;
+    const HALF: usize = VIEW_ROWS / 2;
+    let path = temp_db_path("nocase-view");
+    let seed = Connection::open(&path).expect("open nocase database");
+    seed.execute_batch(
+        "CREATE TABLE nocase_source (
+             id INTEGER NOT NULL,
+             label TEXT COLLATE NOCASE NOT NULL
+         );
+         WITH RECURSIVE counter(id) AS (
+             VALUES(1)
+             UNION ALL
+             SELECT id + 1 FROM counter WHERE id < 1000
+         )
+         -- Interleaved so the physical row order is not the expected order, and
+         -- case-insensitively equal to its neighbour on every single pair.
+         INSERT INTO nocase_source(id, label)
+         SELECT id, CASE WHEN id % 2 = 0 THEN 'item' ELSE 'ITEM' END FROM counter;
+         -- A view has no key metadata, so nothing but the requested sort and the
+         -- bytewise tie-break can separate 'item' from 'ITEM' under NOCASE.
+         CREATE VIEW nocase_view AS
+             SELECT label FROM nocase_source ORDER BY random();",
+    )
+    .expect("seed nocase view");
+    drop(seed);
+
+    let mut first_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect first page");
+    let mut second_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect second page");
+
+    let mut first_request = page_request("nocase_view", 0, HALF as u32);
+    first_request.sort = Some(TableSort {
+        column: "label".to_string(),
+        ascending: true,
+    });
+    let mut second_request = page_request("nocase_view", HALF as u64, HALF as u32);
+    second_request.sort = first_request.sort.clone();
+
+    let first = first_connector
+        .table_page(&first_request)
+        .expect("load first nocase page");
+    let second = second_connector
+        .table_page(&second_request)
+        .expect("load second nocase page");
+
+    assert_eq!(first.columns, vec!["label"]);
+    assert_eq!(first.total_rows, VIEW_ROWS as u64);
+    assert_eq!(first.rows.len(), HALF);
+    assert_eq!(second.rows.len(), HALF);
+    // NOCASE calls 'item' and 'ITEM' equal, so the raw bytes decide: 'ITEM'
+    // (0x49...) sorts before 'item' (0x69...). Without the bytewise tie-break the
+    // view's random source order leaks into the page and this split is not
+    // reproducible.
+    assert!(
+        first
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("ITEM".to_string())),
+        "ascending page one must hold the bytewise-first value"
+    );
+    assert!(
+        second
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("item".to_string())),
+        "ascending page two must hold the bytewise-last value"
+    );
+
+    // A descending sort keeps its direction on the bytewise term, so it stays
+    // the mirror image instead of silently falling back to ascending.
+    let mut descending = page_request("nocase_view", 0, HALF as u32);
+    descending.sort = Some(TableSort {
+        column: "label".to_string(),
+        ascending: false,
+    });
+    let descending = first_connector
+        .table_page(&descending)
+        .expect("load descending nocase page");
+    assert!(
+        descending
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("item".to_string())),
+        "descending page one must hold the bytewise-last value"
+    );
+
+    // Repeating the same request reproduces the same page, from a second
+    // connection, so the split cannot depend on the connection's scan order.
+    let repeated = second_connector
+        .table_page(&first_request)
+        .expect("repeat first nocase page");
+    assert_eq!(repeated.rows, first.rows);
+
+    cleanup(&path);
+}
+
+#[test]
+fn pages_nocase_columns_with_odd_names_without_failing() {
+    let path = temp_db_path("nocase-odd-names");
+    let seed = Connection::open(&path).expect("open odd-name database");
+    seed.execute_batch(
+        // Names that are not plain identifiers: an embedded quote, a space and a
+        // full statement. They must be quoted as one identifier in the bytewise
+        // tie-break, and must never execute as SQL.
+        "CREATE TABLE odd_names (
+             id INTEGER NOT NULL,
+             \"quoted\"\"name\" TEXT COLLATE NOCASE NOT NULL,
+             \"spaced name\" TEXT COLLATE NOCASE NOT NULL
+         );
+         -- One column per view: the logical contract only reaches the bytewise
+         -- term when every ordinal term already ties.
+         CREATE VIEW odd_quoted_view AS
+             SELECT \"quoted\"\"name\" FROM odd_names ORDER BY random();
+         CREATE VIEW odd_spaced_view AS
+             SELECT \"spaced name\" FROM odd_names ORDER BY random();
+         INSERT INTO odd_names VALUES
+             (1, 'Alpha', 'ab'),
+             (2, 'ALPHA', 'AB'),
+             (3, 'Beta', 'ab'),
+             (4, 'BETA', 'AB');",
+    )
+    .expect("seed odd names");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    for (view, column, expected) in [
+        (
+            "odd_quoted_view",
+            "quoted\"name",
+            vec!["ALPHA", "Alpha", "BETA", "Beta"],
+        ),
+        (
+            "odd_spaced_view",
+            "spaced name",
+            vec!["AB", "AB", "ab", "ab"],
+        ),
+    ] {
+        let mut request = page_request(view, 0, 10);
+        request.sort = Some(TableSort {
+            column: column.to_string(),
+            ascending: true,
+        });
+        let page = connector
+            .table_page(&request)
+            .expect("bytewise order of an odd column name");
+        let values: Vec<String> = page
+            .rows
+            .iter()
+            .map(|row| match &row[0] {
+                TableCell::Text(text) => text.clone(),
+                other => panic!("expected a text cell in {view}, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(values, expected, "bytewise order of {view}");
+    }
+
+    // The seeded data is still there: the odd name was one quoted identifier.
+    let all = connector
+        .table_page(&page_request("odd_names", 0, 10))
+        .expect("source table still readable");
+    assert_eq!(all.total_rows, 4);
+
+    cleanup(&path);
+}
+
+#[test]
+fn page_response_serializes_extreme_integers_without_precision_loss() {
+    let path = temp_db_path("json-cells");
+    let seed = Connection::open(&path).expect("open json-cell database");
+    seed.execute_batch(
+        "CREATE TABLE extremes (
+             id INTEGER NOT NULL,
+             label TEXT NOT NULL,
+             ratio REAL
+         );",
+    )
+    .expect("create extremes table");
+    seed.execute(
+        "INSERT INTO extremes (id, label, ratio) VALUES
+             (9007199254740993, 'two53+1', 0.1),
+             (-9223372036854775808, 'i64-min', 1.0),
+             (9223372036854775807, 'i64-max', 2.5),
+             (7, 'null-ratio', NULL)",
+        [],
+    )
+    .expect("seed extreme values");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+    let mut request = page_request("extremes", 0, 10);
+    request.sort = Some(TableSort {
+        column: "id".to_string(),
+        ascending: true,
+    });
+    let page = connector
+        .table_page(&request)
+        .expect("page with extreme values");
+
+    // The Rust model keeps ergonomic typed values: 2^53 + 1 is stored and
+    // returned exactly, not rounded through a double.
+    let two53 = page
+        .rows
+        .iter()
+        .find(|row| row[1] == TableCell::Text("two53+1".to_string()))
+        .expect("two53+1 row");
+    assert_eq!(two53[0], TableCell::Integer(9_007_199_254_740_993));
+
+    // ...and the IPC projection is an exact decimal string, so the webview
+    // cannot lose precision by parsing it as a double.
+    let json = serde_json::to_string(&page).expect("page response must serialize");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("response is valid JSON");
+    assert_eq!(value["totalRows"], 4);
+    let mut by_label: HashMap<&str, serde_json::Value> = HashMap::new();
+    for row in value["rows"].as_array().expect("rows array") {
+        by_label.insert(row[1]["value"].as_str().expect("text label"), row.clone());
+    }
+    assert_eq!(by_label["two53+1"][0]["type"], "integer", "{json}");
+    assert_eq!(by_label["two53+1"][0]["value"], "9007199254740993");
+    assert_eq!(by_label["i64-min"][0]["value"], "-9223372036854775808");
+    assert_eq!(by_label["i64-max"][0]["value"], "9223372036854775807");
+    assert_eq!(by_label["two53+1"][2]["value"], "0.1");
+    assert_eq!(by_label["i64-min"][2]["value"], "1");
+    assert_eq!(by_label["i64-max"][2]["value"], "2.5");
+    assert_eq!(by_label["null-ratio"][2]["type"], "null");
+
+    // A non-finite real cannot come from a SQLite column (SQLite folds NaN to
+    // NULL and rejects infinities), so the NaN/Infinity spelling is covered by
+    // the `TableCell` unit tests; the whole page response must still serialize,
+    // which is what the `to_string` above asserts.
+    assert!(json.contains(r#""type":"null""#), "{json}");
 
     cleanup(&path);
 }

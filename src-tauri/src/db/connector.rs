@@ -12,9 +12,12 @@
 //!   arbitrary Redis command for Redis. Results are typed (`Cell`,
 //!   `QueryResult`, `ConnectorMetadata`) — no string soup.
 
+use std::collections::HashMap;
+use std::fmt;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::db::schema::{SchemaTree, unsupported_schema};
 use crate::db::{mysql::MySqlConnector, redis::RedisConnector, sqlite::SqliteConnector};
@@ -94,8 +97,59 @@ pub struct TablePageRequest {
     pub filter: Option<TableFilter>,
 }
 
+/// The engine-specific SQL details the shared page builder needs.
+///
+/// Exactly two things differ between the v1 SQL engines while building a
+/// bounded table page: native identifier quoting and a bytewise comparison
+/// expression for the last tie-break of the deterministic order contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SqlDialect {
+    /// SQLite: `"name"`, `CAST(x AS BLOB)`.
+    Sqlite,
+    /// MySQL/MariaDB: `` `name` ``, `CAST(x AS BINARY)`.
+    MySql,
+}
+
+impl SqlDialect {
+    /// Quote exactly one identifier, doubling the engine's quote character when
+    /// it appears inside the name. Every identifier that has to reach SQL as
+    /// text goes through here: the requested table, the filter column, and the
+    /// result-metadata names used by the bytewise tie-break.
+    pub(crate) fn quote(self, name: &str) -> String {
+        match self {
+            Self::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
+            Self::MySql => format!("`{}`", name.replace('`', "``")),
+        }
+    }
+
+    /// Bytewise comparison of one column value.
+    ///
+    /// `CAST(x AS BLOB)` (SQLite) and `CAST(x AS BINARY)` (MySQL/MariaDB) keep
+    /// the raw bytes of the value and drop the column collation, so two values
+    /// that the logical comparison considers equal can still be ordered.
+    fn binary_term(self, name: &str) -> String {
+        match self {
+            Self::Sqlite => format!("CAST({} AS BLOB)", self.quote(name)),
+            Self::MySql => format!("CAST({} AS BINARY)", self.quote(name)),
+        }
+    }
+}
+
 /// JSON-safe value returned for one grid cell.
 ///
+/// Numeric payloads cross the IPC bridge as **strings**. A JavaScript number is
+/// an IEEE-754 double: it cannot represent every `i64` (anything above
+/// `2^53 - 1` is already rounded) and cannot represent `NaN`/`Infinity` at all.
+/// `serde_json` also *refuses* to serialize a non-finite `f64`, so a single
+/// such cell would fail the whole page response.
+///
+/// - `integer`: the exact base-10 decimal of the `i64`.
+/// - `real`: the shortest decimal that round-trips back to the same double, or
+///   one of the explicit tokens `NaN`, `Infinity`, `-Infinity`.
+///
+/// The Rust enum keeps its ergonomic `i64`/`f64` payloads; only the JSON
+/// projection is stringified, and deserialization still accepts the previous
+/// numeric form so an older webview can be upgraded without a cache flush.
 /// BLOBs expose their byte length rather than copying arbitrary binary data
 /// through the Tauri IPC bridge. The frontend renders a compact placeholder;
 /// KES-6 can extend this value contract when inline editing is introduced.
@@ -103,7 +157,15 @@ pub struct TablePageRequest {
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum TableCell {
     Null,
+    #[serde(
+        serialize_with = "serialize_integer_cell",
+        deserialize_with = "deserialize_integer_cell"
+    )]
     Integer(i64),
+    #[serde(
+        serialize_with = "serialize_real_cell",
+        deserialize_with = "deserialize_real_cell"
+    )]
     Real(f64),
     Text(String),
     Blob {
@@ -123,6 +185,101 @@ impl From<Cell> for TableCell {
                 byte_length: bytes.len(),
             },
         }
+    }
+}
+
+/// Canonical JSON spelling of a real cell value.
+///
+/// `f64::to_string` is the shortest decimal that round-trips through
+/// `f64::from_str`, which is exactly what `Number(text)` does in the webview.
+/// Non-finite values never reach `serde_json`'s float path (it would error), so
+/// they get explicit spellings that `f64::from_str` also accepts.
+fn real_cell_text(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_string()
+    } else if value == f64::INFINITY {
+        "Infinity".to_string()
+    } else if value == f64::NEG_INFINITY {
+        "-Infinity".to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+fn serialize_integer_cell<S: Serializer>(value: &i64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
+}
+
+fn serialize_real_cell<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&real_cell_text(*value))
+}
+
+fn deserialize_integer_cell<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    deserializer.deserialize_any(IntegerCellVisitor)
+}
+
+fn deserialize_real_cell<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    deserializer.deserialize_any(RealCellVisitor)
+}
+
+/// Accepts the canonical decimal-string form and, for forward/backward
+/// compatibility, a plain JSON integer.
+struct IntegerCellVisitor;
+
+impl<'de> Visitor<'de> for IntegerCellVisitor {
+    type Value = i64;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an integer cell as a decimal string or a JSON integer")
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<i64, E> {
+        value
+            .trim()
+            .parse::<i64>()
+            .map_err(|err| E::custom(format!("invalid integer cell '{value}': {err}")))
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<i64, E> {
+        Ok(value)
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<i64, E> {
+        i64::try_from(value)
+            .map_err(|err| E::custom(format!("integer cell outside the i64 range: {err}")))
+    }
+}
+
+/// Accepts the canonical decimal-string form (including `NaN`, `Infinity` and
+/// `-Infinity`, which `f64::from_str` parses case-insensitively) and, for
+/// forward/backward compatibility, a plain JSON number.
+struct RealCellVisitor;
+
+impl<'de> Visitor<'de> for RealCellVisitor {
+    type Value = f64;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .write_str("a real cell as a decimal string, NaN, Infinity, -Infinity or a JSON number")
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<f64, E> {
+        value
+            .trim()
+            .parse::<f64>()
+            .map_err(|err| E::custom(format!("invalid real cell '{value}': {err}")))
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<f64, E> {
+        Ok(value)
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<f64, E> {
+        Ok(value as f64)
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<f64, E> {
+        Ok(value as f64)
     }
 }
 
@@ -287,11 +444,19 @@ pub(crate) fn bounded_table_offset(requested: u64, total_rows: u64, limit: u32) 
 /// duplicate result rows remain interchangeable, but rows that differ in any
 /// displayed value have a deterministic order.
 ///
-/// Terms use 1-based result positions rather than interpolating identifiers.
-/// This keeps the contract safe even for a view with duplicate column aliases
-/// and means no untrusted name can become an ORDER BY fragment. The caller
-/// still quotes the table and filter identifiers with its engine's rules.
+/// The logical terms use 1-based result positions rather than interpolating
+/// identifiers. This keeps the contract safe even for a view with duplicate
+/// column aliases and means no untrusted name can become an ORDER BY fragment.
+/// The caller still quotes the table and filter identifiers with its engine's
+/// rules.
+///
+/// Those logical terms are followed by one bytewise term per returned column
+/// (see [`append_binary_terms`]): an ordinal comparison still uses the column
+/// collation, so `NOCASE` (SQLite) or a case/accent-insensitive, PAD SPACE
+/// collation (MySQL/MariaDB) considers visibly different values equal and can
+/// let them drift between offset pages.
 pub(crate) fn table_order_clause(
+    dialect: SqlDialect,
     columns: &[String],
     primary_key: &[String],
     unique_keys: &[Vec<String>],
@@ -308,7 +473,8 @@ pub(crate) fn table_order_clause(
     }
 
     let mut used = vec![false; columns.len()];
-    let mut terms = Vec::with_capacity(columns.len() + primary_key.len());
+    let mut terms = Vec::with_capacity(2 * columns.len() + primary_key.len());
+    let mut sorted: Option<(usize, bool)> = None;
     if let Some(sort) = sort {
         let index = table_column_index(columns, &sort.column).ok_or_else(|| {
             ConnectorError::Other(format!(
@@ -322,6 +488,7 @@ pub(crate) fn table_order_clause(
             if sort.ascending { "ASC" } else { "DESC" }
         ));
         used[index] = true;
+        sorted = Some((index, sort.ascending));
     }
 
     // A primary key is the strongest available key. It is safe to append even
@@ -346,7 +513,108 @@ pub(crate) fn table_order_clause(
         }
     }
 
+    append_binary_terms(dialect, columns, sorted, &mut terms);
+
     Ok(format!(" ORDER BY {}", terms.join(", ")))
+}
+
+/// Append one bytewise tie-break per returned column, after every logical term.
+///
+/// Ordinal terms compare with the column's collation, so values that only differ
+/// by case, accent or trailing spaces compare *equal*: `ORDER BY 1` can then
+/// return those rows in any order, and offset pagination can show one of them
+/// on two different pages. A `CAST(... AS BLOB)` (SQLite) / `CAST(...
+/// AS BINARY)` (MySQL/MariaDB) term compares the raw bytes of the value and
+/// breaks that tie deterministically.
+///
+/// The term quotes the name the engine itself reported for the result column
+/// (a probe of `SELECT * ... LIMIT 0`), never the requested sort/filter name,
+/// and the quote character inside the name is doubled. A name that no
+/// identifier expression can address is skipped (see
+/// [`result_name_is_addressable`]): inventing an identifier is not an option,
+/// and the ordinal term still orders that position.
+fn append_binary_terms(
+    dialect: SqlDialect,
+    columns: &[String],
+    sort: Option<(usize, bool)>,
+    terms: &mut Vec<String>,
+) {
+    let mut occurrences: HashMap<&str, usize> = HashMap::with_capacity(columns.len());
+    for column in columns {
+        *occurrences.entry(column.as_str()).or_default() += 1;
+    }
+
+    for (index, column) in columns.iter().enumerate() {
+        if !result_name_is_addressable(dialect, column, columns, &occurrences) {
+            continue;
+        }
+        // The requested sort keeps its direction, so a descending sort stays the
+        // mirror image of the ascending one instead of falling back to ascending
+        // for the values the collation calls equal.
+        let direction = match sort {
+            Some((sorted_index, ascending)) if sorted_index == index => {
+                if ascending {
+                    "ASC"
+                } else {
+                    "DESC"
+                }
+            }
+            _ => "ASC",
+        };
+        terms.push(format!("{} {direction}", dialect.binary_term(column)));
+    }
+}
+
+/// Whether the reported result-column name can address its own position in a
+/// name-based bytewise expression for `dialect`.
+///
+/// Three shapes of reported name need care, and all three come from the engine
+/// rather than from the request:
+///
+/// - an **empty** name (`SELECT '' AS ""` is legal in SQLite) — an empty quoted
+///   identifier is a syntax error in MySQL/MariaDB and references nothing in
+///   SQLite;
+/// - a **duplicated** alias. SQLite appends `:1`, `:2`, … to disambiguate
+///   duplicate result names, and that suffix is a display label rather than an
+///   identifier; MySQL/MariaDB report the same name twice and reject a
+///   reference to it as ambiguous. The ordinal term still orders the position;
+///   only the bytewise refinement is skipped;
+/// - a name that is **not a plain identifier** (MySQL/MariaDB only). A view can
+///   expose an unaliased expression, which the result metadata reports as the
+///   expression text (`id + 0`) and which no identifier expression can
+///   reference — `ORDER BY \`id + 0\`` is an unknown-column error. SQLite keeps
+///   such a name, because its legacy double-quoted-string fallback turns an
+///   unresolvable name into an inert string literal instead of an error.
+fn result_name_is_addressable(
+    dialect: SqlDialect,
+    column: &str,
+    columns: &[String],
+    occurrences: &HashMap<&str, usize>,
+) -> bool {
+    if column.is_empty() || occurrences.get(column).copied().unwrap_or(0) > 1 {
+        return false;
+    }
+    if let Some((base, suffix)) = column.rsplit_once(':')
+        && !suffix.is_empty()
+        && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        && columns.iter().any(|other| other == base)
+    {
+        return false;
+    }
+    match dialect {
+        SqlDialect::Sqlite => true,
+        SqlDialect::MySql => is_plain_identifier(column),
+    }
+}
+
+/// A conservative identifier shape: the name is interpolated into an `ORDER BY`
+/// term (still quoted), so it must not contain whitespace, quotes, operators or
+/// any other SQL punctuation that an engine may or may not resolve.
+fn is_plain_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '_' || character == '$')
 }
 
 /// Resolve a result-column name to its 1-based position. SQL identifier case
@@ -532,6 +800,96 @@ mod tests {
     }
 
     #[test]
+    fn table_cell_numbers_cross_ipc_as_lossless_strings() {
+        // 2^53 + 1 is the first integer JavaScript cannot represent exactly,
+        // and the i64 bounds are the extremes SQLite can store in a cell.
+        let json = serde_json::to_string(&TableCell::Integer(9_007_199_254_740_993)).unwrap();
+        assert_eq!(json, r#"{"type":"integer","value":"9007199254740993"}"#);
+        assert_eq!(
+            serde_json::to_string(&TableCell::Integer(i64::MIN)).unwrap(),
+            r#"{"type":"integer","value":"-9223372036854775808"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TableCell::Integer(i64::MAX)).unwrap(),
+            r#"{"type":"integer","value":"9223372036854775807"}"#
+        );
+
+        // Non-finite reals are spelled out instead of failing the response:
+        // `serde_json` refuses to serialize NaN/Infinity as a JSON number.
+        assert_eq!(
+            serde_json::to_string(&TableCell::Real(f64::NAN)).unwrap(),
+            r#"{"type":"real","value":"NaN"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TableCell::Real(f64::INFINITY)).unwrap(),
+            r#"{"type":"real","value":"Infinity"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TableCell::Real(f64::NEG_INFINITY)).unwrap(),
+            r#"{"type":"real","value":"-Infinity"}"#
+        );
+        // A finite real keeps the shortest decimal that round-trips.
+        assert_eq!(
+            serde_json::to_string(&TableCell::Real(0.1)).unwrap(),
+            r#"{"type":"real","value":"0.1"}"#
+        );
+
+        // The strings round-trip back into the same Rust values, and the
+        // previous numeric projection is still accepted when reading.
+        for cell in [
+            TableCell::Integer(i64::MIN),
+            TableCell::Integer(i64::MAX),
+            TableCell::Real(0.1),
+            TableCell::Real(f64::NAN),
+            TableCell::Real(f64::INFINITY),
+            TableCell::Real(f64::NEG_INFINITY),
+        ] {
+            let json = serde_json::to_string(&cell).unwrap();
+            let parsed: TableCell = serde_json::from_str(&json).unwrap();
+            match (&cell, &parsed) {
+                (TableCell::Real(a), TableCell::Real(b)) => {
+                    assert!(
+                        a == b || (a.is_nan() && b.is_nan()),
+                        "{json} did not round-trip"
+                    );
+                }
+                _ => assert_eq!(&cell, &parsed, "{json} did not round-trip"),
+            }
+        }
+        assert_eq!(
+            serde_json::from_str::<TableCell>(r#"{"type":"integer","value":42}"#).unwrap(),
+            TableCell::Integer(42)
+        );
+        assert_eq!(
+            serde_json::from_str::<TableCell>(r#"{"type":"real","value":1.5}"#).unwrap(),
+            TableCell::Real(1.5)
+        );
+        assert!(serde_json::from_str::<TableCell>(r#"{"type":"integer","value":"x"}"#).is_err());
+        assert!(
+            serde_json::from_str::<TableCell>(r#"{"type":"integer","value":1.5}"#).is_err(),
+            "a fractional value is not an integer cell"
+        );
+    }
+
+    #[test]
+    fn whole_page_response_stays_serializable_with_non_finite_cells() {
+        // One non-finite cell must not take the whole page down: this is the
+        // exact shape the Tauri command returns.
+        let page = TablePage {
+            columns: vec!["label".to_string(), "ratio".to_string()],
+            rows: vec![vec![
+                TableCell::Text("x".to_string()),
+                TableCell::Real(f64::INFINITY),
+            ]],
+            total_rows: 1,
+            offset: 0,
+            limit: 500,
+        };
+        let json = serde_json::to_string(&page).expect("page response must serialize");
+        assert!(json.contains(r#""value":"Infinity""#), "{json}");
+    }
+
+    #[test]
     fn order_clause_keeps_sort_first_and_falls_back_to_result_positions() {
         let columns = vec!["group".to_string(), "id".to_string(), "label".to_string()];
         let sort = TableSort {
@@ -539,10 +897,66 @@ mod tests {
             ascending: false,
         };
 
+        // Logical terms first (sort, then every remaining result position), then
+        // the bytewise tie-break of each returned column. The sorted column keeps
+        // the requested DESC direction.
         assert_eq!(
-            table_order_clause(&columns, &[], &[], Some(&sort)).expect("order clause"),
-            " ORDER BY 3 DESC, 1 ASC, 2 ASC"
+            table_order_clause(SqlDialect::Sqlite, &columns, &[], &[], Some(&sort))
+                .expect("order clause"),
+            " ORDER BY 3 DESC, 1 ASC, 2 ASC, \
+             CAST(\"group\" AS BLOB) ASC, CAST(\"id\" AS BLOB) ASC, CAST(\"label\" AS BLOB) DESC"
         );
+        assert_eq!(
+            table_order_clause(SqlDialect::MySql, &columns, &[], &[], Some(&sort))
+                .expect("order clause"),
+            " ORDER BY 3 DESC, 1 ASC, 2 ASC, \
+             CAST(`group` AS BINARY) ASC, CAST(`id` AS BINARY) ASC, \
+             CAST(`label` AS BINARY) DESC"
+        );
+    }
+
+    #[test]
+    fn order_clause_binary_terms_skip_ambiguous_and_unusable_names() {
+        // A view may report the same alias twice (SQLite disambiguates it as
+        // `name:1`) and a column may be unnamed: no name-based bytewise term can
+        // address those positions, so they keep the ordinal term only instead of
+        // inventing an identifier or failing the query.
+        let columns = vec![
+            "duplicated".to_string(),
+            "duplicated:1".to_string(),
+            String::new(),
+            "odd\"; DROP TABLE t; --".to_string(),
+        ];
+        let clause =
+            table_order_clause(SqlDialect::Sqlite, &columns, &[], &[], None).expect("order clause");
+        assert_eq!(
+            clause,
+            " ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC, \
+             CAST(\"duplicated\" AS BLOB) ASC, \
+             CAST(\"odd\"\"; DROP TABLE t; --\" AS BLOB) ASC"
+        );
+        assert!(
+            !clause.contains("CAST(\"\""),
+            "an unnamed column cannot be referenced by name: {clause}"
+        );
+        assert!(
+            !clause.contains("duplicated:1"),
+            "the SQLite disambiguation suffix is a label, not an identifier: {clause}"
+        );
+
+        // MySQL/MariaDB report the duplicate alias twice, so both positions are
+        // skipped instead of producing an ambiguous-column error, and an
+        // unaliased expression column (reported as `id + 0`, which no
+        // identifier expression can reference) is skipped too.
+        let duplicated = vec!["d".to_string(), "d".to_string()];
+        let clause = table_order_clause(SqlDialect::MySql, &duplicated, &[], &[], None)
+            .expect("order clause");
+        assert_eq!(clause, " ORDER BY 1 ASC, 2 ASC");
+
+        let columns = vec!["id + 0".to_string(), "odd\"; DROP TABLE t; --".to_string()];
+        let clause =
+            table_order_clause(SqlDialect::MySql, &columns, &[], &[], None).expect("order clause");
+        assert_eq!(clause, " ORDER BY 1 ASC, 2 ASC");
     }
 
     #[test]
@@ -553,6 +967,6 @@ mod tests {
             ascending: true,
         };
 
-        assert!(table_order_clause(&columns, &[], &[], Some(&sort)).is_err());
+        assert!(table_order_clause(SqlDialect::Sqlite, &columns, &[], &[], Some(&sort)).is_err());
     }
 }

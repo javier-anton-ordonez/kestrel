@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, types::ValueRef};
 
 use super::connector::{
-    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, TablePage, TablePageRequest,
-    bounded_table_offset, table_filter_pattern, table_order_clause, table_page_from_query,
-    validate_table_page_request,
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
+    TablePageRequest, bounded_table_offset, table_filter_pattern, table_order_clause,
+    table_page_from_query, validate_table_page_request,
 };
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
@@ -103,11 +103,12 @@ impl Connector for SqliteConnector {
     /// use SQLite's `"..."` escaping; the filter value remains a bind parameter.
     fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
         let (limit, requested_offset) = validate_table_page_request(request)?;
-        let table = quoted(&request.table);
+        let dialect = SqlDialect::Sqlite;
+        let table = dialect.quote(&request.table);
         let where_clause = request.filter.as_ref().map(|filter| {
             format!(
                 " WHERE LOWER(CAST({} AS TEXT)) LIKE LOWER(?) ESCAPE '!'",
-                quoted(&filter.column)
+                dialect.quote(&filter.column)
             )
         });
 
@@ -131,7 +132,10 @@ impl Connector for SqliteConnector {
         // Views do not expose reliable key metadata. Read the actual `SELECT
         // *` result metadata (rather than assuming schema metadata describes
         // every visible column), then build one shared order contract from
-        // result positions so duplicate view aliases remain safe as well.
+        // result positions so duplicate view aliases remain safe as well. The
+        // contract ends with a `CAST("column" AS BLOB)` term per result column,
+        // because a `NOCASE` (or otherwise case-insensitive) column collation
+        // would otherwise treat visibly different values as equal.
         let columns = self
             .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
             .columns;
@@ -148,6 +152,7 @@ impl Connector for SqliteConnector {
             page_query.push_str(&where_clause);
         }
         page_query.push_str(&table_order_clause(
+            dialect,
             &columns,
             &primary_key,
             &unique_keys,
@@ -398,7 +403,7 @@ impl SqliteConnector {
 /// parameters; the names come from `sqlite_master` itself, but quoting keeps
 /// the SQL syntactically valid for embedded quotes.
 fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
+    SqlDialect::Sqlite.quote(name)
 }
 
 fn cell_from_value_ref(value: ValueRef<'_>) -> Cell {

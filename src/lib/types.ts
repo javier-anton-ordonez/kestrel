@@ -1,6 +1,10 @@
 // Shared frontend types for KES-3 connection management.
 // Mirrors the Rust types in src-tauri/src/config.rs (serde camelCase) —
 // keep both sides in sync when the CONTRACT evolves.
+//
+// KES-5 note: the grid cell contract (TableCell) sends numeric payloads as
+// strings so no i64 is rounded and non-finite reals stay representable.
+// See docs/adr-006-virtualized-data-grid.md §4.
 
 export type EngineKind = "sqlite" | "mysql" | "mariadb" | "redis";
 
@@ -106,10 +110,20 @@ export interface TablePageRequest {
   filter: TableFilter | null;
 }
 
+/**
+ * One grid cell as it crosses the Tauri IPC bridge.
+ *
+ * `integer` and `real` payloads are **strings** on purpose: a JavaScript number
+ * is an IEEE-754 double, so it cannot hold every `i64` (anything above
+ * 2^53 - 1 is already rounded) and cannot hold `NaN`/`Infinity` at all. Rust
+ * sends the exact base-10 decimal of an integer, and for a real either the
+ * shortest decimal that round-trips or one of the explicit tokens `NaN`,
+ * `Infinity`, `-Infinity`.
+ */
 export type TableCell =
   | { type: "null" }
-  | { type: "integer"; value: number }
-  | { type: "real"; value: number }
+  | { type: "integer"; value: string }
+  | { type: "real"; value: string }
   | { type: "text"; value: string }
   | { type: "blob"; value: { byteLength: number } };
 

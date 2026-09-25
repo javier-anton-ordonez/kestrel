@@ -9,9 +9,9 @@ use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
 
 use super::connector::{
-    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, TablePage, TablePageRequest,
-    bounded_table_offset, table_filter_pattern, table_order_clause, table_page_from_query,
-    validate_table_page_request,
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
+    TablePageRequest, bounded_table_offset, table_filter_pattern, table_order_clause,
+    table_page_from_query, validate_table_page_request,
 };
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
@@ -184,11 +184,12 @@ impl Connector for MySqlConnector {
     /// MariaDB use backtick-quoted identifiers; the filter stays parameterized.
     fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
         let (limit, requested_offset) = validate_table_page_request(request)?;
-        let table = quoted(&request.table);
+        let dialect = SqlDialect::MySql;
+        let table = dialect.quote(&request.table);
         let where_clause = request.filter.as_ref().map(|filter| {
             format!(
                 " WHERE LOWER(CAST({} AS CHAR)) LIKE LOWER(:filter) ESCAPE '!'",
-                quoted(&filter.column)
+                dialect.quote(&filter.column)
             )
         });
 
@@ -211,7 +212,11 @@ impl Connector for MySqlConnector {
         // A view normally has no primary/unique metadata. Read the actual
         // `SELECT *` result metadata (rather than assuming schema metadata
         // describes every visible column), then use result ordinals rather
-        // than untrusted or ambiguous view aliases in the shared contract.
+        // than untrusted or ambiguous view aliases in the shared contract. The
+        // contract ends with a `CAST(`column` AS BINARY)` term per result
+        // column, because the default `utf8mb4_*_ci` collations (PAD SPACE and
+        // case/accent-insensitive) would otherwise treat visibly different
+        // values as equal.
         let columns = self
             .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
             .columns;
@@ -228,6 +233,7 @@ impl Connector for MySqlConnector {
             page_query.push_str(&where_clause);
         }
         page_query.push_str(&table_order_clause(
+            dialect,
             &columns,
             &primary_key,
             &unique_keys,
@@ -375,12 +381,6 @@ impl MySqlConnector {
             })
             .collect())
     }
-}
-
-/// Quote a table/column identifier for MySQL and MariaDB. The value is treated
-/// as one identifier (a dot in a table name is not schema traversal).
-fn quoted(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
 }
 
 fn cell_from_value(value: Value) -> Cell {
