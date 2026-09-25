@@ -281,6 +281,19 @@ fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
         .expect("quoted table still exists after injection attempt");
     assert_eq!(still_present.total_rows, 5);
 
+    // The requested sort is also kept out of the SQL grammar. Ordering uses
+    // result positions after validating the column against the result set.
+    let mut malicious_sort = page_request("sort\"table", 0, 10);
+    malicious_sort.sort = Some(TableSort {
+        column: "id\"; DROP TABLE \"sort\"\"table\"; --".to_string(),
+        ascending: true,
+    });
+    assert!(connector.table_page(&malicious_sort).is_err());
+    let still_present_after_sort = connector
+        .table_page(&page_request("sort\"table", 0, 10))
+        .expect("quoted table still exists after malicious sort");
+    assert_eq!(still_present_after_sort.total_rows, 5);
+
     // Caller-side bounds are enforced before any query is constructed.
     assert!(
         connector
@@ -327,8 +340,10 @@ fn pages_view_with_tied_sort_are_stable_and_complete() {
     .expect("seed unstable view");
     drop(seed);
 
-    let mut connector =
-        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+    let mut first_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect first page");
+    let mut second_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect second page");
     let mut first_request = page_request("unstable_view", 0, 500);
     first_request.sort = Some(TableSort {
         column: "sort_key".to_string(),
@@ -337,10 +352,10 @@ fn pages_view_with_tied_sort_are_stable_and_complete() {
     let mut second_request = page_request("unstable_view", 500, 500);
     second_request.sort = first_request.sort.clone();
 
-    let first = connector
+    let first = first_connector
         .table_page(&first_request)
         .expect("load first stable page");
-    let second = connector
+    let second = second_connector
         .table_page(&second_request)
         .expect("load second stable page");
 
@@ -368,6 +383,178 @@ fn pages_view_with_tied_sort_are_stable_and_complete() {
             "the requested sort must remain the primary ordering"
         );
     }
+
+    cleanup(&path);
+}
+
+#[test]
+fn pages_unordered_duplicate_alias_view_and_expression_index() {
+    const VIEW_ROWS: usize = 12;
+    let path = temp_db_path("duplicate-alias-view");
+    let seed = Connection::open(&path).expect("open duplicate-alias database");
+    seed.execute_batch(
+        "CREATE TABLE source_rows (
+             id INTEGER NOT NULL,
+             sort_key INTEGER NOT NULL,
+             value TEXT NOT NULL
+         );
+         WITH RECURSIVE counter(id) AS (
+             VALUES(1)
+             UNION ALL
+             SELECT id + 1 FROM counter WHERE id < 12
+         )
+         INSERT INTO source_rows(id, sort_key, value)
+         SELECT id, id % 3, printf('value-%02d', id) FROM counter;
+         -- An expression index has no ordinary result column name. It must be
+         -- ignored by the order builder rather than interpolated as SQL.
+         CREATE UNIQUE INDEX source_expression_idx ON source_rows (id + 0);
+         CREATE VIEW duplicate_alias_view AS
+             SELECT id AS duplicated, sort_key AS duplicated, value AS payload
+             FROM source_rows ORDER BY random();",
+    )
+    .expect("seed duplicate aliases and expression index");
+    drop(seed);
+
+    // Two independent connections ensure the fix does not accidentally rely
+    // on a connection-local source order.
+    let mut first_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect first page");
+    let mut second_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect second page");
+
+    let first = first_connector
+        .table_page(&page_request("duplicate_alias_view", 0, 6))
+        .expect("load first duplicate-alias page");
+    let second = second_connector
+        .table_page(&page_request("duplicate_alias_view", 6, 6))
+        .expect("load second duplicate-alias page");
+    // SQLite's result metadata disambiguates duplicate aliases for us; the
+    // ordering builder itself still uses ordinals rather than these names.
+    assert_eq!(first.columns, vec!["duplicated", "duplicated:1", "payload"]);
+    assert_eq!(
+        second.columns,
+        vec!["duplicated", "duplicated:1", "payload"]
+    );
+    let first_ids: HashSet<i64> = first.rows.iter().map(|row| integer_cell(&row[0])).collect();
+    let second_ids: HashSet<i64> = second
+        .rows
+        .iter()
+        .map(|row| integer_cell(&row[0]))
+        .collect();
+    assert!(first_ids.is_disjoint(&second_ids));
+    assert_eq!(first_ids.union(&second_ids).count(), VIEW_ROWS);
+
+    // The same request path is exercised against the underlying table, whose
+    // unique index is an expression and therefore cannot be a usable tie-break.
+    let table_first = first_connector
+        .table_page(&page_request("source_rows", 0, 6))
+        .expect("load expression-indexed table page one");
+    let table_second = second_connector
+        .table_page(&page_request("source_rows", 6, 6))
+        .expect("load expression-indexed table page two");
+    let table_first_ids: HashSet<i64> = table_first
+        .rows
+        .iter()
+        .map(|row| integer_cell(&row[0]))
+        .collect();
+    let table_second_ids: HashSet<i64> = table_second
+        .rows
+        .iter()
+        .map(|row| integer_cell(&row[0]))
+        .collect();
+    assert!(table_first_ids.is_disjoint(&table_second_ids));
+    assert_eq!(table_first_ids.union(&table_second_ids).count(), VIEW_ROWS);
+
+    cleanup(&path);
+}
+
+#[test]
+fn nullable_unique_index_and_null_sorting_remain_total() {
+    let path = temp_db_path("null-ordering");
+    let seed = Connection::open(&path).expect("open null-ordering database");
+    seed.execute_batch(
+        "CREATE TABLE null_rows (
+             id INTEGER PRIMARY KEY,
+             sort_key INTEGER,
+             value TEXT NOT NULL
+         );
+         INSERT INTO null_rows(id, sort_key, value) VALUES
+             (1, NULL, 'a'),
+             (2, NULL, 'b'),
+             (3, 1, 'c'),
+             (4, 1, 'd'),
+             (5, 2, 'e');
+         CREATE TABLE nullable_unique_rows (
+             id INTEGER NOT NULL,
+             nullable_key TEXT,
+             value TEXT NOT NULL
+         );
+         CREATE UNIQUE INDEX nullable_key_idx ON nullable_unique_rows(nullable_key);
+         INSERT INTO nullable_unique_rows(id, nullable_key, value) VALUES
+             (1, NULL, 'a'),
+             (2, NULL, 'b'),
+             (3, 'x', 'c'),
+             (4, 'y', 'd');",
+    )
+    .expect("seed NULL and nullable-unique cases");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect null-ordering db");
+    let mut ascending = page_request("null_rows", 0, 10);
+    ascending.sort = Some(TableSort {
+        column: "sort_key".to_string(),
+        ascending: true,
+    });
+    let ascending = connector
+        .table_page(&ascending)
+        .expect("sort NULLs ascending");
+    assert_eq!(
+        ascending
+            .rows
+            .iter()
+            .map(|row| integer_cell(&row[0]))
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5]
+    );
+    assert_eq!(ascending.rows[0][1], TableCell::Null);
+
+    let mut descending = page_request("null_rows", 0, 10);
+    descending.sort = Some(TableSort {
+        column: "sort_key".to_string(),
+        ascending: false,
+    });
+    let descending = connector
+        .table_page(&descending)
+        .expect("sort NULLs descending");
+    assert_eq!(
+        descending
+            .rows
+            .iter()
+            .map(|row| integer_cell(&row[0]))
+            .collect::<Vec<_>>(),
+        vec![5, 3, 4, 1, 2]
+    );
+    assert_eq!(descending.rows[3][1], TableCell::Null);
+
+    // A nullable UNIQUE index is not a complete key (SQLite permits multiple
+    // NULLs), so the remaining displayed columns must still make pages stable.
+    let first = connector
+        .table_page(&page_request("nullable_unique_rows", 0, 2))
+        .expect("load nullable-unique page one");
+    let second = connector
+        .table_page(&page_request("nullable_unique_rows", 2, 2))
+        .expect("load nullable-unique page two");
+    let first_ids: HashSet<i64> = first.rows.iter().map(|row| integer_cell(&row[0])).collect();
+    let second_ids: HashSet<i64> = second
+        .rows
+        .iter()
+        .map(|row| integer_cell(&row[0]))
+        .collect();
+    assert!(first_ids.is_disjoint(&second_ids));
+    assert_eq!(first_ids.union(&second_ids).count(), 4);
+    assert_eq!(first.total_rows, 4);
+    assert_eq!(second.total_rows, 4);
 
     cleanup(&path);
 }
