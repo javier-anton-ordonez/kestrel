@@ -113,34 +113,40 @@
     },
     {
       "id": "KES-6",
-      "nombre": "Edicion de datos (insert/update/delete)",
-      "descripcion": "Editar celdas desde el grid (UPDATE), insertar y borrar filas, mostrando errores del motor (p.ej. violacion de PK/FK) en la UI.",
+      "nombre": "Edicion de datos (insert/update/delete) en el grid",
+      "descripcion": "Edicion de datos en el grid del workspace Data (peticion del jefe 2026-09-26, CosasParaLaIA.md: 'quiero insert data, delete row y edit data de forma simple'). Edicion en linea de celda con raton y teclado (doble clic o Enter para editar, Enter guarda, Esc cancela), boton 'Insert row' para anadir una fila nueva, y borrado de la(s) fila(s) seleccionada(s) con dialogo de confirmacion. UPDATE/INSERT/DELETE se ejecutan en el backend Rust sobre la conexion activa, con valores parametrizados e identificadores con quoting por motor; los errores del motor (violacion de PK/FK, tipo, NOT NULL) se muestran en la UI sin perder lo que el usuario habia escrito. Depende de KES-5 (grid) y se integra en KES-23 (workspace Data).",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Editar celda -> UPDATE",
-        "Insertar y borrar filas",
-        "Errores de motor visibles y claros",
-        "Cambios reflejados en el grid"
+        "Doble clic o Enter en una celda abre la edicion en linea; Enter guarda (UPDATE) y Esc cancela sin escribir en la BD",
+        "Boton para insertar fila nueva con los valores introducidos -> INSERT",
+        "Seleccion de fila + boton de borrar con confirmacion -> DELETE",
+        "Errores del motor visibles y claros (PK/FK/NOT NULL/tipo) sin perder el contenido editado",
+        "Los cambios se reflejan en el grid refrescando la fila/pagina afectada, sin recargar la app",
+        "Valores parametrizados e identificadores con quoting por motor (sin concatenar strings del usuario)",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
       ]
     },
     {
       "id": "KES-7",
-      "nombre": "SQL editor",
-      "descripcion": "Editor SQL con resaltado de sintaxis, ejecutar query (multiples resultados), mostrar resultados en el grid, y autocompletado de tablas/columnas segun la BD conectada.",
+      "nombre": "SQL editor (workspace con editor y LSP simple)",
+      "descripcion": "Workspace de ejecucion SQL dentro del shell de KES-22: a la izquierda el explorador de consultas guardadas de la conexion (KES-9) y a la derecha el editor SQL, con resaltado de sintaxis y un LSP simple (resaltado + autocompletado de palabras clave, tablas y columnas de la conexion activa) sin salir de la app (peticion del jefe 2026-09-26: 'un file explorer con las queries guardadas y un editor con resaltado de sintaxis, muy importante un LSP simple'). Boton Run y atajo Ctrl/Cmd+Enter ejecutan la sentencia o el script; los resultados se muestran en el grid virtualizado de KES-5 (reutilizado, con paginacion), en pestanas separadas cuando hay varios result sets, y los errores del motor se muestran junto al editor.",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Ejecutar SELECT/DDL/DML",
-        "Ver resultados y errores",
-        "Autocompletado basico de tablas/columnas",
-        "Resultados multi-set separados"
+        "Editor SQL con resaltado de sintaxis (palabras clave, cadenas, numeros, comentarios)",
+        "Autocompletado tipo LSP simple: al escribir se sugieren palabras clave, tablas y columnas de la conexion activa",
+        "Ejecutar con boton y atajo (Ctrl/Cmd+Enter): SELECT, DDL y DML",
+        "Resultados en el grid virtualizado de KES-5; multi-set en pestanas separadas",
+        "Errores del motor visibles junto al editor, con linea/posicion cuando el backend las provide",
+        "El explorador de consultas guardadas (KES-9) se abre desde este workspace",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
       ]
     },
     {
@@ -160,32 +166,39 @@
     },
     {
       "id": "KES-9",
-      "nombre": "Queries guardadas + carpetas",
-      "descripcion": "Guardar queries con nombre, organizarlas en carpetas/colecciones, abrirlas y ejecutarlas. Persistencia local.",
+      "nombre": "Queries guardadas + carpetas (explorador por conexion)",
+      "descripcion": "Explorer tipo sistema de archivos de las consultas guardadas por conexion, visible en el workspace SQL (KES-7) y Python (KES-18) a la izquierda del editor (peticion del jefe 2026-09-26: 'un file explorer que muestra las queries que he guardado en esta BD'). Arbol con carpetas y archivos .sql/.py: crear, guardar, renombrar y eliminar consultas y carpetas, mover una consulta entre carpetas, abrirla en el editor con un clic y ejecutarla. Persistencia local en disco, versionada y separada por conexion, siguiendo el patron de connections.json (config::kestrel_config_dir()).",
       "estado": "Todo",
-      "prioridad": "P2",
+      "prioridad": "P1",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Crear/guardar/renombrar/eliminar query guardada",
-        "Crear carpetas y mover/agrupar queries",
-        "Persistencia local"
+        "Arbol de carpetas/archivos por conexion en el panel izquierdo del workspace",
+        "Crear, guardar, renombrar y eliminar consulta (.sql o .py segun el workspace)",
+        "Crear, renombrar y eliminar carpetas, y mover consultas entre carpetas",
+        "Abrir una consulta en el editor con un clic y ejecutarla desde ahi",
+        "Persistencia local versionada e independiente por conexion (mismo patron que connections.json)",
+        "Errores de persistencia visibles; no se pierde el contenido al guardar",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
       ]
     },
     {
       "id": "KES-10",
-      "nombre": "Import/Export CSV/JSON",
-      "descripcion": "Exportar resultados o tablas a CSV/JSON y importar CSV/JSON a una tabla con mapeo basico de columnas.",
+      "nombre": "Import/Export CSV/JSON (incluye export de lo visible en el grid)",
+      "descripcion": "Exportar a CSV/JSON los datos que estan en pantalla en el grid (pagina actual con sus filtros y orden aplicados) y tambien resultados de consultas o tablas completas; importar CSV/JSON a una tabla con mapeo basico de columnas. El boton 'Export CSV' del workspace Data exporta exactamente lo que el usuario ve en pantalla (peticion del jefe 2026-09-26: 'un boton de exportar a CSV con los datos que estan en pantalla').",
       "estado": "Todo",
-      "prioridad": "P2",
+      "prioridad": "P1",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Exportar resultado/tabla a CSV y JSON",
-        "Importar CSV/JSON a una tabla",
-        "Feedback de filas importadas y errores"
+        "Boton Export en el grid: exporta a CSV las filas visibles en pantalla (pagina actual, con filtro y orden aplicados)",
+        "Exportar resultado de consulta o tabla completa a CSV y a JSON",
+        "Importar CSV/JSON a una tabla con mapeo de columnas",
+        "Feedback de filas importadas/exportadas y de errores, con ruta del fichero",
+        "ValoresNULL, comas, comillas y saltos de linea escapados correctamente en CSV",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
       ]
     },
     {
@@ -315,20 +328,23 @@
     },
     {
       "id": "KES-18",
-      "nombre": "Espacio Python embebido por conexion (mini-entorno sin setup)",
-      "descripcion": "Junto al boton de ejecutar sentencias SQL, un boton 'Ejecutar Python' abre un mini-entorno embebido: la conexion activa del visor ya viene montada (host/puerto/credenciales/BD y drivers Python resueltos) de modo que el usuario solo escribe la logica de la sentencia (helper predefinido tipo query()/conn), sin crear venv, sin requirements, sin importar librerias ni escribir credenciales: 'como si fuese un mini entorno de desarrollo embebido para no salir de la app' (vision del jefe 2026-09-24). Ejecucion sobre el runner serverless de KES-12 (subproceso python3, UI no bloqueada).",
+      "nombre": "Workspace Python embebido por conexion (editor + mini-entorno sin setup)",
+      "descripcion": "Workspace Python dentro del shell de KES-22: a la izquierda el explorador de archivos .py guardados (KES-9) y a la derecha el editor Python con resaltado de sintaxis y LSP simple (autocompletado del helper API y de las funciones de la conexion activa). La conexion activa del visor ya viene montada (host/puerto/credenciales/BD y drivers Python resueltos) de modo que el usuario solo escribe la logica con el helper predefinido (query()/conn), sin crear venv, sin requirements, sin importar drivers ni escribir credenciales: 'como si fuese un mini entorno de desarrollo embebido para no salir de la app' (vision del jefe 2026-09-24, reiterada el 2026-09-26 al pedir un editor con resaltado). Ejecucion sobre el runner serverless de KES-12 (subproceso python3, UI no bloqueada) con la consola de salida y errores embebida bajo el editor. Depende de KES-22 (shell).",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Boton 'Ejecutar Python' junto al de ejecutar SQL, con la conexion activa del visor ya montada (sin credenciales/DSN en el codigo del usuario)",
-        "El script de usuario solo escribe logica con helper predefinido (p.ej. query()) - sin imports de drivers, sin venv, sin requirements",
+        "Editor Python con resaltado de sintaxis y autocompletado tipo LSP simple (helper API kestrel.py, funciones de la conexion activa)",
+        "El script de usuario solo escribe logica con el helper predefinido (p.ej. query()) - sin imports de drivers, sin venv, sin requirements, sin credenciales en el codigo",
+        "Boton Run (+ atajo Ctrl/Cmd+Enter) que ejecuta el script sobre el runner de KES-12 con la conexion activa ya montada",
         "Funciona contra SQLite y MySQL/MariaDB; los drivers Python los resuelve el runner en el entorno efimero",
-        "Resultados y errores visibles en consola embebida; la UI no se bloquea durante la ejecucion",
+        "Consola de salida y errores embebida bajo el editor; la UI no se bloquea durante la ejecucion",
         "Cambiar de conexion re-monta el contexto Python (o bloquea la ejecucion si no hay conexion abierta)",
-        "ADR actualizado con el contrato del contexto Python por conexion"
+        "El explorer de archivos .py (KES-9) se abre desde este workspace",
+        "ADR actualizado con el contrato del contexto Python por conexion",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
       ]
     },
     {
@@ -362,6 +378,85 @@
         "Tooltip/aria-label coherentes en toda la tarjeta",
         "check:ts y svelte-check verdes",
         "El binario release reconstruido refleja el cambio"
+      ]
+    },
+    {
+      "id": "KES-21",
+      "nombre": "Optimizacion final de rendimiento y revision integral de la aplicacion",
+      "descripcion": "ULTIMA TAREA del ciclo actual: se ejecuta despues de cerrar KES-5 y el resto del trabajo vigente. Auditoria y optimizacion de extremo a extremo de Kestrel, con prioridad absoluta en abrir bases de datos muy grandes lo mas rapido posible y mostrar la primera pagina util sin bloquear la UI. Medir antes/despues sobre SQLite y MySQL/MariaDB (y Redis donde aplique), revisar arranque, conexion, carga de esquema/metadatos, consultas de conteo/orden/filtro, serializacion e IPC, virtualizacion del grid, uso de memoria/CPU y coste de la UI. La optimizacion no puede sacrificar correccion, seguridad, persistencia ni el resto de la funcionalidad; el resultado debe quedar reproducido y documentado para poder detectar regresiones futuras.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Existe un benchmark reproducible, ejecutado antes y despues de las optimizaciones, con al menos un dataset SQL de 1.000.000 de filas y un segundo caso grande cuando el entorno lo permita; registra hardware, motor, esquema, indices, tamano, modo cold/warm, p50/p95, CPU y memoria",
+        "El tiempo hasta conexion, hasta esquema/metadatos y hasta la primera pagina visible del grid queda medido de extremo a extremo; se identifican y corrigen los cuellos de botella de alto impacto sin materializar la tabla completa",
+        "La primera pagina conserva el limitemaximo de 1.000 filas, la UI permanece interactiva durante la carga y el grid no monta mas filas que las visibles mas el overscan",
+        "La revision cubre al menos SQLite y MySQL/MariaDB, ademas de Redis para las operaciones startup/conexion que apliquen; cualquier limitation de live testing queda documentada explicitamente",
+        "Cada optimizacion tiene evidencia de mejora o una justificacion tecnica cuantificada; no se aceptan regresiones de correccion, errores de SQL, seguridad, paginacion, datos perdidos ni memoria no acotada",
+        "Se anaden pruebas o benches de regresion de rendimiento ejecutables de forma optativa y se documenta el procedimiento completo en docs/ (incluyendo como reproducir los datos y medir p50/p95)",
+        "La baseline completa queda verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm run build y npm run check:ts"
+      ]
+    },
+    {
+      "id": "KES-22",
+      "nombre": "Shell de workspaces: rail de acciones a la izquierda",
+      "descripcion": "Rediseño de la navegacion (peticion del jefe 2026-09-26, CosasParaLaIA.md: 'una columna a la izquierda con los botones de las acciones - Data, SQL, Python y futuras - y todo el espacio a la derecha para visualizar la accion seleccionada'). Cuando hay una conexion abierta, la ventana muestra un rail fijo a la izquierda con un icono por accion y el resto del ancho dedicado al workspace activo. El rail sustituye a la pantalla completa de SchemaViewer (KES-4) y al boton suelto de Python en la home (KES-12). Debe integrarse con el chrome custom de KES-16 (drag region + min/max/close), respetar los tokens de la spec DBPro (iconos lineales 14-16px, stroke 1.5, acento azul solido) y ser usable en 1280x800 y 900x600. Esta tarea es solo shell y navegacion: el contenido de cada workspace lo implementan KES-23 (Data), KES-7 (SQL) y KES-18 (Python). El feedback de tipografia del jefe (letras pequenas y poco gruesas) se aplica aqui a todo el texto funcional nuevo.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Rail fijo a la izquierda con un icono lineal (14-16px, stroke 1.5) por accion: Data, SQL y Python; la accion activa destacada con el acento azul solido; tooltip y aria-label en cada icono",
+        "Registro de acciones extensible: anadir una accion nueva (p.ej. el Redis browser de KES-11) es anadir una entrada, no rehacer el shell",
+        "Cambiar de accion cambia el workspace de la derecha sin recargar la app y sin perder la conexion activa; el estado de cada workspace se conserva al cambiar de ida y vuelta",
+        "El workspace ocupa todo el ancho restante; el chrome custom (topbar arrastrable + min/max/close) sigue funcionando y no se solapa con el rail",
+        "Usable a 1280x800 y 900x600: en ancho reducido el rail colapsa a iconos o se oculta con un toggle, y ninguna accion queda inalcanzable",
+        "Tipografia del feedback del jefe: texto funcional (columnas, celdas, botones, tree) a 12-13px y peso >= 500; nada de texto < 11px en elementos funcionales",
+        "Redis muestra un placeholder claro en su workspace hasta KES-11, sin romper la navegacion",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-23",
+      "nombre": "Workspace Data: arbol de tablas con columnas + grid en 3 paneles",
+      "descripcion": "Workspace Data del feedback del jefe (2026-09-26, CosasParaLaIA.md): a la derecha del rail, una columna con la lista de tablas/vistas de la conexion, cada nombre con flecha (>) expandible que muestra sus columnas, con icono de llave naranja para primary key y azul para foreign key; al seleccionar una tabla se abre el grid a la derecha. Clic en una columna del arbol ordena el grid por esa columna. Este workspace sustituye al SchemaViewer de KES-4 (cuyo arbol, columnas, PK, FK e indices se reutilizan) y al DataGrid de KES-5 a pantalla completa. El detalle de columnas, PK/FK e indices de KES-4 debe seguir accesible para no perder funcionalidad.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Columna de objetos con tablas y vistas ordenadas alfabeticamente, con flecha (> / v) de expandir y contraer",
+        "Expandir una tabla muestra sus columnas (nombre + tipo) con icono de llave: naranja = primary key, azul = foreign key, con tooltip indicando la tabla referenciada en la FK",
+        "Clic en la tabla abre el grid de esa tabla a la derecha (DataGrid de KES-5) sin pantalla intermedia ni boton 'Open data' de por medio",
+        "Clic en una columna del arbol ordena el grid por esa columna y ofrece filtrar por ella",
+        "Refresh manual del arbol con estados de carga y de error claros; al cambiar de conexion el arbol y el grid se recargan",
+        "Los indices y la nullability de KES-4 siguen accesibles (detalle o tooltip) tras el rediseño",
+        "Layout coherente a 1280x800 y 900x600: los tres paneles (rail, arbol, grid) no se solapan y el grid mantiene scroll horizontal con columnas anchas",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+      ]
+    },
+    {
+      "id": "KES-24",
+      "nombre": "Filtros multiples tipados en el grid",
+      "descripcion": "Amplia el filtro unico de texto del grid (KES-5) a una lista de filtros multiples (peticion del jefe 2026-09-26: 'implementa mas filtros, por ejemplo name = X y id = Y'). Cada filtro es columna + operador + valor, con un maximo configurable (5 por defecto) y composicion AND. Operadores por tipo: texto (=, !=, contiene, empieza por), numerico y fecha (=, !=, >, >=, <, <=), y null (es null / no es null). El backend genera el WHERE con valores parametrizados e identificadores con quoting por motor, valida el maximo de filtros y los aplica tanto al COUNT como a la pagina. Los filtros activos se muestran como chips editables, se pueden quitar uno a uno o limpiar todos. Depende de KES-5.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "UI para anadir y quitar filtros (columna + operador + valor) hasta un maximo configurable (5 por defecto); los activos se ven como chips con su operador",
+        "Composicion AND entre filtros; reordenar los filtros no cambia el resultado",
+        "Operadores por tipo: texto (=, !=, contiene, empieza por), numerico y fecha (=, !=, >, >=, <, <=), y null (es null / no es null)",
+        "Backend: validacion en servidor del numero maximo de filtros, operadores permitidos por tipo y longitud del valor; valores parametrizados e identificadores con quoting por motor",
+        "Los mismos filtros se aplican al COUNT y a la pagina, y el grid refleja el total filtrado",
+        "Tests: unitarios de validacion, integracion con 2 o mas filtros combinados (incluyendo uno de null) y de los limites (maximo de filtros, longitud de valor, operador invalido)",
+        "Migrar el filtro unico de texto de KES-5 al primer filtro de la lista sin perder funcionalidad",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
       ]
     }
   ]
