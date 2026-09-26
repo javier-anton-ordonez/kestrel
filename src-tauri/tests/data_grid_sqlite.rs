@@ -798,3 +798,61 @@ fn nullable_unique_index_and_null_sorting_remain_total() {
 
     cleanup(&path);
 }
+
+#[test]
+fn pages_nocase_real_column_with_colon_suffix_is_bytewise_stable() {
+    const VIEW_ROWS: usize = 1_000;
+    const HALF: usize = VIEW_ROWS / 2;
+    let path = temp_db_path("nocase-colon-suffix");
+    let seed = Connection::open(&path).expect("open colon-suffix database");
+    seed.execute_batch(
+        "CREATE TABLE colon_source (
+             foo TEXT COLLATE NOCASE NOT NULL,
+             \"foo:1\" TEXT COLLATE NOCASE NOT NULL
+         );
+         WITH RECURSIVE counter(id) AS (
+             VALUES(1)
+             UNION ALL
+             SELECT id + 1 FROM counter WHERE id < 1000
+         )
+         INSERT INTO colon_source(foo, \"foo:1\")
+         SELECT 'same', CASE WHEN id % 2 = 0 THEN 'item' ELSE 'ITEM' END
+         FROM counter;
+         CREATE VIEW colon_view AS
+             SELECT foo, \"foo:1\" FROM colon_source ORDER BY random();",
+    )
+    .expect("seed real colon-suffixed column");
+    drop(seed);
+
+    let mut first_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect first page");
+    let mut second_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect second page");
+
+    let first = first_connector
+        .table_page(&page_request("colon_view", 0, HALF as u32))
+        .expect("load first colon-suffix page");
+    let second = second_connector
+        .table_page(&page_request("colon_view", HALF as u64, HALF as u32))
+        .expect("load second colon-suffix page");
+
+    assert_eq!(first.total_rows, VIEW_ROWS as u64);
+    assert_eq!(first.rows.len(), HALF);
+    assert_eq!(second.rows.len(), HALF);
+    assert!(
+        first
+            .rows
+            .iter()
+            .all(|row| row[1] == TableCell::Text("ITEM".to_string())),
+        "a real `foo:1` identifier must receive its own bytewise tie-break"
+    );
+    assert!(
+        second
+            .rows
+            .iter()
+            .all(|row| row[1] == TableCell::Text("item".to_string())),
+        "a real `foo:1` identifier must be ordered by raw bytes, not skipped as an alias"
+    );
+
+    cleanup(&path);
+}
