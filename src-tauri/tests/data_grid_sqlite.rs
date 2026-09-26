@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use kestrel_lib::db::{
-    ConnectionConfig, MAX_TABLE_PAGE_SIZE, TableCell, TableFilter, TablePageRequest, TableSort,
-    connect,
+    Cell, ConnectionConfig, MAX_TABLE_PAGE_SIZE, TableCell, TableFilter, TablePageRequest,
+    TableSort, connect,
 };
 use rusqlite::Connection;
 
@@ -852,6 +852,183 @@ fn pages_nocase_real_column_with_colon_suffix_is_bytewise_stable() {
             .iter()
             .all(|row| row[1] == TableCell::Text("item".to_string())),
         "a real `foo:1` identifier must be ordered by raw bytes, not skipped as an alias"
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn pages_duplicate_alias_view_and_hostile_names_stay_ordered_and_safe() {
+    const ROWS: usize = 1_000;
+    const HALF: usize = ROWS / 2;
+    let path = temp_db_path("duplicate-alias-and-hostile");
+    let seed = Connection::open(&path).expect("open hostile-name database");
+    seed.execute_batch(
+        // Legal SQLite identifiers that no plain-identifier whitelist accepts:
+        // a non-ASCII name with a space, a reserved word, and a name holding a
+        // complete statement. Each is one identifier, never SQL to run.
+        "CREATE TABLE kes5_names (
+             id INTEGER NOT NULL,
+             label TEXT COLLATE NOCASE NOT NULL,
+             \"ñandú clave\" TEXT COLLATE NOCASE NOT NULL,
+             \"select\" TEXT COLLATE NOCASE NOT NULL,
+             \"a\"\"; DROP TABLE kes5_names; --\" TEXT COLLATE NOCASE NOT NULL
+         );
+         WITH RECURSIVE counter(id) AS (
+             VALUES(1)
+             UNION ALL
+             SELECT id + 1 FROM counter WHERE id < 1000
+         )
+         INSERT INTO kes5_names
+         SELECT id,
+                CASE WHEN id % 2 = 0 THEN 'item' ELSE 'ITEM' END,
+                CASE WHEN id % 2 = 0 THEN 'ñb' ELSE 'Ñb' END,
+                CASE WHEN id % 2 = 0 THEN 'item' ELSE 'ITEM' END,
+                CASE WHEN id % 2 = 0 THEN 'item' ELSE 'ITEM' END
+         FROM counter;
+         -- The same NOCASE column twice and nothing else, so every logical
+         -- ordinal term ties and only the bytewise terms can order the pages.
+         -- SQLite renames the second position to `label:1`, so the reported
+         -- names stay unique and addressable.
+         CREATE VIEW duplicate_label_view AS
+             SELECT label, label FROM kes5_names ORDER BY random();
+         -- One column per view: a view has no key metadata, so the bytewise term
+         -- of that single column is the only thing that can separate values the
+         -- collation calls equal.
+         CREATE VIEW unicode_name_view AS
+             SELECT \"ñandú clave\" FROM kes5_names ORDER BY random();
+         CREATE VIEW reserved_word_view AS
+             SELECT \"select\" FROM kes5_names ORDER BY random();
+         CREATE VIEW hostile_name_view AS
+             SELECT \"a\"\"; DROP TABLE kes5_names; --\" FROM kes5_names ORDER BY random();",
+    )
+    .expect("seed duplicate label view and hostile names");
+    drop(seed);
+
+    let mut first_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect first page");
+    let mut second_connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect second page");
+
+    // A genuine duplicate alias still pages, still keeps the reported names the
+    // engine produced, and is still ordered by raw bytes on the position the
+    // engine can name.
+    let first = first_connector
+        .table_page(&page_request("duplicate_label_view", 0, HALF as u32))
+        .expect("load first duplicate-label page");
+    let second = second_connector
+        .table_page(&page_request(
+            "duplicate_label_view",
+            HALF as u64,
+            HALF as u32,
+        ))
+        .expect("load second duplicate-label page");
+    assert_eq!(first.columns, vec!["label", "label:1"]);
+    assert_eq!(first.total_rows, ROWS as u64);
+    assert_eq!(first.rows.len(), HALF);
+    assert_eq!(second.rows.len(), HALF);
+    assert!(
+        first
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("ITEM".to_string())),
+        "the duplicated column must be bytewise ordered on the position it names"
+    );
+    assert!(
+        second
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("item".to_string())),
+        "the duplicated column must not drift between offset pages"
+    );
+    let repeated = second_connector
+        .table_page(&page_request("duplicate_label_view", 0, HALF as u32))
+        .expect("repeat first duplicate-label page");
+    assert_eq!(repeated.rows, first.rows);
+
+    // A non-ASCII name with a space: ascending keeps the bytewise-first value
+    // ('Ñb' is 0xC3 0x91, 'ñb' is 0xC3 0xB1) and descending mirrors it.
+    let mut unicode_ascending = page_request("unicode_name_view", 0, HALF as u32);
+    unicode_ascending.sort = Some(TableSort {
+        column: "ñandú clave".to_string(),
+        ascending: true,
+    });
+    let ascending = first_connector
+        .table_page(&unicode_ascending)
+        .expect("sort by the unicode column name");
+    assert_eq!(ascending.rows.len(), HALF);
+    assert!(
+        ascending
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("Ñb".to_string())),
+        "a unicode identifier must receive its bytewise tie-break"
+    );
+    let mut unicode_descending = unicode_ascending.clone();
+    unicode_descending.sort = Some(TableSort {
+        column: "ñandú clave".to_string(),
+        ascending: false,
+    });
+    let descending = second_connector
+        .table_page(&unicode_descending)
+        .expect("sort the unicode column descending");
+    assert!(
+        descending
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("ñb".to_string())),
+        "a descending unicode identifier must mirror the bytewise order"
+    );
+
+    // A reserved word as a column name: quoted, so it is an identifier.
+    let mut reserved = page_request("reserved_word_view", 0, HALF as u32);
+    reserved.sort = Some(TableSort {
+        column: "select".to_string(),
+        ascending: true,
+    });
+    let reserved = first_connector
+        .table_page(&reserved)
+        .expect("sort by a reserved-word column name");
+    assert_eq!(reserved.total_rows, ROWS as u64);
+    assert_eq!(reserved.rows.len(), HALF);
+    assert!(
+        reserved
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("ITEM".to_string())),
+        "a reserved word must be quoted as an identifier, not parsed as SQL"
+    );
+
+    // An injection-shaped stored name is quoted as one identifier: the page
+    // loads, it is ordered as data, and the table it names still exists.
+    let mut hostile = page_request("hostile_name_view", 0, HALF as u32);
+    hostile.sort = Some(TableSort {
+        column: "a\"; DROP TABLE kes5_names; --".to_string(),
+        ascending: true,
+    });
+    let hostile = first_connector
+        .table_page(&hostile)
+        .expect("sort by an injection-shaped column name");
+    assert_eq!(hostile.total_rows, ROWS as u64);
+    assert_eq!(hostile.rows.len(), HALF);
+    assert!(
+        hostile
+            .rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("ITEM".to_string())),
+        "an injection-shaped name must be ordered as data"
+    );
+    let survivor = first_connector
+        .execute("SELECT COUNT(*) FROM kes5_names")
+        .expect("the stored name must not have executed");
+    assert_eq!(survivor.rows[0][0], Cell::Integer(ROWS as i64));
+    assert!(
+        first_connector
+            .list_objects()
+            .expect("list objects")
+            .iter()
+            .any(|object| object == "kes5_names"),
+        "the injection-shaped name must not have dropped the table"
     );
 
     cleanup(&path);

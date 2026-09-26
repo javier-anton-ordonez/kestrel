@@ -145,6 +145,13 @@ fn digits_table() -> String {
         .join(" UNION ALL ")
 }
 
+/// Backtick-quote an identifier the way the connector does, by doubling any
+/// backtick inside the name. Used to build the fixture DDL, which has to spell
+/// the odd names the same way a real database would.
+fn backtick(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
 #[test]
 fn mysql_table_page_orders_case_insensitive_columns_bytewise() {
     const ROWS: u64 = 1_000;
@@ -167,13 +174,15 @@ fn mysql_table_page_orders_case_insensitive_columns_bytewise() {
         ))
         .expect("create table");
     let digits = digits_table();
+    // The derived tables need no column alias list (`AS a(n)` is a syntax error
+    // on MariaDB); each branch already names its column `n`.
     connector
         .execute(&format!(
             "INSERT INTO {table} (label)
              SELECT IF(c.n % 2 = 0, 'item', 'ITEM')
-             FROM ({digits}) AS a(n)
-             CROSS JOIN ({digits}) AS b(n)
-             CROSS JOIN ({digits}) AS c(n)
+             FROM ({digits}) AS a
+             CROSS JOIN ({digits}) AS b
+             CROSS JOIN ({digits}) AS c
              LIMIT {ROWS}"
         ))
         .expect("seed mixed-case rows");
@@ -290,4 +299,309 @@ fn mysql_table_page_orders_pad_space_values_bytewise() {
     connector
         .execute(&format!("DROP TABLE IF EXISTS {table}"))
         .expect("drop table");
+}
+
+#[test]
+fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
+    const ROWS: u64 = 1_000;
+    const HALF: u32 = 500;
+    let Some(mut connector) = live_connector() else {
+        return;
+    };
+    let table = "kes5_grid_names";
+    // Every name here is a legal MySQL/MariaDB identifier that a
+    // plain-identifier whitelist would reject, and one of them is a full
+    // statement. Each column holds case-insensitively equal pairs, so only the
+    // bytewise term can order the two pages.
+    let hostile = "a`; DROP TABLE `kes5_grid_names`; --";
+    let plain_names = [
+        "plain".to_string(),
+        "a b".to_string(),
+        "select".to_string(),
+        "id + 0".to_string(),
+        "ñandú".to_string(),
+        "a`b".to_string(),
+        hostile.to_string(),
+    ];
+    connector
+        .execute(&format!("DROP TABLE IF EXISTS {}", backtick(table)))
+        .expect("drop old table");
+    connector
+        .execute(&format!(
+            "CREATE TABLE {} ({})",
+            backtick(table),
+            plain_names
+                .iter()
+                .map(|name| {
+                    format!(
+                        "{} VARCHAR(64) COLLATE utf8mb4_general_ci NOT NULL",
+                        backtick(name)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+        .expect("create table with odd column names");
+    let digits = digits_table();
+    let quoted = plain_names
+        .iter()
+        .map(|name| backtick(name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = plain_names
+        .iter()
+        .map(|_| "IF(MOD(c.n, 2) = 0, 'item', 'ITEM')")
+        .collect::<Vec<_>>()
+        .join(", ");
+    connector
+        .execute(&format!(
+            "INSERT INTO {} ({quoted})
+             SELECT {values}
+             FROM ({digits}) AS a
+             CROSS JOIN ({digits}) AS b
+             CROSS JOIN ({digits}) AS c
+             LIMIT {ROWS}",
+            backtick(table)
+        ))
+        .expect("seed odd-name rows");
+
+    // Each odd name must be quoted and resolvable as a sort target, and a
+    // filter on it is a bound parameter.
+    for column in &plain_names {
+        let sort = TableSort {
+            column: column.clone(),
+            ascending: true,
+        };
+        let page = connector
+            .table_page(&TablePageRequest {
+                table: table.to_string(),
+                offset: 0,
+                limit: 10,
+                sort: Some(sort),
+                filter: None,
+            })
+            .unwrap_or_else(|error| panic!("sort by the column name {column:?}: {error}"));
+        assert_eq!(
+            page.columns, plain_names,
+            "the engine must report every odd name unchanged"
+        );
+        assert_eq!(page.total_rows, ROWS, "sorting by {column:?} lost rows");
+    }
+
+    // One view per name, exposing only that column: a view has no key metadata
+    // and a single column means every logical ordinal term ties, so the bytewise
+    // term of that one odd name is the only thing that can split the pages. This
+    // is what fails when a name is skipped instead of quoted.
+    //
+    // A view whose columns share a name is rejected by the engine
+    // (`ERROR 1060`), so the duplicated-name case is unreachable here; the
+    // SQLite integration test covers the disambiguated `name:1` label instead.
+    for (index, column) in plain_names.iter().enumerate() {
+        let view = format!("kes5_grid_v{index}");
+        connector
+            .execute(&format!("DROP VIEW IF EXISTS {}", backtick(&view)))
+            .expect("drop old view");
+        connector
+            .execute(&format!(
+                "CREATE VIEW {} AS SELECT {} AS {} FROM {}",
+                backtick(&view),
+                backtick(column),
+                backtick(column),
+                backtick(table)
+            ))
+            .unwrap_or_else(|error| panic!("create a view over {column:?}: {error}"));
+        let first = connector
+            .table_page(&TablePageRequest {
+                table: view.clone(),
+                offset: 0,
+                limit: HALF,
+                sort: None,
+                filter: None,
+            })
+            .unwrap_or_else(|error| panic!("first page of {column:?}: {error}"));
+        assert_eq!(
+            first.columns,
+            vec![column.clone()],
+            "the view must expose only {column:?}"
+        );
+        assert_eq!(first.total_rows, ROWS);
+        assert!(
+            first
+                .rows
+                .iter()
+                .all(|row| row[0] == TableCell::Text("ITEM".to_string())),
+            "ascending page one of {column:?} must hold the bytewise-first value"
+        );
+        let second = connector
+            .table_page(&TablePageRequest {
+                table: view.clone(),
+                offset: u64::from(HALF),
+                limit: HALF,
+                sort: None,
+                filter: None,
+            })
+            .unwrap_or_else(|error| panic!("second page of {column:?}: {error}"));
+        assert!(
+            second
+                .rows
+                .iter()
+                .all(|row| row[0] == TableCell::Text("item".to_string())),
+            "ascending page two of {column:?} must hold the bytewise-last value"
+        );
+        // The same view sorted descending mirrors the bytewise order.
+        let descending = connector
+            .table_page(&TablePageRequest {
+                table: view.clone(),
+                offset: 0,
+                limit: HALF,
+                sort: Some(TableSort {
+                    column: column.clone(),
+                    ascending: false,
+                }),
+                filter: None,
+            })
+            .unwrap_or_else(|error| panic!("descending page of {column:?}: {error}"));
+        assert!(
+            descending
+                .rows
+                .iter()
+                .all(|row| row[0] == TableCell::Text("item".to_string())),
+            "descending page one of {column:?} must hold the bytewise-last value"
+        );
+        let filtered = connector
+            .table_page(&TablePageRequest {
+                table: view.clone(),
+                offset: 0,
+                limit: 10,
+                sort: None,
+                filter: Some(TableFilter {
+                    column: column.clone(),
+                    query: "item".to_string(),
+                }),
+            })
+            .unwrap_or_else(|error| panic!("filter by {column:?}: {error}"));
+        assert_eq!(
+            filtered.total_rows, ROWS,
+            "filtering on {column:?} must bind, not interpolate"
+        );
+        connector
+            .execute(&format!("DROP VIEW IF EXISTS {}", backtick(&view)))
+            .expect("drop view");
+    }
+
+    // A filter on an odd name is a bound parameter, and the stored name stays
+    // inert: the table is still there afterwards.
+    let filtered = connector
+        .table_page(&TablePageRequest {
+            table: table.to_string(),
+            offset: 0,
+            limit: 10,
+            sort: None,
+            filter: Some(TableFilter {
+                column: hostile.to_string(),
+                query: "item".to_string(),
+            }),
+        })
+        .expect("filter by the injection-shaped name");
+    assert_eq!(filtered.total_rows, ROWS);
+    let survivor = connector
+        .execute(&format!("SELECT COUNT(*) FROM {}", backtick(table)))
+        .expect("the stored name must not have executed");
+    assert_eq!(survivor.rows[0][0].display(), ROWS.to_string());
+
+    connector
+        .execute(&format!("DROP TABLE IF EXISTS {}", backtick(table)))
+        .expect("drop table");
+}
+
+#[test]
+fn mysql_table_page_orders_view_expression_column_bytewise() {
+    // A view can expose a column built from an unaliased expression, which the
+    // result metadata reports as the expression text. That name is a legal
+    // identifier of the view, so it must still receive its bytewise term.
+    let Some(mut connector) = live_connector() else {
+        return;
+    };
+    let source = "kes5_grid_expr_src";
+    let view = "kes5_grid_expr_view";
+    connector
+        .execute(&format!("DROP VIEW IF EXISTS `{view}`"))
+        .expect("drop old view");
+    connector
+        .execute(&format!("DROP TABLE IF EXISTS `{source}`"))
+        .expect("drop old source");
+    connector
+        .execute(&format!(
+            "CREATE TABLE `{source}` (
+                 label VARCHAR(64) COLLATE utf8mb4_general_ci NOT NULL
+             )"
+        ))
+        .expect("create source table");
+    let digits = digits_table();
+    connector
+        .execute(&format!(
+            "INSERT INTO `{source}` (label)
+             SELECT IF(c.n % 2 = 0, 'item', 'ITEM')
+             FROM ({digits}) AS a
+             CROSS JOIN ({digits}) AS b
+             CROSS JOIN ({digits}) AS c
+             LIMIT 1000"
+        ))
+        .expect("seed source rows");
+    connector
+        .execute(&format!(
+            "CREATE VIEW `{view}` AS SELECT label, CONCAT(label) FROM `{source}`"
+        ))
+        .expect("create view with an expression column");
+
+    let page = connector
+        .table_page(&TablePageRequest {
+            table: view.to_string(),
+            offset: 0,
+            limit: 500,
+            sort: Some(TableSort {
+                column: "label".to_string(),
+                ascending: true,
+            }),
+            filter: None,
+        })
+        .expect("page the expression view");
+    assert_eq!(page.total_rows, 1_000);
+    assert_eq!(page.rows.len(), 500);
+    assert!(
+        page.rows
+            .iter()
+            .all(|row| row[0] == TableCell::Text("ITEM".to_string())),
+        "a view must be ordered by raw bytes"
+    );
+    // The expression column is reported as its expression text and is
+    // addressable, so it can be sorted on like any other column.
+    let expression_name = page
+        .columns
+        .get(1)
+        .expect("the view must expose the expression column")
+        .clone();
+    let expression = connector
+        .table_page(&TablePageRequest {
+            table: view.to_string(),
+            offset: 0,
+            limit: 500,
+            sort: Some(TableSort {
+                column: expression_name.clone(),
+                ascending: true,
+            }),
+            filter: None,
+        })
+        .unwrap_or_else(|error| {
+            panic!("sort by the expression column {expression_name:?}: {error}")
+        });
+    assert_eq!(expression.total_rows, 1_000);
+    assert_eq!(expression.rows.len(), 500);
+
+    connector
+        .execute(&format!("DROP VIEW IF EXISTS `{view}`"))
+        .expect("drop view");
+    connector
+        .execute(&format!("DROP TABLE IF EXISTS `{source}`"))
+        .expect("drop source table");
 }
