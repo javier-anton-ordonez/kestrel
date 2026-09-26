@@ -63,24 +63,33 @@ escaping (doubling the quote character inside the name), never the requested
 sort/filter name. Names are deliberately **not** filtered by shape: a real column
 called `foo:1`, `a b`, `select`, `a"b`, `ñandú` or a view column built from an
 unaliased expression is a legal identifier that the engine resolves, and
-backslash/doubling keeps a hostile stored name inert. Verified live on SQLite 3
-and MariaDB 11.4.13.
+doubling the quote character inside the name is what keeps a hostile stored name
+inert: the name reaches SQL as one quoted identifier, never as interpolated SQL.
+Verified live on SQLite 3, MySQL 8.4.11 and MariaDB 11.4.13.
 
-Only two reported names cannot address their own position, and both are facts
-about the engine rather than guesses about the name:
+Two reported names are not safe to quote into a bytewise term for their own
+position, and both are facts about the engine rather than guesses about the name:
 
 - an empty name (`SELECT '' AS ""` is legal in SQLite) — an empty quoted
   identifier is a syntax error in MySQL/MariaDB, and it references nothing in
   SQLite either;
-- a name the metadata reports **more than once** — MySQL/MariaDB reject the
-  reference as ambiguous (`ERROR 1052`, verified live).
+- a name the metadata reports **more than once** — MySQL/MariaDB resolve a quoted
+  reference to it to the *first* match rather than refusing it as ambiguous
+  (`ORDER BY \`x\`` over `SELECT 1 AS x, 2 AS x` succeeds and orders by the `1`;
+  verified live on MySQL 8.4.11 and MariaDB 11.4.13), so a bytewise term built for
+  a later occurrence would silently compare the first column's bytes.
 
-Those positions keep the logical term instead of failing the page query. A
+Those positions keep the logical term instead of failing the page query, which is
+the conservative choice: the page is correct whether the engine resolves the
+duplicated reference to one of its occurrences or rejects it outright. A
 duplicated name is not reachable from `SELECT *` on MySQL/MariaDB (the engine
 refuses to create a view with duplicate column names, `ERROR 1060`), and SQLite
 renames a view's duplicate to `name:1`, which is a real, addressable result name
 — that is exactly what keeps a *genuine* column called `foo:1` from being
-mistaken for the disambiguation label and dropped from the tie-break.
+mistaken for the disambiguation label and dropped from the tie-break. Because
+neither engine refuses the reference today, the skip is a defensive choice rather
+than a forced one, and `tests/data_grid_mysql_ordering_facts.rs` is the canary
+that reports the day one starts refusing it.
 
 Exact duplicate displayed rows may still be interchangeable, but distinct
 observable rows cannot drift between offset pages when the underlying dataset is
@@ -225,7 +234,7 @@ characters. This keeps the command bounded even if called outside the UI.
 - A result column the engine reports with an empty name, or the same name more
   than once, keeps its logical term only, so those specific positions do not get
   the bytewise refinement. Both are engine-level facts, and neither is reachable
-  in normal use (see §3a).
+  in normal use (see §1).
 - The current UI intentionally does not edit cells; KES-6 can extend the cell
   contract and interaction model after this read-only path is validated.
 
@@ -257,7 +266,19 @@ their page-split assertions.
 case, a view whose column is an unaliased expression, and one single-column view
 per odd name (space, reserved word, `id + 0`, unicode, embedded backtick and an
 injection-shaped name), each asserting a reproducible two-page split; it reports
-SKIP and passes without a live server. Verified against MariaDB 11.4.13.
+SKIP and passes without a live server. Verified against MySQL 8.4.11 and MariaDB
+11.4.13; on each engine the whole live suite (`connector_mysql_live`,
+`schema_mysql_live`, `data_grid_mysql_live`, `data_grid_mysql_ordering_facts`)
+passes 10/10. The containers and the exact DSN are in
+[ADR-002](./adr-002-connectors.md) §4.
+
+`src-tauri/tests/data_grid_mysql_ordering_facts.rs` pins the engine facts the
+ORDER BY builder rests on instead of exercising the connector: the PAD SPACE
+collation, the `ERROR 1060` refusal to build a duplicate result name, and that a
+quoted reference to a name the metadata reports twice still succeeds in `ORDER BY`.
+That last assertion is the canary for §1's duplicated-name skip — it is the test
+that says so if an engine ever starts refusing the reference, and the point at
+which the skip can be revisited as more than a defensive choice.
 
 `src/lib/gridState.test.ts` (`npm test`) covers the frontend transitions with no
 browser: the page count derives from the loaded page limit; a failed sort,
