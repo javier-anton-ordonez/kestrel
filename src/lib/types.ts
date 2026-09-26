@@ -1,9 +1,8 @@
-// Shared frontend types for KES-3 connection management.
-// Mirrors the Rust types in src-tauri/src/config.rs (serde camelCase) —
-// keep both sides in sync when the CONTRACT evolves.
+// Shared frontend types, mirroring the Rust types in src-tauri (serde
+// camelCase) — keep both sides in sync when the CONTRACT evolves.
 //
-// KES-5 note: the grid cell contract (TableCell) sends numeric payloads as
-// strings so no i64 is rounded and non-finite reals stay representable.
+// The grid cell contract (TableCell) sends numeric payloads as strings so no
+// i64 is rounded and non-finite reals stay representable.
 // See docs/adr-006-virtualized-data-grid.md §4.
 
 export type EngineKind = "sqlite" | "mysql" | "mariadb" | "redis";
@@ -39,10 +38,8 @@ export const ENGINE_LABELS: Record<EngineKind, string> = {
 
 export const ENGINE_ORDER: EngineKind[] = ["sqlite", "mysql", "mariadb", "redis"];
 
-// ---------------------------------------------------------------------------
-// KES-4 schema explorer types — mirror src-tauri/src/db/schema.rs (serde
+// Schema explorer types — mirror src-tauri/src/db/schema.rs (serde
 // camelCase). Keep both sides in sync when the model evolves.
-// ---------------------------------------------------------------------------
 
 export type SchemaObjectKind = "table" | "view";
 
@@ -87,10 +84,8 @@ export interface SchemaTree {
   objects: SchemaObject[];
 }
 
-// ---------------------------------------------------------------------------
-// KES-5 virtualized data-grid types — mirror src-tauri/src/db/connector.rs
+// Virtualized data-grid types — mirror src-tauri/src/db/connector.rs
 // (`TablePageRequest`, `TablePage`, `TableCell`; serde camelCase/tagged values).
-// ---------------------------------------------------------------------------
 
 export interface TableSort {
   column: string;

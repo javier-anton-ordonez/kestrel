@@ -1,5 +1,5 @@
 <script lang="ts">
-  // KES-5: server-paginated + client-virtualized SQL data grid.
+  // Server-paginated + client-virtualized SQL data grid.
   // Rust returns at most one bounded page (default 500 rows); this component
   // mounts only the rows intersecting the viewport plus a small overscan.
   //

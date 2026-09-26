@@ -1,4 +1,4 @@
-//! Virtualized data-grid backend contract — KES-5.
+//! Virtualized data-grid backend contract.
 //!
 //! The SQL connectors build a bounded page (`COUNT` + `LIMIT`/`OFFSET`) and this
 //! module exposes it to Svelte. Tauri commands are asynchronous, while the

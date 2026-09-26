@@ -5,8 +5,8 @@
 //!
 //! - **Sync by design.** All v1 engines use blocking drivers (`rusqlite`,
 //!   `mysql`, `redis-rs` sync). Tauri commands offload every potentially slow
-//!   operation with `spawn_blocking`; KES-5 adds bounded table pages so a large
-//!   table is never materialized as one in-memory result.
+//!   operation with `spawn_blocking`; `table_page` adds bounded table pages so a
+//!   large table is never materialized as one in-memory result.
 //! - **One trait, per-engine semantics.** `list_objects` means *tables* for SQL
 //!   engines and *keys* for Redis; `execute` is SQL for SQL engines and an
 //!   arbitrary Redis command for Redis. Results are typed (`Cell`,
@@ -340,7 +340,7 @@ pub trait Connector: Send {
     /// Execute a query/command and return typed results.
     fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError>;
 
-    /// Return one bounded, sorted and filtered SQL table/view page — KES-5.
+    /// Return one bounded, sorted and filtered SQL table/view page.
     ///
     /// SQL connectors override this method. Redis inherits a clear unsupported
     /// error because its data browser is a different domain (KES-11).
@@ -351,7 +351,7 @@ pub trait Connector: Send {
         )))
     }
 
-    /// Introspect the database schema — KES-4 (see `docs/adr-004`).
+    /// Introspect the database schema — see `docs/adr-004`.
     ///
     /// SQL engines return the full tree (tables/views → columns, PK, FKs,
     /// indexes). Engines without a schema (Redis) keep this default, which

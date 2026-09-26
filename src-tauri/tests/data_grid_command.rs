@@ -1,4 +1,4 @@
-//! KES-5 command-level responsiveness test.
+//! Command-level responsiveness test.
 //!
 //! This deliberately holds SQLite's exclusive write lock so the connector's
 //! `COUNT(*)` must wait on rusqlite's busy handler. The first poll of the async

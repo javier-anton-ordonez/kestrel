@@ -1,4 +1,4 @@
-//! KES-5 data-grid integration tests on SQLite.
+//! Data-grid integration tests on SQLite.
 //!
 //! These exercise the public connector method used by the Tauri command. The
 //! 100,005-row fixture proves that a table page reports the full count while

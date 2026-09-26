@@ -1,4 +1,4 @@
-// KES-5 regression tests for the grid request state machine.
+// Regression tests for the grid request state machine.
 //
 // Run with `npm test` (Node's built-in runner, type stripping enabled): the
 // module under test is pure, so no browser, Vite or Svelte runtime is needed.
