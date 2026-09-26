@@ -8,7 +8,11 @@ use mysql::params;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
 
-use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
+use super::connector::{
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
+    TablePageRequest, bounded_table_offset, table_filter_pattern, table_order_clause,
+    table_page_from_query, validate_table_page_request,
+};
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
@@ -20,6 +24,45 @@ pub struct MySqlConnector {
 }
 
 impl MySqlConnector {
+    /// Execute one table-grid SELECT. When filtering, the LIKE value is sent
+    /// through the prepared-statement binary protocol and never interpolated.
+    fn execute_page_query(
+        &mut self,
+        query: &str,
+        filter_pattern: Option<&str>,
+    ) -> Result<QueryResult, ConnectorError> {
+        let Some(filter_pattern) = filter_pattern else {
+            return self.execute(query);
+        };
+
+        let mut result = query
+            .with(params! { "filter" => filter_pattern })
+            .run(&mut self.conn)?;
+        let Some(result_set) = result.iter() else {
+            return Ok(QueryResult::default());
+        };
+        let columns: Vec<String> = result_set
+            .columns()
+            .as_ref()
+            .iter()
+            .map(|column| column.name_str().into_owned())
+            .collect();
+        let mut rows = Vec::new();
+        for row in result_set {
+            let row = row?;
+            rows.push(
+                (0..columns.len())
+                    .map(|index| cell_from_value(row.as_ref(index).cloned().unwrap_or(Value::NULL)))
+                    .collect(),
+            );
+        }
+        Ok(QueryResult {
+            columns,
+            rows,
+            affected_rows: 0,
+        })
+    }
+
     pub fn connect(
         host: &str,
         port: u16,
@@ -137,6 +180,76 @@ impl Connector for MySqlConnector {
         })
     }
 
+    /// KES-5: count filtered rows, then execute one bounded page. MySQL and
+    /// MariaDB use backtick-quoted identifiers; the filter stays parameterized.
+    fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
+        let (limit, requested_offset) = validate_table_page_request(request)?;
+        let dialect = SqlDialect::MySql;
+        let table = dialect.quote(&request.table);
+        let where_clause = request.filter.as_ref().map(|filter| {
+            format!(
+                " WHERE LOWER(CAST({} AS CHAR)) LIKE LOWER(:filter) ESCAPE '!'",
+                dialect.quote(&filter.column)
+            )
+        });
+
+        let count_query = format!(
+            "SELECT COUNT(*) FROM {table}{}",
+            where_clause.as_deref().unwrap_or_default()
+        );
+        let count: u64 = if let Some(filter) = &request.filter {
+            let pattern = table_filter_pattern(filter);
+            self.conn
+                .exec_first::<u64, _, _>(&count_query, params! { "filter" => pattern })?
+                .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?
+        } else {
+            self.conn
+                .query_first::<u64, _>(&count_query)?
+                .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?
+        };
+        let offset = bounded_table_offset(requested_offset, count, limit);
+
+        // A view normally has no primary/unique metadata. Read the actual
+        // `SELECT *` result metadata (rather than assuming schema metadata
+        // describes every visible column), then build the shared order contract
+        // from result positions, so a view alias is never trusted as an
+        // identifier. The contract ends with a `CAST(`column` AS BINARY)` term
+        // per result column, because the default `utf8mb4_*_ci` collations
+        // (PAD SPACE and case/accent-insensitive) would otherwise treat visibly
+        // different values as equal. Those terms backtick-quote the name
+        // MySQL/MariaDB itself reported, doubling any backtick inside it, which
+        // keeps every legal name — with spaces, unicode, a reserved word or
+        // expression text — resolvable and inert.
+        let columns = self
+            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
+            .columns;
+        let primary_key = self.introspect_primary_key(&request.table)?;
+        let unique_keys: Vec<Vec<String>> = self
+            .introspect_indexes(&request.table)?
+            .into_iter()
+            .filter(|index| index.unique)
+            .map(|index| index.columns)
+            .collect();
+
+        let mut page_query = format!("SELECT * FROM {table}");
+        if let Some(where_clause) = where_clause {
+            page_query.push_str(&where_clause);
+        }
+        page_query.push_str(&table_order_clause(
+            dialect,
+            &columns,
+            &primary_key,
+            &unique_keys,
+            request.sort.as_ref(),
+        )?);
+        // These two values are validated/clamped integers rather than text.
+        page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
+
+        let filter_pattern = request.filter.as_ref().map(table_filter_pattern);
+        let result = self.execute_page_query(&page_query, filter_pattern.as_deref())?;
+        Ok(table_page_from_query(result, count, offset, limit))
+    }
+
     /// Schema tree via `information_schema` — see
     /// `docs/adr-004-schema-introspection.md` §MySQL/MariaDB. The schema name
     /// is bound as a parameter (it comes from the saved connection, so it is
@@ -241,19 +354,22 @@ impl MySqlConnector {
 
     /// Indexes via `STATISTICS` (PRIMARY excluded — exposed separately).
     /// Rows come ordered by (INDEX_NAME, SEQ_IN_INDEX) and are grouped here
-    /// so each index carries its column list.
+    /// so each index carries its column list. Functional index parts have no
+    /// `COLUMN_NAME`; the same expression marker used by SQLite lets the grid
+    /// safely fall back to the displayed columns.
     fn introspect_indexes(&mut self, table: &str) -> Result<Vec<SchemaIndex>, ConnectorError> {
-        let rows: Vec<(String, i64, String)> = self.conn.exec_map(
+        let rows: Vec<(String, i64, Option<String>)> = self.conn.exec_map(
             "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME \
              FROM information_schema.STATISTICS \
              WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table AND INDEX_NAME <> 'PRIMARY' \
              ORDER BY INDEX_NAME, SEQ_IN_INDEX",
             params! { "schema" => self.database.as_str(), "table" => table },
-            |row: (String, i64, String)| row,
+            |row: (String, i64, Option<String>)| row,
         )?;
 
         let mut grouped: Vec<(String, bool, Vec<String>)> = Vec::new();
         for (name, non_unique, column) in rows {
+            let column = column.unwrap_or_else(|| "(expression)".to_string());
             match grouped.last_mut() {
                 Some((last_name, _, columns)) if *last_name == name => columns.push(column),
                 _ => grouped.push((name, non_unique == 0, vec![column])),

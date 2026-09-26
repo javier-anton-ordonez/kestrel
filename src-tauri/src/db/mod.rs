@@ -5,13 +5,16 @@
 //! sync vs async, mapping rules) are recorded in `docs/adr-002-connectors.md`.
 
 pub mod connector;
+pub mod grid;
 pub mod mysql;
 pub mod redis;
 pub mod schema;
 pub mod sqlite;
 
 pub use connector::{
-    Cell, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata, QueryResult, connect,
+    Cell, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata, MAX_TABLE_FILTER_CHARS,
+    MAX_TABLE_PAGE_SIZE, QueryResult, TableCell, TableFilter, TablePage, TablePageRequest,
+    TableSort, connect,
 };
 pub use schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
