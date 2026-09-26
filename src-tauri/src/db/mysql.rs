@@ -211,12 +211,15 @@ impl Connector for MySqlConnector {
 
         // A view normally has no primary/unique metadata. Read the actual
         // `SELECT *` result metadata (rather than assuming schema metadata
-        // describes every visible column), then use result ordinals rather
-        // than untrusted or ambiguous view aliases in the shared contract. The
-        // contract ends with a `CAST(`column` AS BINARY)` term per result
-        // column, because the default `utf8mb4_*_ci` collations (PAD SPACE and
-        // case/accent-insensitive) would otherwise treat visibly different
-        // values as equal.
+        // describes every visible column), then build the shared order contract
+        // from result positions, so a view alias is never trusted as an
+        // identifier. The contract ends with a `CAST(`column` AS BINARY)` term
+        // per result column, because the default `utf8mb4_*_ci` collations
+        // (PAD SPACE and case/accent-insensitive) would otherwise treat visibly
+        // different values as equal. Those terms backtick-quote the name
+        // MySQL/MariaDB itself reported, doubling any backtick inside it, which
+        // keeps every legal name — with spaces, unicode, a reserved word or
+        // expression text — resolvable and inert.
         let columns = self
             .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
             .columns;

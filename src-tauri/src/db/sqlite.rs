@@ -132,10 +132,13 @@ impl Connector for SqliteConnector {
         // Views do not expose reliable key metadata. Read the actual `SELECT
         // *` result metadata (rather than assuming schema metadata describes
         // every visible column), then build one shared order contract from
-        // result positions so duplicate view aliases remain safe as well. The
-        // contract ends with a `CAST("column" AS BLOB)` term per result column,
-        // because a `NOCASE` (or otherwise case-insensitive) column collation
-        // would otherwise treat visibly different values as equal.
+        // result positions. The contract ends with a `CAST("column" AS BLOB)`
+        // term per result column, because a `NOCASE` (or otherwise
+        // case-insensitive) column collation would otherwise treat visibly
+        // different values as equal. Those terms quote the name SQLite itself
+        // reported for the position, which is what makes a real column called
+        // `foo:1` — next to SQLite's own `name:1` disambiguation labels —
+        // keep its tie-break.
         let columns = self
             .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
             .columns;

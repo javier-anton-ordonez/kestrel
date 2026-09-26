@@ -529,10 +529,13 @@ pub(crate) fn table_order_clause(
 ///
 /// The term quotes the name the engine itself reported for the result column
 /// (a probe of `SELECT * ... LIMIT 0`), never the requested sort/filter name,
-/// and the quote character inside the name is doubled. A name that no
-/// identifier expression can address is skipped (see
-/// [`result_name_is_addressable`]): inventing an identifier is not an option,
-/// and the ordinal term still orders that position.
+/// and doubles the quote character inside the name. Reported names are *not*
+/// filtered by shape: a column called `foo:1`, `a b`, `select`, `a"b` or
+/// `ñandú` is a legal identifier that the engine resolves, and a view column
+/// built from an unaliased expression is reported as that expression text and
+/// resolves as well (verified on SQLite 3 and MariaDB 11.4). A name that
+/// *cannot* address its position is skipped instead (see [`binary_term`]), and
+/// the ordinal term still orders that position.
 fn append_binary_terms(
     dialect: SqlDialect,
     columns: &[String],
@@ -545,9 +548,9 @@ fn append_binary_terms(
     }
 
     for (index, column) in columns.iter().enumerate() {
-        if !result_name_is_addressable(dialect, column, columns, &occurrences) {
+        let Some(term) = binary_term(dialect, column, occurrences[column.as_str()]) else {
             continue;
-        }
+        };
         // The requested sort keeps its direction, so a descending sort stays the
         // mirror image of the ascending one instead of falling back to ascending
         // for the values the collation calls equal.
@@ -561,60 +564,34 @@ fn append_binary_terms(
             }
             _ => "ASC",
         };
-        terms.push(format!("{} {direction}", dialect.binary_term(column)));
+        terms.push(format!("{term} {direction}"));
     }
 }
 
-/// Whether the reported result-column name can address its own position in a
-/// name-based bytewise expression for `dialect`.
+/// The bytewise comparison term for one result position, or `None` when the
+/// reported name cannot address that position.
 ///
-/// Three shapes of reported name need care, and all three come from the engine
-/// rather than from the request:
+/// Only two reported names are unusable, and both are facts about the engine
+/// rather than guesses about the name's shape:
 ///
-/// - an **empty** name (`SELECT '' AS ""` is legal in SQLite) — an empty quoted
-///   identifier is a syntax error in MySQL/MariaDB and references nothing in
-///   SQLite;
-/// - a **duplicated** alias. SQLite appends `:1`, `:2`, … to disambiguate
-///   duplicate result names, and that suffix is a display label rather than an
-///   identifier; MySQL/MariaDB report the same name twice and reject a
-///   reference to it as ambiguous. The ordinal term still orders the position;
-///   only the bytewise refinement is skipped;
-/// - a name that is **not a plain identifier** (MySQL/MariaDB only). A view can
-///   expose an unaliased expression, which the result metadata reports as the
-///   expression text (`id + 0`) and which no identifier expression can
-///   reference — `ORDER BY \`id + 0\`` is an unknown-column error. SQLite keeps
-///   such a name, because its legacy double-quoted-string fallback turns an
-///   unresolvable name into an inert string literal instead of an error.
-fn result_name_is_addressable(
-    dialect: SqlDialect,
-    column: &str,
-    columns: &[String],
-    occurrences: &HashMap<&str, usize>,
-) -> bool {
-    if column.is_empty() || occurrences.get(column).copied().unwrap_or(0) > 1 {
-        return false;
+/// - **empty** (`SELECT '' AS ""` is legal in SQLite). An empty quoted
+///   identifier is a syntax error in MySQL/MariaDB, and it references nothing in
+///   SQLite either;
+/// - **duplicated** in the result metadata. MySQL/MariaDB reject the reference
+///   as ambiguous (`ERROR 1052`, verified live on MariaDB 11.4), and on SQLite
+///   the duplicated positions can only be told apart by the `:1`, `:2` … labels
+///   the engine appends, which are display labels rather than identifiers.
+///
+/// Everything else is escaped with the engine's own quote doubling and left to
+/// the engine to resolve, which is what keeps a real column named `foo:1` (or
+/// with spaces, quotes, unicode, a reserved word, or expression text) from
+/// losing its tie-break — and keeps a hostile stored name inert, because the
+/// quote character inside it is doubled rather than interpreted.
+fn binary_term(dialect: SqlDialect, column: &str, occurrences: usize) -> Option<String> {
+    if column.is_empty() || occurrences > 1 {
+        return None;
     }
-    if let Some((base, suffix)) = column.rsplit_once(':')
-        && !suffix.is_empty()
-        && suffix.bytes().all(|byte| byte.is_ascii_digit())
-        && columns.iter().any(|other| other == base)
-    {
-        return false;
-    }
-    match dialect {
-        SqlDialect::Sqlite => true,
-        SqlDialect::MySql => is_plain_identifier(column),
-    }
-}
-
-/// A conservative identifier shape: the name is interpolated into an `ORDER BY`
-/// term (still quoted), so it must not contain whitespace, quotes, operators or
-/// any other SQL punctuation that an engine may or may not resolve.
-fn is_plain_identifier(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|character| character.is_alphanumeric() || character == '_' || character == '$')
+    Some(dialect.binary_term(column))
 }
 
 /// Resolve a result-column name to its 1-based position. SQL identifier case
@@ -916,47 +893,88 @@ mod tests {
     }
 
     #[test]
-    fn order_clause_binary_terms_skip_ambiguous_and_unusable_names() {
-        // A view may report the same alias twice (SQLite disambiguates it as
-        // `name:1`) and a column may be unnamed: no name-based bytewise term can
-        // address those positions, so they keep the ordinal term only instead of
-        // inventing an identifier or failing the query.
+    fn order_clause_keeps_every_engine_reported_name_bytewise() {
+        // Reported names are the engine's own and every one of them addresses
+        // its position once the engine's quote character is doubled, so a real
+        // column keeps its bytewise tie-break no matter how it is spelled. This
+        // is the DEFECT-1 regression: `foo:1` used to be skipped as SQLite
+        // disambiguation metadata, which left a NOCASE view unordered.
         let columns = vec![
-            "duplicated".to_string(),
-            "duplicated:1".to_string(),
-            String::new(),
+            "foo".to_string(),
+            "foo:1".to_string(),
+            "a b".to_string(),
+            "a\"b".to_string(),
+            "ñandú".to_string(),
+            "select".to_string(),
+            "id + 0".to_string(),
             "odd\"; DROP TABLE t; --".to_string(),
         ];
         let clause =
             table_order_clause(SqlDialect::Sqlite, &columns, &[], &[], None).expect("order clause");
         assert_eq!(
             clause,
-            " ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC, \
-             CAST(\"duplicated\" AS BLOB) ASC, \
+            " ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC, 5 ASC, 6 ASC, 7 ASC, 8 ASC, \
+             CAST(\"foo\" AS BLOB) ASC, \
+             CAST(\"foo:1\" AS BLOB) ASC, \
+             CAST(\"a b\" AS BLOB) ASC, \
+             CAST(\"a\"\"b\" AS BLOB) ASC, \
+             CAST(\"ñandú\" AS BLOB) ASC, \
+             CAST(\"select\" AS BLOB) ASC, \
+             CAST(\"id + 0\" AS BLOB) ASC, \
              CAST(\"odd\"\"; DROP TABLE t; --\" AS BLOB) ASC"
         );
-        assert!(
-            !clause.contains("CAST(\"\""),
-            "an unnamed column cannot be referenced by name: {clause}"
-        );
-        assert!(
-            !clause.contains("duplicated:1"),
-            "the SQLite disambiguation suffix is a label, not an identifier: {clause}"
-        );
-
-        // MySQL/MariaDB report the duplicate alias twice, so both positions are
-        // skipped instead of producing an ambiguous-column error, and an
-        // unaliased expression column (reported as `id + 0`, which no
-        // identifier expression can reference) is skipped too.
-        let duplicated = vec!["d".to_string(), "d".to_string()];
-        let clause = table_order_clause(SqlDialect::MySql, &duplicated, &[], &[], None)
-            .expect("order clause");
-        assert_eq!(clause, " ORDER BY 1 ASC, 2 ASC");
-
-        let columns = vec!["id + 0".to_string(), "odd\"; DROP TABLE t; --".to_string()];
+        // The same names in MySQL/MariaDB, with backtick escaping.
         let clause =
             table_order_clause(SqlDialect::MySql, &columns, &[], &[], None).expect("order clause");
-        assert_eq!(clause, " ORDER BY 1 ASC, 2 ASC");
+        assert_eq!(
+            clause,
+            " ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC, 5 ASC, 6 ASC, 7 ASC, 8 ASC, \
+             CAST(`foo` AS BINARY) ASC, \
+             CAST(`foo:1` AS BINARY) ASC, \
+             CAST(`a b` AS BINARY) ASC, \
+             CAST(`a\"b` AS BINARY) ASC, \
+             CAST(`ñandú` AS BINARY) ASC, \
+             CAST(`select` AS BINARY) ASC, \
+             CAST(`id + 0` AS BINARY) ASC, \
+             CAST(`odd\"; DROP TABLE t; --` AS BINARY) ASC"
+        );
+    }
+
+    #[test]
+    fn order_clause_skips_only_unaddressable_names() {
+        // Exactly two reported names cannot address their own position: an empty
+        // one, and one the metadata reports more than once (MySQL/MariaDB reject
+        // the reference as ambiguous — `ERROR 1052` on MariaDB 11.4). Their
+        // positions keep the ordinal term instead of failing the page query.
+        let columns = vec![
+            "duplicated".to_string(),
+            "duplicated".to_string(),
+            String::new(),
+            "kept".to_string(),
+        ];
+        let clause =
+            table_order_clause(SqlDialect::Sqlite, &columns, &[], &[], None).expect("order clause");
+        assert_eq!(
+            clause,
+            " ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC, CAST(\"kept\" AS BLOB) ASC"
+        );
+        let clause =
+            table_order_clause(SqlDialect::MySql, &columns, &[], &[], None).expect("order clause");
+        assert_eq!(
+            clause,
+            " ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC, CAST(`kept` AS BINARY) ASC"
+        );
+
+        // SQLite renames a view's duplicated column to `name:1`, which is a real
+        // result name and therefore addressable like any other.
+        let columns = vec!["a".to_string(), "a:1".to_string()];
+        let clause =
+            table_order_clause(SqlDialect::Sqlite, &columns, &[], &[], None).expect("order clause");
+        assert_eq!(
+            clause,
+            " ORDER BY 1 ASC, 2 ASC, \
+             CAST(\"a\" AS BLOB) ASC, CAST(\"a:1\" AS BLOB) ASC"
+        );
     }
 
     #[test]
