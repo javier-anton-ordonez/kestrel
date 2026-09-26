@@ -11,15 +11,18 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { describeInvokeError, getTablePage } from "../api";
   import {
-    appliedFilterQuery,
+    applyFilterInput,
     buildPageRequest,
+    clearFilterInput,
     createGridState,
+    hasFilterText,
     pageCountFor,
     pageNumberFor,
     requestFailed,
     requestStarted,
     requestSucceeded,
     withControls,
+    withFilterInput,
   } from "../gridState";
   import WindowControls from "./WindowControls.svelte";
   import type { ConnectionEntry, SchemaColumn, SchemaObject, TableCell } from "../types";
@@ -45,10 +48,6 @@
   let view = $state(
     createGridState(untrack(() => table.columns.map((column) => column.name))),
   );
-  // Raw text of the filter box. It reaches `view.draft.filterQuery` after the
-  // debounce, and rolls back to the applied text when a request that carried it
-  // fails — typing that was never part of a request stays untouched.
-  let filterInput = $state("");
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewport = $state<HTMLDivElement | null>(null);
@@ -68,6 +67,12 @@
   const sortAscending = $derived(view.draft.sortAscending);
   const filterColumn = $derived(view.draft.filterColumn);
   const pageSize = $derived(view.draft.pageSize);
+  // Raw filter-box text. It is the user's own: only typing, Clear and a failed
+  // request that changed the filter write it, so text typed but not yet sent
+  // survives an unrelated request.
+  const filterInput = $derived(view.filterInput);
+  // The Clear control must not offer to clear a filter that was never applied.
+  const filterClearable = $derived(hasFilterText(view.filterInput));
   // The page the rows on screen represent, including a server-side clamp. The
   // pending navigation target stays separate until the backend confirms it.
   const loadedPage = $derived(page === null ? 1 : pageNumberFor(page));
@@ -114,7 +119,7 @@
   onDestroy(() => {
     destroyed = true;
     requestVersion += 1;
-    if (filterTimer !== null) clearTimeout(filterTimer);
+    cancelFilterTimer();
   });
 
   async function load(targetPage: number = loadedPage) {
@@ -137,11 +142,10 @@
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
       // Keep the last successful page and its rows together, drop the pending
-      // target and roll every control back to the request that produced them.
+      // target and roll every control — including the filter box, when this
+      // request is the one that changed the filter — back to the request that
+      // produced them.
       view = requestFailed(view, describeInvokeError(err));
-      if (request.filter !== null) {
-        filterInput = appliedFilterQuery(view);
-      }
     }
   }
 
@@ -162,23 +166,45 @@
     void load(1);
   }
 
-  function queueFilter() {
+  function cancelFilterTimer() {
     if (filterTimer !== null) clearTimeout(filterTimer);
+    filterTimer = null;
+  }
+
+  /**
+   * Typing records the raw text and re-arms the debounce; the debounce then
+   * commits it to the draft and asks for a page. A pending keystroke is never
+   * dropped by a request that was started for another control.
+   */
+  function filterTyped(event: Event) {
+    view = withFilterInput(view, (event.currentTarget as HTMLInputElement).value);
+    queueFilter();
+  }
+
+  function queueFilter() {
+    cancelFilterTimer();
     filterTimer = setTimeout(applyFilter, FILTER_DEBOUNCE_MS);
   }
 
   function applyFilter() {
-    if (filterTimer !== null) clearTimeout(filterTimer);
-    filterTimer = null;
-    if (filterInput === view.draft.filterQuery) return;
-    view = withControls(view, { filterQuery: filterInput });
+    cancelFilterTimer();
+    const next = applyFilterInput(view);
+    // Unchanged normalized text: nothing to ask the backend for.
+    if (next === view) return;
+    view = next;
     void load(1);
   }
 
   function clearFilter() {
-    filterInput = "";
-    if (view.draft.filterQuery === "") return;
-    view = withControls(view, { filterQuery: "" });
+    // Drop the pending debounce too, so a queued commit cannot re-apply the
+    // text the user just cleared.
+    cancelFilterTimer();
+    const next = clearFilterInput(view);
+    if (next.draft === view.draft) {
+      view = next;
+      return;
+    }
+    view = next;
     void load(1);
   }
 
@@ -344,8 +370,8 @@
       <input
         class="filter-input"
         type="search"
-        bind:value={filterInput}
-        oninput={queueFilter}
+        value={filterInput}
+        oninput={filterTyped}
         onkeydown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
@@ -357,7 +383,7 @@
         disabled={columns.length === 0}
         maxlength="1024"
       />
-      {#if filterInput !== ""}
+      {#if filterClearable}
         <button class="clear-filter" type="button" onclick={clearFilter}>Clear</button>
       {/if}
     </div>

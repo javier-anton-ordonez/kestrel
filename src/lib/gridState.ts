@@ -4,9 +4,13 @@
 // *which request is running* and *which controls describe the rows on screen*
 // lives here:
 //
-// - `draft` is what the toolbar shows right now (the user's pending choice).
+// - `draft` is the control set the toolbar offers, in its normalized form, and
+//   `buildPageRequest` turns exactly that into the backend request.
 // - `applied` is the control set that produced `page`, the last successful
 //   response. It is the only thing the footer and page counter describe.
+// - `filterInput` is the raw text of the filter box. It is the user's own text:
+//   it is written by typing and by Clear, and it is only rewritten by a failed
+//   request that actually changed the filter.
 //
 // A failed request therefore cannot leave a control (sort, filter column,
 // filter text, page size) advertising a request the backend never served: the
@@ -22,6 +26,10 @@ export interface GridControls {
   sortColumn: string | null;
   sortAscending: boolean;
   filterColumn: string;
+  /**
+   * The filter text as the backend receives it: normalized by
+   * {@link normalizeFilter}, so an all-whitespace filter is no filter at all.
+   */
   filterQuery: string;
   pageSize: number;
 }
@@ -32,12 +40,28 @@ export interface GridViewState {
   page: TablePage | null;
   /** Controls that produced `page`; null until the first successful page. */
   applied: GridControls | null;
-  /** Controls the toolbar currently shows. */
+  /** Controls the toolbar currently offers. */
   draft: GridControls;
+  /** Raw text of the filter box, exactly as typed (see the module comment). */
+  filterInput: string;
   /** Pending navigation target, committed only after a successful response. */
   requestedPage: number | null;
   loading: boolean;
   error: string | null;
+}
+
+/**
+ * The filter text as the backend receives it. Trimming is what keeps the
+ * committed filter and the rows consistent: `"  "` matches nothing, so
+ * committing it would advertise a filter that was never sent.
+ */
+export function normalizeFilter(text: string): string {
+  return text.trim();
+}
+
+/** Whether a raw filter box holds something worth clearing or committing. */
+export function hasFilterText(text: string): boolean {
+  return normalizeFilter(text) !== "";
 }
 
 export function createControls(
@@ -61,6 +85,7 @@ export function createGridState(
     page: null,
     applied: null,
     draft: createControls(columns, pageSize),
+    filterInput: "",
     requestedPage: null,
     loading: false,
     error: null,
@@ -89,6 +114,7 @@ export function buildPageRequest(
   targetPage: number,
 ): TablePageRequest {
   const page = Math.max(1, Math.floor(targetPage));
+  const query = normalizeFilter(controls.filterQuery);
   return {
     table,
     offset: (page - 1) * Math.max(1, controls.pageSize),
@@ -98,18 +124,47 @@ export function buildPageRequest(
         ? null
         : { column: controls.sortColumn, ascending: controls.sortAscending },
     filter:
-      controls.filterQuery.trim() === "" || controls.filterColumn === ""
+      query === "" || controls.filterColumn === ""
         ? null
-        : { column: controls.filterColumn, query: controls.filterQuery },
+        : { column: controls.filterColumn, query },
   };
 }
 
-/** Replace part of the draft (sort click, filter edit, page-size change). */
+/** Replace part of the draft (sort click, filter column, page size). */
 export function withControls(
   state: GridViewState,
   patch: Partial<GridControls>,
 ): GridViewState {
   return { ...state, draft: { ...state.draft, ...patch } };
+}
+
+/**
+ * Record typing in the filter box. This is the user's own pending text: it
+ * reaches the draft through {@link applyFilterInput}, and no request carries it
+ * before then, so a response for an older control set cannot swallow it.
+ */
+export function withFilterInput(state: GridViewState, text: string): GridViewState {
+  return { ...state, filterInput: text };
+}
+
+/**
+ * Commit the filter box to the draft. Returns the state unchanged when the
+ * normalized text is already the committed one, so a debounce that fires after
+ * an unrelated request does not send a redundant no-op request.
+ */
+export function applyFilterInput(state: GridViewState): GridViewState {
+  const query = normalizeFilter(state.filterInput);
+  if (query === state.draft.filterQuery) return state;
+  return { ...state, draft: { ...state.draft, filterQuery: query } };
+}
+
+/** Empty the filter box and commit "no filter". */
+export function clearFilterInput(state: GridViewState): GridViewState {
+  return {
+    ...state,
+    filterInput: "",
+    draft: { ...state.draft, filterQuery: "" },
+  };
 }
 
 /** Mark a request as in flight; the rows on screen are left alone. */
@@ -127,19 +182,28 @@ export function requestStarted(
 
 /**
  * Commit a response. `applied` becomes the control set of the request that ran,
- * with the limit the backend reports, and the draft follows it — including the
- * filter column, which is reset when the result no longer contains it.
+ * with the limit the backend reports and the filter text exactly as it was
+ * sent, and the draft follows it — including the filter column, which is reset
+ * when the result no longer contains it.
+ *
+ * `filterInput` is deliberately left alone: text the user has typed but not yet
+ * committed is pending input, not a control this response can describe.
  */
 export function requestSucceeded(
   state: GridViewState,
   page: TablePage,
 ): GridViewState {
-  const requested: GridControls = { ...state.draft, pageSize: page.limit };
-  const filterColumn = page.columns.includes(requested.filterColumn)
-    ? requested.filterColumn
+  const sent: GridControls = {
+    ...state.draft,
+    pageSize: page.limit,
+    filterQuery: normalizeFilter(state.draft.filterQuery),
+  };
+  const filterColumn = page.columns.includes(sent.filterColumn)
+    ? sent.filterColumn
     : (page.columns[0] ?? "");
-  const applied: GridControls = { ...requested, filterColumn };
+  const applied: GridControls = { ...sent, filterColumn };
   return {
+    ...state,
     page,
     applied,
     draft: { ...applied },
@@ -153,21 +217,40 @@ export function requestSucceeded(
  * Fail a request. The displayed page and its `loadedPage` stay exactly as they
  * were, the pending target is dropped, and every control rolls back to the last
  * successfully applied request so nothing advertises a request that never ran.
+ *
+ * The filter box follows the same rule, from the request that actually failed:
+ *
+ * - the request asked for a **different filter** than the rows on screen are
+ *   filtered by — including "no filter" when the user cleared the box — so the
+ *   box is restored to the applied text. A blank box next to filtered rows is
+ *   the inconsistency this prevents;
+ * - the request carried the **applied filter** unchanged (a sort, page-size or
+ *   page change while a filter is active), so the box is left exactly as the
+ *   user left it, including text that was typed but never sent.
+ *
+ * Before the first successful page there is nothing to roll back to, so the
+ * draft and the box are kept and the error is simply reported.
  */
 export function requestFailed(
   state: GridViewState,
   message: string,
 ): GridViewState {
+  if (state.applied === null) {
+    return {
+      ...state,
+      requestedPage: null,
+      loading: false,
+      error: message,
+    };
+  }
+  const applied = { ...state.applied };
+  const filterChanged = state.draft.filterQuery !== applied.filterQuery;
   return {
     ...state,
-    draft: state.applied === null ? state.draft : { ...state.applied },
+    draft: applied,
+    filterInput: filterChanged ? applied.filterQuery : state.filterInput,
     requestedPage: null,
     loading: false,
     error: message,
   };
-}
-
-/** Filter text of the request that produced the rows on screen. */
-export function appliedFilterQuery(state: GridViewState): string {
-  return (state.applied ?? state.draft).filterQuery;
 }

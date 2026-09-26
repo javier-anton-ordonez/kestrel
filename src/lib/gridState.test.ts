@@ -8,15 +8,20 @@ import assert from "node:assert/strict";
 import type { TablePage } from "./types";
 import {
   DEFAULT_PAGE_SIZE,
+  applyFilterInput,
   buildPageRequest,
+  clearFilterInput,
   createControls,
   createGridState,
+  hasFilterText,
+  normalizeFilter,
   pageCountFor,
   pageNumberFor,
   requestFailed,
   requestStarted,
   requestSucceeded,
   withControls,
+  withFilterInput,
   type GridViewState,
 } from "./gridState.ts";
 
@@ -41,6 +46,17 @@ function loadedGrid(): GridViewState {
   return requestSucceeded(
     requestStarted(createGridState(["id", "name"]), 1),
     page(),
+  );
+}
+
+/** A grid showing rows filtered by `name` containing `query`. */
+function filteredGrid(query = "on"): GridViewState {
+  let state = withControls(createGridState(["id", "name"]), { filterColumn: "name" });
+  state = withFilterInput(state, query);
+  state = requestStarted(applyFilterInput(state), 1);
+  return requestSucceeded(
+    state,
+    page({ rows: [[{ type: "integer", value: "1" }, { type: "text", value: "one" }]] }),
   );
 }
 
@@ -231,4 +247,123 @@ test("cell values are strings, so the UI never re-parses them as doubles", () =>
   if (cell.type === "integer") {
     assert.equal(cell.value, "9007199254740993");
   }
+});
+
+test("a failed clear-filter restores the applied text next to the filtered rows", () => {
+  const filtered = filteredGrid("on");
+  assert.equal(filtered.applied?.filterQuery, "on");
+  assert.equal(filtered.filterInput, "on");
+
+  // Clearing the box sends a request that carries *no* filter, so the failed
+  // request cannot be recognised by "did it carry a filter?" — but it did ask
+  // for a different filter than the rows on screen have.
+  const cleared = clearFilterInput(filtered);
+  assert.equal(cleared.filterInput, "");
+  assert.equal(cleared.draft.filterQuery, "");
+  assert.equal(buildPageRequest("items", cleared.draft, 1).filter, null);
+
+  const failed = requestFailed(requestStarted(cleared, 1), "query failed");
+  assert.equal(failed.filterInput, "on", "the box must describe the rows on screen");
+  assert.equal(failed.draft.filterQuery, "on");
+  assert.equal(failed.page, filtered.page, "the filtered rows stay on screen");
+  assert.equal(failed.applied?.filterQuery, "on");
+  assert.equal(hasFilterText(failed.filterInput), true, "Clear stays available");
+  assert.equal(failed.error, "query failed");
+});
+
+test("a debounce pending when another control changes keeps the unsent text", () => {
+  const filtered = filteredGrid("on");
+
+  // The user types a new filter; the 300 ms debounce has not fired yet, so the
+  // text is only in the box and the draft still carries the applied filter.
+  const typing = withFilterInput(filtered, "zzz");
+  assert.equal(typing.draft.filterQuery, "on");
+  assert.equal(typing.applied?.filterQuery, "on");
+
+  // The page-size change is requested before the debounce fires, so it carries
+  // the applied filter...
+  const pendingSize = requestStarted(withControls(typing, { pageSize: 100 }), 1);
+  assert.equal(buildPageRequest("items", pendingSize.draft, 1).filter?.query, "on");
+
+  // ...and whether it fails or succeeds, the unsent text is untouched.
+  const failed = requestFailed(pendingSize, "too many rows");
+  assert.equal(failed.filterInput, "zzz", "an unrelated failure must not eat typing");
+  assert.equal(failed.draft.pageSize, 500, "the page size rolled back");
+  assert.equal(failed.draft.filterQuery, "on", "the applied filter is unchanged");
+
+  const succeeded = requestSucceeded(pendingSize, page({ limit: 100 }));
+  assert.equal(succeeded.filterInput, "zzz", "a response must not swallow pending typing");
+  assert.equal(succeeded.draft.filterQuery, "on", "the typed text is not applied yet");
+
+  // When the debounce finally fires, the text is committed and requested.
+  const committed = requestStarted(applyFilterInput(succeeded), 1);
+  assert.equal(committed.draft.filterQuery, "zzz");
+  assert.equal(buildPageRequest("items", committed.draft, 1).filter?.query, "zzz");
+});
+
+test("a whitespace-only filter is committed as no filter at all", () => {
+  // The user replaces an active filter with spaces, which matches nothing.
+  const filtered = filteredGrid("on");
+  const whitespace = withFilterInput(filtered, "   ");
+  const committed = applyFilterInput(whitespace);
+  assert.equal(committed.draft.filterQuery, "", "the draft is normalized, not blank-ish");
+  assert.notEqual(committed, whitespace, "clearing the filter is a real change");
+
+  const request = buildPageRequest("items", committed.draft, 1);
+  assert.equal(request.filter, null);
+
+  const succeeded = requestSucceeded(requestStarted(committed, 1), page());
+  assert.equal(succeeded.applied?.filterQuery, "", "the applied filter matches what was sent");
+  assert.equal(
+    hasFilterText(succeeded.filterInput),
+    false,
+    "no stale Clear control for a filter that was never applied",
+  );
+  assert.equal(succeeded.draft.filterQuery, "");
+
+  // Re-committing the same blank text is a no-op: no redundant request.
+  assert.equal(applyFilterInput(succeeded), succeeded);
+  assert.equal(normalizeFilter("  on  "), "on", "the backend receives the trimmed text");
+  assert.deepEqual(
+    buildPageRequest(
+      "items",
+      { ...createControls(["name"]), filterColumn: "name", filterQuery: "  on  " },
+      1,
+    ).filter,
+    { column: "name", query: "on" },
+  );
+});
+
+test("a failed filter-column change keeps the box, and a failed filter restores it", () => {
+  const filtered = filteredGrid("on");
+
+  // The request changed the column, not the text, so the box is left as it is
+  // and still describes the rows.
+  const failedColumn = requestFailed(
+    requestStarted(withControls(filtered, { filterColumn: "id" }), 1),
+    "bad column",
+  );
+  assert.equal(failedColumn.draft.filterColumn, "name", "the column rolled back");
+  assert.equal(failedColumn.draft.filterQuery, "on");
+  assert.equal(failedColumn.filterInput, "on", "the text is still the applied one");
+  assert.equal(failedColumn.page, filtered.page);
+
+  // This one did change the text, so the box rolls back with the draft.
+  const typed = applyFilterInput(withFilterInput(filtered, "zzz"));
+  assert.equal(typed.draft.filterQuery, "zzz");
+  const failedText = requestFailed(requestStarted(typed, 1), "bad filter");
+  assert.equal(failedText.draft.filterQuery, "on");
+  assert.equal(failedText.filterInput, "on", "the box matches the rolled-back filter");
+  assert.equal(failedText.page, filtered.page);
+
+  // A first-request failure has nothing to roll back to, so the box keeps the
+  // text the user typed and the error is simply reported.
+  const firstFailure = requestFailed(
+    requestStarted(applyFilterInput(withFilterInput(createGridState(["id", "name"]), "on")), 1),
+    "cannot open database",
+  );
+  assert.equal(firstFailure.applied, null);
+  assert.equal(firstFailure.draft.filterQuery, "on");
+  assert.equal(firstFailure.filterInput, "on");
+  assert.equal(firstFailure.error, "cannot open database");
 });
