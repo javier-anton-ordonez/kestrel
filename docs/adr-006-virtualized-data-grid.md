@@ -59,22 +59,28 @@ descending sort stays the mirror image of the ascending one.
 
 The bytewise term quotes the name the engine itself reported in the result
 metadata of a `SELECT * ... LIMIT 0` probe, with the engine's own quote
-escaping, never the requested sort/filter name. A reported name that no
-identifier expression can address is skipped, and its logical term still orders
-the position:
+escaping (doubling the quote character inside the name), never the requested
+sort/filter name. Names are deliberately **not** filtered by shape: a real column
+called `foo:1`, `a b`, `select`, `a"b`, `ñandú` or a view column built from an
+unaliased expression is a legal identifier that the engine resolves, and
+backslash/doubling keeps a hostile stored name inert. Verified live on SQLite 3
+and MariaDB 11.4.13.
+
+Only two reported names cannot address their own position, and both are facts
+about the engine rather than guesses about the name:
 
 - an empty name (`SELECT '' AS ""` is legal in SQLite) — an empty quoted
-  identifier is a syntax error in MySQL/MariaDB;
-- a duplicated alias: SQLite appends `:1`, `:2`, … to disambiguate duplicate
-  result names (that suffix is a display label, not an identifier), and
-  MySQL/MariaDB report the same name twice and reject a reference to it as
-  ambiguous; and
-- a name that is not a plain identifier, on MySQL/MariaDB only. A view can expose
-  an unaliased expression, which the engine reports as the expression text
-  (`id + 0`) and which no identifier expression can reference — ``ORDER BY
-  `id + 0` `` is an unknown-column error. SQLite keeps such a name, because its
-  legacy double-quoted-string fallback degrades an unresolvable name to an inert
-  string literal rather than failing the query.
+  identifier is a syntax error in MySQL/MariaDB, and it references nothing in
+  SQLite either;
+- a name the metadata reports **more than once** — MySQL/MariaDB reject the
+  reference as ambiguous (`ERROR 1052`, verified live).
+
+Those positions keep the logical term instead of failing the page query. A
+duplicated name is not reachable from `SELECT *` on MySQL/MariaDB (the engine
+refuses to create a view with duplicate column names, `ERROR 1060`), and SQLite
+renames a view's duplicate to `name:1`, which is a real, addressable result name
+— that is exactly what keeps a *genuine* column called `foo:1` from being
+mistaken for the disambiguation label and dropped from the tie-break.
 
 Exact duplicate displayed rows may still be interchangeable, but distinct
 observable rows cannot drift between offset pages when the underlying dataset is
@@ -117,11 +123,15 @@ distinctly from both NULL and a finite value.
 The request/controls state machine lives in `src/lib/gridState.ts` as pure
 functions, so the transitions are unit tested without a browser (`npm test`,
 Node's built-in test runner) and `DataGrid.svelte` only owns the DOM and scroll
-refs. It tracks two control sets:
+refs. It tracks two control sets plus the filter box's own text:
 
-- `draft` is what the toolbar shows — the user's current choice.
+- `draft` is what the toolbar offers, in normalized form: `buildPageRequest`
+  turns exactly that into the backend request.
 - `applied` is the control set that produced the page currently on screen, and
   the only thing the footer, page counter and row range describe.
+- `filterInput` is the raw text of the filter box. It is the user's own text:
+  typing and **Clear** write it, and so does a failed request — but only when
+  that request is the one that changed the filter.
 
 A request transition is therefore atomic: `requestStarted` marks the pending
 target, `requestSucceeded` commits the controls, the page and the clamped page
@@ -129,9 +139,26 @@ number together, and `requestFailed` keeps the displayed rows, drops the pending
 target and rolls the draft back to the applied request. So a failed sort,
 filter-column, filter or page-size change cannot leave a control or the footer
 describing a request the backend did not serve; the error banner with **Retry**
-is the recovery path. The filter box's raw text follows the same rule for the
-filter it carried, and a failed first request has no rollback target, so its
-draft is kept.
+is the recovery path. A failed first request has no rollback target, so its draft
+and filter box are kept and the error is simply reported.
+
+The filter box follows one rule, derived from the request that actually failed:
+
+- the request asked for a **different filter** than the rows on screen are
+  filtered by — including "no filter", when the user cleared the box — so the box
+  is restored to the applied text. A blank box above still-filtered rows is the
+  inconsistency this prevents;
+- the request carried the **applied filter unchanged** (a sort, page-size or page
+  change while a filter is active), so the box is left exactly as the user left
+  it, including text that was typed but not yet sent. The 300 ms debounce is
+  re-armed on typing and only cancelled by **Clear** or a new commit, so an
+  unrelated request can neither swallow nor resurrect a pending keystroke.
+
+The committed filter is always the normalized text, so the applied filter is
+*exactly* what the backend received: an all-whitespace filter matches nothing, is
+never sent, is committed as "no filter", and shows no **Clear** control. Re-entering
+text that normalizes to the committed filter is a no-op instead of a redundant
+request.
 
 ### 4. Numeric cells cross the IPC bridge as exact strings
 
@@ -179,7 +206,9 @@ characters. This keeps the command bounded even if called outside the UI.
   storage engine's tie order.
 - Large integers and non-finite reals are displayed exactly instead of being
   rounded or failing the response.
-- A failed toolbar change cannot desynchronize the controls from the rows.
+- A failed toolbar change cannot desynchronize the controls from the rows, and
+  neither a failed request nor a pending debounce can swallow the filter text the
+  user is typing.
 
 ### Costs and limits
 
@@ -193,9 +222,10 @@ characters. This keeps the command bounded even if called outside the UI.
   change whether an index can satisfy the ORDER BY (the logical terms already
   span every column), and no CAST prevents an index-only plan for the same
   reason.
-- A MySQL/MariaDB result column whose reported name is not a plain identifier
-  (a duplicated alias, or an unaliased view expression) keeps its logical term
-  only, so those specific positions do not get the bytewise refinement.
+- A result column the engine reports with an empty name, or the same name more
+  than once, keeps its logical term only, so those specific positions do not get
+  the bytewise refinement. Both are engine-level facts, and neither is reachable
+  in normal use (see §3a).
 - The current UI intentionally does not edit cells; KES-6 can extend the cell
   contract and interaction model after this read-only path is validated.
 
@@ -205,20 +235,37 @@ characters. This keeps the command bounded even if called outside the UI.
 connector reports the full count while materializing only the requested page. It
 also covers sorting, literal filtering, last-page clamping, quoted identifiers,
 views, and a tied-sort view regression that verifies two pages are complete and
-non-overlapping. Two further regressions cover the bytewise tie-break: a
-`NOCASE` view whose values only differ by case is split reproducibly across two
-pages (and the descending sort mirrors the ascending one), and columns with an
-embedded quote or a space in their name order and page without failing. A third
-asserts that an extreme-value page serializes with exact integer and real
-strings. The `TableCell` unit tests pin the JSON contract itself, including
+non-overlapping. Four further regressions cover the bytewise tie-break: a `NOCASE`
+view whose values only differ by case is split reproducibly across two pages (and
+the descending sort mirrors the ascending one); columns with an embedded quote or
+a space in their name order and page without failing; a **real** column called
+`foo:1` keeps its tie-break next to SQLite's own `name:1` disambiguation labels,
+which is the regression that a shape-based skip of `:N` names broke; and a view
+that exposes the same `NOCASE` column twice, plus a unicode name with a space, a
+reserved word and an injection-shaped name, pages and stays ordered while the
+table it names still exists afterwards. A final assertion checks that an
+extreme-value page serializes with exact integer and real strings. The
+`TableCell` unit tests pin the JSON contract itself, including
 `i64::MIN`/`MAX`, 2^53 + 1, `NaN`, `Infinity` and `-Infinity`.
 
+The bytewise-name rules are also verified as *guards*, not just as passing tests:
+restoring the old skip rules makes `foo:1` (SQLite) and `a b` (MySQL/MariaDB) fail
+their page-split assertions.
+
 `src-tauri/tests/data_grid_mysql_live.rs` covers the equivalent SQL path when
-`KESTREL_TEST_MYSQL_URL` is configured, including a case-insensitive column and a
-PAD SPACE case; it reports SKIP and passes without a live server.
+`KESTREL_TEST_MYSQL_URL` is configured: a case-insensitive column, a PAD SPACE
+case, a view whose column is an unaliased expression, and one single-column view
+per odd name (space, reserved word, `id + 0`, unicode, embedded backtick and an
+injection-shaped name), each asserting a reproducible two-page split; it reports
+SKIP and passes without a live server. Verified against MariaDB 11.4.13.
 
 `src/lib/gridState.test.ts` (`npm test`) covers the frontend transitions with no
-browser: the page count derives from the loaded page limit, and a failed sort,
+browser: the page count derives from the loaded page limit; a failed sort,
 filter-column, filter or page-size change keeps the rows, the page count and the
-applied controls. The Svelte grid itself is validated by the project's
-TypeScript/Svelte and production build checks.
+applied controls; a failed clear-filter restores the applied text above still
+filtered rows; a debounce pending when another control changes keeps the unsent
+text, whether that request succeeds or fails; a whitespace-only filter is
+committed and applied as *no* filter with no stale **Clear**; and a
+filter-column failure keeps the box while a filter-text failure restores it. The
+Svelte grid itself is validated by the project's TypeScript/Svelte and production
+build checks.
