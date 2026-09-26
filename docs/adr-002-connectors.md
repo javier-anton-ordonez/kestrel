@@ -98,58 +98,75 @@ pub trait Connector: Send {
   soporte de comillas — el CLI de KES-11 traera parser real); `metadata` via
   DBSIZE + INFO server; `list_objects` via SCAN.
 
-### 4. Verificacion en esta maquina (2026-09-23)
+### 4. Verificacion en esta maquina (recipe vigente)
 
-Probe realizado antes de codificar; tras el review de KES-2 se anade el test de
-error-path (`tests/connector_offline.rs`) al baseline:
+Los motores se verifican en vivo contra contenedores docker locales. Este es el
+recipe que funciona hoy y que usa el harness de tests:
 
-| Motor | Entorno | Endpoint | Cliente | Resultado |
-|---|---|---|---|---|
-| SQLite | local (archivo) | n/a | embebido (`rusqlite` bundled) | **VERIFICADO LIVE** (test unit + example) |
-| MariaDB/MySQL | contenedor docker `mysql:8` | 127.0.0.1:3306 | embebido (crate `mysql`, TCP) | **VERIFICADO LIVE** (MySQL 8.4.11, example spike) |
-| Redis | contenedor docker `redis:7` | 127.0.0.1:6379 | embebido (crate `redis-rs`, TCP) | **VERIFICADO LIVE** (Redis 7.4.11, example spike SCAN) |
+| Motor | Contenedor | Imagen | Endpoint | Credenciales | BD |
+|---|---|---|---|---|---|
+| MySQL | `kestrel-mysql-test` | `mysql:8` (8.4.11) | 127.0.0.1:**3307** | `kestrel` / `kestrel` | `kestrel_test` |
+| MariaDB | `kestrel-mariadb-test` | `mariadb:11.4` (11.4.13) | 127.0.0.1:**3308** | `kestrel` / `kestrel` | `kestrel_test` |
+| SQLite | — (embebido, crate `rusqlite` bundled) | — | n/a | — | fichero |
+| Redis | opcional, solo para el spike | `redis:7` (7.4.11) | 127.0.0.1:6379 | — | 0 |
 
-- Clave de uso: Kestrel es un **cliente** — los protocolos (MySQL, Redis, SQLite)
-  estan compilados dentro de la app. **No hace falta instalar servidores ni CLIs
-  en la maquina** para conectarse a una BD que corra en un contenedor docker,
-  en otra maquina o en la nube. La verificacion en vivo se hizo contra
-  contenedores docker locales (imagenes ya presentes en el host, sin descargas).
+```bash
+# MySQL 8.4 (imagen ya presente en el host)
+docker run -d --name kestrel-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
+  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
+  -p 3307:3306 mysql:8
+
+# MariaDB 11.4 (imagen ya presente en el host)
+docker run -d --name kestrel-mariadb-test \
+  -e MARIADB_ROOT_PASSWORD=kestrel -e MARIADB_DATABASE=kestrel_test \
+  -e MARIADB_USER=kestrel -e MARIADB_PASSWORD=kestrel \
+  -p 3308:3306 mariadb:11.4
+```
+
+**Variable de entorno.** El harness de tests lee una sola variable,
+`KESTREL_TEST_MYSQL_URL`, y la usan `connector_mysql_live`, `schema_mysql_live`,
+`data_grid_mysql_live` y `data_grid_mysql_ordering_facts`; el mismo DSN sirve
+para MySQL y para MariaDB, porque el test habla el protocolo comun:
+
+```bash
+# MySQL 8.4.11
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
+  cargo test --test connector_mysql_live --test schema_mysql_live \
+             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts
+
+# MariaDB 11.4.13 (10 tests, los mismos)
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3308/kestrel_test \
+  cargo test --test connector_mysql_live --test schema_mysql_live \
+             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts
+```
+
+El example `spike_connectors` usa otras dos variables, `KESTREL_SPIKE_MYSQL_URL`
+y `KESTREL_SPIKE_REDIS_URL`; con la primera apuntando al mismo DSN de MySQL y la
+segunda a `redis://127.0.0.1:6379/0` el `SUMMARY` sale
+`sqlite=verified mysql=verified redis=verified` (exit 0).
+
+- **Sin seeding manual**: cada test live crea sus propias tablas y vistas con un
+  prefijo propio y las dropea al terminar, asi que basta con que la BD exista.
+- **Un DSN sin definir o inalcanzable no rompe el baseline**: los tests live
+  reportan SKIP y pasan (exit 0), y el example se salta los daemons que no
+  esten en marcha. Solo SQLite es *required-verified*.
+- **Cuidado con los nombres copiados de una sesion vieja**: un contenedor parado
+  sigue ocupando su nombre y hace fallar el `docker run` (p. ej. un
+  `kestrel-mysql-kes15` parado de KES-15), y un DSN antiguo como
+  `root:secret@127.0.0.1:3306/mydb` no corresponde a estos contenedores. Verifica
+  `docker ps` y la variable antes de fiarte de un nombre o un DSN de otro ADR.
 - El test de error-path (`tests/connector_offline.rs`, puerto cerrado ->
-  `ConnectorError` para MySQL/Redis) sigue siendo parte del baseline.
-- El example `spike_connectors` es el health check: SQLite es el unico motor
-  **required-verified** (exit != 0 solo si SQLite falla); los daemons
-  MySQL/Redis que no esten en marcha se saltan y reportan con exit 0.
-- Comandos exactos para verificar en vivo cuando haya motores en marcha
-  (desde `src-tauri/`):
+  `ConnectorError` para MySQL/Redis) sigue siendo parte del baseline y no
+  necesita servidor.
 
-  ```bash
-  # SQLite (siempre disponible, sin servidor): exit 0 esperado.
-  cargo run --example spike_connectors
-
-  # MariaDB/MySQL en marcha (ajustar credenciales/BD): exit 0 esperado con
-  # `mysql=verified` en el SUMMARY.
-  KESTREL_SPIKE_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
-    cargo run --example spike_connectors
-
-  # Redis en marcha: exit 0 esperado con `redis=verified` en el SUMMARY.
-  KESTREL_SPIKE_REDIS_URL=redis://127.0.0.1:6379/0 \
-    cargo run --example spike_connectors
-
-  # Test de error-path sin servidor (parte del baseline):
-  cargo test --test connector_offline
-
-  # Regression KES-15 (bug: execute se tragaba el ERR de sentencias posteriores
-  # en batch multi-set): test LIVE con MySQL/MariaDB en marcha. Si la variable
-  # no esta definida o el motor no responde, el test se salta (exit 0) — el
-  # baseline sigue verde sin motor.
-  KESTREL_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
-    cargo test --test connector_mysql_live
-
-  # Arrancar un MySQL 8 dockerizado para la verificacion en vivo (imagen ya
-  # presente en el host; puerto 3306):
-  docker run -d --name kestrel-mysql-kes15 -e MYSQL_ROOT_PASSWORD=secret \
-    -e MYSQL_DATABASE=mydb -p 3306:3306 mysql:8
-  ```
+Clave de uso (sin cambios): Kestrel es un **cliente** — los protocolos (MySQL,
+Redis, SQLite) estan compilados dentro de la app. **No hace falta instalar
+servidores ni CLIs en la maquina** para conectarse a una BD que corra en un
+contenedor docker, en otra maquina o en la nube. La verificacion original del
+2026-09-23 (MySQL 8.4.11 y Redis 7.4.11, con `mysql:8` en el 3306) sigue siendo
+valida como historico; lo que cambio despues fue el puerto y las credenciales
+para poder correr MySQL y MariaDB a la vez.
 
 ### 4.1 Regression KES-15 — ERR de sentencias posteriores en batch multi-set
 
