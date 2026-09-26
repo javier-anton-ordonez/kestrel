@@ -2,6 +2,19 @@
 
 Record of changes to AGENTS.md, `.opencode/agents/*` and harness config. Maintained by the `meta` agent.
 
+## 2026-09-26 — v7: narrow `rm` carve-out for agent scratch/probe files (escalated by pm)
+
+- **Escalated by the pm** (the documented procedure: a workflow that genuinely needs a denied command is reported to PM/user and `meta` adds a precise carve-out after the corresponding deny). **Why**: in the previous session **two** agents (`tester` and `desarrollador`) each created a throwaway probe file inside the worktree and then could not remove it, because the v5 deny list blocks `rm`. Both were correctly forbidden from working around it, so the files stayed untracked and the `desarrollador` additionally had to ask the human to run `rm` by hand. Verified leftover at audit time: `?? src-tauri/tests/qa_live_engine_facts.rs` (single untracked probe).
+- **`opencode.json`** — three rules appended to the `permissions` array, immediately after the `rm *` / `rmdir *` / `unlink *` denies so last-match-wins makes them win:
+  - `{ "action": "shell", "resource": "rm src-tauri/tests/qa_*", "effect": "allow" }`
+  - `{ "action": "shell", "resource": "rm src-tauri/tests/zz_*", "effect": "allow" }`
+  - `{ "action": "shell", "resource": "rm /tmp/opencode/*", "effect": "allow" }`
+- **Scope deliberately minimal**: no `rm -rf`, no general `rm` allow, and the privilege/ownership/disk/power/package/git/docker denies and all `ask` rules are untouched — the diff is exactly **+3 lines, 0 deletions, 0 modifications**. `rmdir`, `unlink`, `mv`, `mvdir`, `dd` and the flag variants `rm -f` / `rm -rf` remain denied (an agent using a flag still hits the deny and must escalate), which is why the AGENTS.md bullet states "no flags".
+- **Pattern syntax** taken from the v2 matching rules, re-verified live against https://opencode.ai/v2/docs/permissions: whole-value wildcards where `*` = zero-or-more characters (including `/`) and `?` = exactly one; last match wins; a pattern ending in ` *` also matches the bare command. Matches the convention of the existing carve-outs (`chmod +x *`, `git clean -n*`).
+- **Verified empirically, not just by reading** (same long-running session, service up 52 min): before the edit `rm /tmp/opencode/<probe>` was rejected with `permission.rejected`; after the edit the identical command string executed. So **no service/session restart is needed for a `shell` permission change** — it takes effect in the already-running session. Also re-confirmed post-edit that the denies did not regress: `rm /tmp/<file>` (outside scope), `rm -f …` and `rmdir /tmp/opencode` were all still rejected.
+- **AGENTS.md**: the escalation bullet previously advertised `rm -rf /tmp/opencode/*` as a hypothetical carve-out, which would now mislead agents (that exact string stays denied). Replaced with a bullet documenting the three real carve-outs, the `qa_*`/`zz_*` naming convention that makes a scratch file self-cleanable, and the fact that flag variants still require escalation.
+- **Not touched**: `backlog.json`, `docs/`, production code, `src-tauri/tests/**` (the leftover `qa_live_engine_facts.rs` is still there — this change only unblocks its deletion, it does not delete it), and every agent prompt (no role needed new rules: `opencode.json` permissions are project-wide and agent rules are appended *after* them, so no agent-level rule could shadow or re-deny these).
+
 ## 2026-09-26 — v6: code style — comments (requested by user)
 
 - **Requested by user** ("los comentarios solo son necesarios para codigo mal escrito; si el codigo esta bien escrito, el codigo lo explica mejor que un comentario"): a general repo rule on comments, with no changes to production code.
