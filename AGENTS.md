@@ -4,6 +4,43 @@
 
 - **English for the harness**: agents and technical harness documentation communicate in English (saves tokens and keeps coherence). The product/domain language may stay in Spanish; only agent communication and harness technical docs are in English.
 
+## Code style — comments
+
+**A comment is only worth writing when the code alone would be misread.** If the code already says it better, the comment is noise the next reader has to read past.
+
+- **Do not restate the code.** `// increment the counter`, `// returns Ok on success`, `// loop over rows` — the next line says it better. Never explain code that is not complicated.
+- **No change narration, ticket banners or decorative rules.** No `// KES-5: ...` headers, no `/* ---- section ---- */` dividers. That style is already pervasive here (28 `KES-N` comments across `src/`, `src-tauri/src/`, `src-tauri/tests/`, plus 6 `// ----` rules in `python.rs`, `config.rs`, `src/lib/types.ts`) and the owner considers it noise: **do not add more, and remove it opportunistically in code you touch.** Ticket traceability belongs in the **commit message** and `backlog.json`, never in the source.
+- **No commented-out code.** Delete it — `git log` remembers it. A parked dead block hides the behaviour that is actually live.
+- **Explain WHY, not WHAT** — only when the reason is not recoverable from the code, the types, the tests or the history: a non-obvious invariant, a deliberate trade-off, a driver/server quirk being worked around, a security constraint.
+- **Needing a comment is a code smell to fix first.** Before commenting hard-to-read code, treat it as a candidate for simplification — rename, extract, split, delete. Only what survives and is *still* non-obvious earns a comment; comments are not a substitute for readable structure.
+
+Comments are also a **delivery** risk, not just noise: a CSS comment placed between `</script>` and the markup rendered as literal text in the UI (hotfix **KES-19**, commit `91fa717`).
+
+**This does not forbid meaningful documentation**, which is expected wherever it carries information the code cannot state about itself:
+
+- ADRs and design notes in `docs/` (`adr-001-stack.md` … `adr-006-virtualized-data-grid.md`).
+- Module-level docs (`//!`) saying what a module owns and pointing to its ADR — e.g. `db/redis.rs`, `db/connector.rs`.
+- `///` doc comments on public items and contracts — e.g. the KES-3 config contract in `config.rs`, or why the `Connector` trait requires `Send` (`db/connector.rs`, rationale in `adr-002-connectors.md`).
+- Security notes where a wrong implementation is a vulnerability (credential handling, path traversal, `SCAN` never `KEYS` because `KEYS` blocks the Redis server).
+
+Good / bad:
+
+```rust
+// Bad: restates the signature, narrates the ticket — which is already in the
+// commit message and backlog.json.
+// KES-5: list keys using SCAN instead of KEYS.
+fn list_keys(conn: &Conn, pattern: &str) -> Result<Vec<String>> { … }
+
+// Good: the reason, plus the cost of getting it wrong.
+fn list_keys(conn: &Conn, pattern: &str) -> Result<Vec<String>> {
+    // SCAN is cursor-based and incremental; KEYS would block the server for the
+    // whole keyspace, so the listing is bounded by MAX_KEYS_LISTED instead.
+    …
+}
+```
+
+`cargo clippy` / `cargo fmt` are the floor, not the ceiling: green tooling does not excuse a comment that adds nothing.
+
 ## Work tracking — backlog.json (in-repo, no external tracker)
 
 All work in this repository is tracked **in the repo** in [`backlog.json`](backlog.json) at the repo root. There is **no external issue tracker** wired in; GitHub Issues will only be adopted if the user later configures a remote.
