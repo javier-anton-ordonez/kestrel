@@ -1,4 +1,4 @@
-// KES-5 grid request state — pure, so it can be unit tested without a browser.
+// Grid request state — pure, so it can be unit tested without a browser.
 //
 // `DataGrid.svelte` owns the scroll/viewport refs; everything that decides
 // *which request is running* and *which controls describe the rows on screen*

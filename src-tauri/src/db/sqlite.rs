@@ -99,7 +99,7 @@ impl Connector for SqliteConnector {
         })
     }
 
-    /// KES-5: count filtered rows, then execute one bounded page. Identifiers
+    /// Count filtered rows, then execute one bounded page. Identifiers
     /// use SQLite's `"..."` escaping; the filter value remains a bind parameter.
     fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
         let (limit, requested_offset) = validate_table_page_request(request)?;

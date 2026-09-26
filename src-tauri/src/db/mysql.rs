@@ -180,7 +180,7 @@ impl Connector for MySqlConnector {
         })
     }
 
-    /// KES-5: count filtered rows, then execute one bounded page. MySQL and
+    /// Count filtered rows, then execute one bounded page. MySQL and
     /// MariaDB use backtick-quoted identifiers; the filter stays parameterized.
     fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
         let (limit, requested_offset) = validate_table_page_request(request)?;

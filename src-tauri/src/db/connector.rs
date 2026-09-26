@@ -5,8 +5,8 @@
 //!
 //! - **Sync by design.** All v1 engines use blocking drivers (`rusqlite`,
 //!   `mysql`, `redis-rs` sync). Tauri commands offload every potentially slow
-//!   operation with `spawn_blocking`; KES-5 adds bounded table pages so a large
-//!   table is never materialized as one in-memory result.
+//!   operation with `spawn_blocking`; `table_page` adds bounded table pages so a
+//!   large table is never materialized as one in-memory result.
 //! - **One trait, per-engine semantics.** `list_objects` means *tables* for SQL
 //!   engines and *keys* for Redis; `execute` is SQL for SQL engines and an
 //!   arbitrary Redis command for Redis. Results are typed (`Cell`,
@@ -340,7 +340,7 @@ pub trait Connector: Send {
     /// Execute a query/command and return typed results.
     fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError>;
 
-    /// Return one bounded, sorted and filtered SQL table/view page — KES-5.
+    /// Return one bounded, sorted and filtered SQL table/view page.
     ///
     /// SQL connectors override this method. Redis inherits a clear unsupported
     /// error because its data browser is a different domain (KES-11).
@@ -351,7 +351,7 @@ pub trait Connector: Send {
         )))
     }
 
-    /// Introspect the database schema — KES-4 (see `docs/adr-004`).
+    /// Introspect the database schema — see `docs/adr-004`.
     ///
     /// SQL engines return the full tree (tables/views → columns, PK, FKs,
     /// indexes). Engines without a schema (Redis) keep this default, which
@@ -577,10 +577,17 @@ fn append_binary_terms(
 /// - **empty** (`SELECT '' AS ""` is legal in SQLite). An empty quoted
 ///   identifier is a syntax error in MySQL/MariaDB, and it references nothing in
 ///   SQLite either;
-/// - **duplicated** in the result metadata. MySQL/MariaDB reject the reference
-///   as ambiguous (`ERROR 1052`, verified live on MariaDB 11.4), and on SQLite
-///   the duplicated positions can only be told apart by the `:1`, `:2` … labels
-///   the engine appends, which are display labels rather than identifiers.
+/// - **duplicated** in the result metadata. MySQL/MariaDB resolve a quoted
+///   reference to it to the *first* match instead of rejecting it as ambiguous
+///   (verified live on MySQL 8.4.11 and MariaDB 11.4.13), so a term for a later
+///   occurrence would compare the first column's bytes; and on SQLite the
+///   duplicated positions can only be told apart by the `:1`, `:2` … labels the
+///   engine appends, which are display labels rather than identifiers.
+///
+/// Skipping a duplicated name is therefore the conservative choice: the page is
+/// correct whether the engine resolves the reference to one occurrence or rejects
+/// it. `tests/data_grid_mysql_ordering_facts.rs` is the canary that reports the
+/// day an engine starts refusing it.
 ///
 /// Everything else is escaped with the engine's own quote doubling and left to
 /// the engine to resolve, which is what keeps a real column named `foo:1` (or

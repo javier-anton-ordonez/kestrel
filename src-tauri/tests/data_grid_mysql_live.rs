@@ -1,4 +1,4 @@
-//! Optional live coverage for the KES-5 table-grid path on MySQL/MariaDB.
+//! Optional live coverage for the table-grid path on MySQL/MariaDB.
 //!
 //! Set `KESTREL_TEST_MYSQL_URL` to run; otherwise the test reports SKIP and
 //! the no-server baseline remains green. See `docs/adr-002-connectors.md` §4 for
