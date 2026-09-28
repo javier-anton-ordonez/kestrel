@@ -1,8 +1,12 @@
 /**
- * Line-icon vocabulary (spec §11: line icons, ~1.5px stroke, 14-16px on
- * screen, `currentColor`, no external assets). Shapes are SVG path data on a
- * 24×24 grid; `LineIcon.svelte` is the only renderer, so every icon in the app
- * shares one stroke spec and no component embeds raw `<svg>` markup.
+ * Shared vocabulary of line icons (spec §11: line icons, ~1.5px stroke, 14-16px
+ * on screen, `currentColor`, no external assets). Shapes are SVG path data on a
+ * 24×24 grid, rendered by `LineIcon.svelte`, so a name asked for by two
+ * components draws the same mark in both.
+ *
+ * This is where new icons go, not a claim about the whole app: the components
+ * that predate it (and the app logo, which is not a line icon) still embed their
+ * own `<svg>`, and moving them over is a separate ticket.
  *
  * Round shapes (dots, rings, the database drum) are arcs in a path instead of
  * `<circle>`/`<ellipse>` so an icon stays a plain list of `d` strings.
