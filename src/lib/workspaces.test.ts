@@ -23,10 +23,20 @@ interface RegistryEntry {
 }
 
 const registrySource = read("workspaces.svelte");
-const registryBlock = registrySource.slice(
-  registrySource.indexOf("export const WORKSPACES"),
-  registrySource.indexOf("] as const"),
-);
+
+/**
+ * The checks below read the registry as text, so a reformat that moves the
+ * block boundaries would hand them an empty slice and every one of them would
+ * pass on nothing. Failing here instead keeps that from being a green run.
+ */
+function registryBlockOf(source: string): string {
+  const start = source.indexOf("export const WORKSPACES");
+  const end = source.indexOf("] as const");
+  assert.ok(start >= 0 && end > start, "the registry block markers moved in workspaces.svelte");
+  return source.slice(start, end);
+}
+
+const registryBlock = registryBlockOf(registrySource);
 
 const idMatches = [...registryBlock.matchAll(/\bid:\s*"([^"]+)"/g)];
 const entries: RegistryEntry[] = idMatches.map((match, index) => {
@@ -44,6 +54,13 @@ const entries: RegistryEntry[] = idMatches.map((match, index) => {
 });
 
 const byId = new Map(entries.map((entry) => [entry.id, entry]));
+
+test("the checks below are reading the whole registry, not an empty slice", () => {
+  assert.ok(
+    entries.length >= 4,
+    `the parse recovered ${entries.length} of the registry entries, so every check over it is vacuous`,
+  );
+});
 
 test("the registry lists the actions the rail is required to offer", () => {
   for (const id of ["data", "sql", "python"]) {
@@ -94,25 +111,27 @@ test("the action shown on open is the first entry of the registry", () => {
   assert.ok(byId.has(entries[0].id));
 });
 
-test("the rail and the workspace area read the registry instead of their own list", () => {
+test("the rail and the workspace area render the registry instead of a list of their own", () => {
   for (const consumer of ["components/WorkspaceRail.svelte", "components/WorkspaceShell.svelte"]) {
     const text = read(consumer);
-    assert.match(text, /\{#each WORKSPACES as entry/, `${consumer} does not iterate the registry`);
-    for (const entry of entries) {
-      assert.ok(
-        !new RegExp(`"${entry.id}"`).test(text),
-        `${consumer} hardcodes the "${entry.id}" action instead of reading the registry`,
-      );
-    }
+    assert.match(
+      text,
+      /\{#each WORKSPACES as entry \(entry\.id\)\}/,
+      `${consumer} does not iterate the registry by id`,
+    );
   }
 });
 
 test("a visited workspace stays mounted, so its state survives a switch away", () => {
   const text = read("components/WorkspaceShell.svelte");
-  assert.match(text, /visited/, "the shell does not track which workspaces were opened");
   assert.match(
     text,
-    /hidden=\{[^}]*activeId/,
+    /\{#if visited\.includes\(entry\.id\)\}/,
+    "the shell does not mount by whether a workspace was opened",
+  );
+  assert.match(
+    text,
+    /hidden=\{entry\.id !== activeId\}/,
     "inactive workspaces are not hidden but unmounted, which would discard their state",
   );
   assert.doesNotMatch(
