@@ -185,7 +185,7 @@ for conn in kestrel.connections():
     flex-shrink: 0;
     padding: 0 12px;
     height: 38px;
-    background: var(--bg-topbar);
+    background: var(--bg-sidebar);
     border-bottom: 1px solid var(--divider);
     user-select: none;
   }
