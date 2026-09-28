@@ -24,7 +24,6 @@
     withControls,
     withFilterInput,
   } from "../gridState";
-  import WindowControls from "./WindowControls.svelte";
   import type { ConnectionEntry, SchemaColumn, SchemaObject, TableCell } from "../types";
 
   const ROW_HEIGHT = 30;
@@ -355,7 +354,6 @@
       <span class:spin={loading}>{@render iconRefresh()}</span>
       {loading ? "Loading…" : "Refresh"}
     </button>
-    <WindowControls />
   </header>
 
   <div class="grid-toolbar">
@@ -575,8 +573,8 @@
   .title-copy h1 {
     margin: 0;
     color: var(--text-primary);
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--font-size-title);
+    font-weight: var(--font-weight-strong);
     line-height: 1.25;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -586,7 +584,7 @@
   .title-copy span {
     color: var(--text-muted);
     font-family: var(--font-code);
-    font-size: 10px;
+    font-size: var(--font-size-body);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -599,7 +597,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    font-size: 10px;
+    font-size: var(--font-size-body);
     white-space: nowrap;
   }
 
@@ -611,7 +609,7 @@
   .refresh-button {
     height: 30px;
     padding: 0 10px;
-    font-size: 11px;
+    font-size: var(--font-size-body);
   }
 
   .refresh-button span {
@@ -649,8 +647,8 @@
     gap: 5px;
     flex-shrink: 0;
     color: var(--text-secondary);
-    font-size: 11px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
   }
 
   .filter-group select,
@@ -661,7 +659,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     font-family: var(--font-ui);
-    font-size: 11px;
+    font-size: var(--font-size-body);
   }
 
   .filter-group select {
@@ -694,7 +692,7 @@
     background: transparent;
     border: 0;
     border-radius: var(--radius-sm);
-    font-size: 10px;
+    font-size: var(--font-size-body);
     cursor: pointer;
   }
 
@@ -708,7 +706,7 @@
     margin-left: auto;
     color: var(--text-disabled);
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-body);
     white-space: nowrap;
     user-select: none;
   }
@@ -724,13 +722,13 @@
     background: rgba(227, 75, 82, 0.08);
     border: 1px solid rgba(227, 75, 82, 0.28);
     border-radius: var(--radius-md);
-    font-size: 11px;
+    font-size: var(--font-size-body);
   }
 
   .grid-error .btn {
     height: 26px;
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--font-size-body);
   }
 
   .grid-frame {
@@ -784,7 +782,7 @@
     background: #18191d;
     border-right-color: var(--border-strong);
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-body);
     user-select: none;
   }
 
@@ -799,8 +797,8 @@
     color: var(--text-secondary);
     background: transparent;
     border: 0;
-    font-size: 10px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     text-align: left;
     cursor: pointer;
     user-select: none;
@@ -820,8 +818,8 @@
     flex-shrink: 0;
     color: var(--text-disabled);
     font-family: var(--font-code);
-    font-size: 8px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
   }
 
   .pk-glyph {
@@ -831,7 +829,7 @@
     background: rgba(217, 164, 65, 0.1);
     border-radius: 3px;
     font-family: var(--font-code);
-    font-size: 7px;
+    font-size: var(--font-size-body);
     line-height: 1.2;
   }
 
@@ -847,7 +845,7 @@
     flex-shrink: 0;
     color: var(--text-disabled);
     font-family: var(--font-code);
-    font-size: 10px;
+    font-size: var(--font-size-body);
   }
 
   .header-cell--active .sort-glyph {
@@ -886,7 +884,7 @@
     background: inherit;
     border-right: 1px solid var(--border-strong);
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-body);
     user-select: none;
   }
 
@@ -899,7 +897,7 @@
     color: var(--text-secondary);
     border-right: 1px solid var(--divider);
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     line-height: 1;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -930,7 +928,7 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
-    font-size: 10px;
+    font-size: var(--font-size-body);
     pointer-events: none;
   }
 
@@ -940,7 +938,7 @@
     display: grid;
     place-items: center;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--font-size-body);
     pointer-events: none;
   }
 
@@ -954,7 +952,7 @@
     color: var(--text-muted);
     background: var(--bg-sidebar);
     border-top: 1px solid var(--divider);
-    font-size: 10px;
+    font-size: var(--font-size-body);
   }
 
   .row-range {

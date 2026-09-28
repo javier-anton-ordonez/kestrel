@@ -1,16 +1,16 @@
 <script lang="ts">
-  // KES-4: workspace view for a saved connection — schema explorer.
-  // Left sidebar (#151619, ~300px, per spec §"Vista de base de datos") with a
-  // Tables tree (expandable rows → columns) + right details panel showing
-  // columns / PK / FKs / indexes of the selected object. Manual refresh
-  // re-invokes the backend `get_schema`. Redis (KES-11) shows a placeholder
-  // without touching the backend. The KES-5 data grid is opened from the
-  // selected object; the SQL editor remains KES-7.
+  // Schema explorer: left Tables tree (expandable rows → columns) + right
+  // details panel with columns / PK / FKs / indexes of the selected object.
+  // Manual refresh re-invokes the backend `get_schema`; Redis shows a
+  // placeholder without touching the backend, since the Redis browser has its
+  // own workspace.
+  //
+  // It is the interim body of the Data workspace, which the Data workspace
+  // redesign replaces; it therefore brings no window chrome — the shell owns
+  // the topbar and the rail.
   import { onMount } from "svelte";
   import { describeInvokeError, getSchema } from "../api";
   import DataGrid from "./DataGrid.svelte";
-  import WindowControls from "./WindowControls.svelte";
-  import { ENGINE_LABELS } from "../types";
   import type {
     ConnectionEntry,
     SchemaColumn,
@@ -18,13 +18,7 @@
     SchemaTree,
   } from "../types";
 
-  let {
-    connection,
-    onClose,
-  }: {
-    connection: ConnectionEntry;
-    onClose: () => void;
-  } = $props();
+  let { connection }: { connection: ConnectionEntry } = $props();
 
   let tree = $state<SchemaTree | null>(null);
   let loading = $state(false);
@@ -35,14 +29,13 @@
   let dataTable = $state<SchemaObject | null>(null);
 
   const isRedis = $derived(connection.engine === "redis");
-  const engineLabel = $derived(ENGINE_LABELS[connection.engine] ?? connection.engine);
 
   const selectedObject = $derived(
     tree?.objects.find((o) => o.name === selected) ?? null,
   );
 
   async function load() {
-    if (isRedis) return; // KES-11 owns the Redis browser.
+    if (isRedis) return;
     loading = true;
     error = null;
     try {
@@ -58,11 +51,6 @@
   }
 
   onMount(load);
-
-  /** Manual refresh (KES-4 acceptance #3): re-runs load() on demand. */
-  function refresh() {
-    load();
-  }
 
   function toggleObject(obj: SchemaObject) {
     expanded[obj.name] = !expanded[obj.name];
@@ -99,17 +87,7 @@
   }
 </script>
 
-  
-
-  {#snippet iconBack()}
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M19 12H5" />
-      <path d="m11 6-6 6 6 6" />
-    </svg>
-  {/snippet}
-
-  {#snippet iconRefresh()}
+{#snippet iconRefresh()}
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -161,33 +139,14 @@
   <DataGrid connection={connection} table={dataTable} onBack={closeData} />
 {:else}
   <div class="workspace">
-  <header class="ws-topbar" data-tauri-drag-region="deep">
-    <button class="icon-btn" type="button" title="Back to connections"
-      aria-label="Back to connections" onclick={onClose}>
-      {@render iconBack()}
-    </button>
-    <span class="ws-title">{connection.name}</span>
-    <span class="ws-meta">{engineLabel} • {connection.path?.trim() || connection.host?.trim() || connection.database?.trim() || "-"}</span>
-    <span class="ws-spacer"></span>
-    {#if !isRedis}
-      <button class="btn btn-ghost" type="button" onclick={refresh} disabled={loading}>
-        <span class="btn-icon">{@render iconRefresh()}</span>
-        {loading ? "Refreshing…" : "Refresh"}
-      </button>
-    {/if}
-    <!-- KES-16: custom min/max/close cluster (last → flush right; buttons are
-         excluded from the deep drag region above by Tauri's drag.js) -->
-    <WindowControls />
-  </header>
-
   <div class="ws-body">
     <aside class="sidebar">
       <div class="sidebar-head">
         <span class="sidebar-title">Tables</span>
         {#if !isRedis}
-          <button class="icon-btn-sm" type="button" title="Refresh schema"
-            aria-label="Refresh schema" onclick={refresh} disabled={loading}>
-            {@render iconRefresh()}
+          <button class="btn btn-ghost refresh-button" type="button" onclick={load} disabled={loading}>
+            <span class="btn-icon">{@render iconRefresh()}</span>
+            {loading ? "Refreshing…" : "Refresh"}
           </button>
         {/if}
       </div>
@@ -202,7 +161,7 @@
       {:else if error && !tree}
         <div class="sidebar-note sidebar-note--error" role="alert">
           <p class="note-error-text">{error}</p>
-          <button class="btn btn-ghost" type="button" onclick={refresh}>Retry</button>
+          <button class="btn btn-ghost" type="button" onclick={load}>Retry</button>
         </div>
       {:else if tree && tree.objects.length === 0}
         <p class="sidebar-note">No tables or views.</p>
@@ -284,7 +243,7 @@
       {:else if error && !tree}
         <div class="details-empty" role="alert">
           <p class="empty-copy empty-copy--error">{error}</p>
-          <button class="btn btn-ghost" type="button" onclick={refresh}>Retry</button>
+          <button class="btn btn-ghost" type="button" onclick={load}>Retry</button>
         </div>
       {:else if !selectedObject}
         <div class="details-empty">
@@ -407,48 +366,11 @@
   .workspace {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    flex: 1;
+    min-height: 0;
     background: var(--bg);
   }
 
-  /* --- top bar (spec: same dark style, thin dividers, compact controls) --- */
-  .ws-topbar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-shrink: 0;
-    height: 40px;
-    padding: 0 12px;
-    background: var(--bg-topbar);
-    border-bottom: 1px solid var(--divider);
-  }
-
-  .ws-title {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-primary);
-    white-space: nowrap;
-  }
-
-  .ws-meta {
-    font-family: var(--font-code);
-    font-size: 11px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .ws-spacer {
-    flex: 1;
-  }
-
-  .btn-icon {
-    display: grid;
-    place-items: center;
-  }
-
-  /* --- body: sidebar + details --- */
   .ws-body {
     display: flex;
     flex: 1;
@@ -475,12 +397,23 @@
   }
 
   .sidebar-title {
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--text-muted);
     user-select: none;
+  }
+
+  .refresh-button {
+    height: 24px;
+    padding: 0 8px;
+    font-size: var(--font-size-body);
+  }
+
+  .btn-icon {
+    display: grid;
+    place-items: center;
   }
 
   .sidebar-note {
@@ -489,7 +422,7 @@
     gap: 8px;
     margin: 4px 6px;
     padding: 10px 12px;
-    font-size: 12px;
+    font-size: var(--font-size-body);
     line-height: 1.5;
     color: var(--text-secondary);
     background: var(--surface);
@@ -512,7 +445,7 @@
 
   .note-error-text {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-body);
     overflow-wrap: anywhere;
   }
 
@@ -574,8 +507,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
   }
 
   .tree-children {
@@ -618,7 +551,7 @@
 
   .col-glyph-type {
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
   }
 
@@ -626,13 +559,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--font-size-body);
   }
 
   .col-type {
     margin-left: auto;
     font-family: var(--font-code);
-    font-size: 10px;
+    font-size: var(--font-size-body);
     color: var(--text-disabled);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -672,8 +605,8 @@
 
   .details-title {
     margin: 0;
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--font-size-title);
+    font-weight: var(--font-weight-strong);
     color: var(--text-primary);
     overflow-wrap: anywhere;
   }
@@ -685,15 +618,15 @@
     background: rgba(37, 201, 138, 0.1);
     border: 1px solid rgba(37, 201, 138, 0.28);
     color: var(--green);
-    font-size: 10px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     letter-spacing: 0.05em;
     user-select: none;
   }
 
   .details-db {
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -706,7 +639,7 @@
     flex-shrink: 0;
     margin-left: auto;
     padding: 0 10px;
-    font-size: 11px;
+    font-size: var(--font-size-body);
   }
 
   /* --- detail sections --- */
@@ -720,8 +653,8 @@
     align-items: center;
     gap: 8px;
     margin: 0 0 8px;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     color: var(--text-primary);
   }
 
@@ -730,13 +663,13 @@
     border-radius: var(--radius-sm);
     background: var(--surface-hover);
     color: var(--text-muted);
-    font-size: 10px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
   }
 
   .detail-none {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-body);
     color: var(--text-disabled);
   }
 
@@ -747,7 +680,7 @@
     gap: 12px;
     align-items: center;
     padding: 6px 10px;
-    font-size: 12px;
+    font-size: var(--font-size-body);
   }
   .columns-grid--head {
     background: var(--surface);
@@ -769,8 +702,8 @@
   }
 
   .colh {
-    font-size: 11px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
     color: var(--text-muted);
     user-select: none;
   }
@@ -794,14 +727,14 @@
   }
   .cell-type {
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .cell-null {
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
   }
   .cell-null--yes {
@@ -824,7 +757,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-primary);
   }
   .chip-key {
@@ -849,7 +782,7 @@
     padding: 6px 10px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    font-size: 12px;
+    font-size: var(--font-size-body);
     color: var(--text-secondary);
   }
   .fk-row + .fk-row,
@@ -858,7 +791,7 @@
   }
 
   .fk-name {
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
   }
   .fk-sep {
@@ -866,7 +799,7 @@
   }
   .fk-code {
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-primary);
   }
   .fk-arrow {
@@ -882,12 +815,12 @@
     background: rgba(40, 104, 246, 0.12);
     border: 1px solid rgba(40, 104, 246, 0.3);
     color: var(--accent);
-    font-size: 10px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
   }
   .idx-cols {
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
   }
 
@@ -918,14 +851,14 @@
 
   .empty-title {
     margin: 6px 0 0;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     color: var(--text-primary);
   }
 
   .empty-copy {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-body);
     line-height: 1.5;
     color: var(--text-muted);
   }
