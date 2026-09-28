@@ -326,7 +326,7 @@
 {/snippet}
 
 <div class="data-view">
-  <header class="grid-titlebar" data-tauri-drag-region="deep">
+  <header class="grid-titlebar">
     <button class="btn btn-ghost back-button" type="button" onclick={onBack}
       aria-label="Back to table details">
       {@render iconBack()}
@@ -533,7 +533,7 @@
     min-height: 54px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--divider);
-    background: var(--bg);
+    background: var(--bg-sidebar);
   }
 
   .back-button {
