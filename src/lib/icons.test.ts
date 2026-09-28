@@ -1,8 +1,9 @@
-// The icon vocabulary is the one place a line icon can be requested by name, so
-// a name that is not in it renders an empty <svg> at runtime instead of failing
-// loudly. Type checking already covers the `satisfies` clause of the workspace
-// registry, but a `name="..."` on a <LineIcon> is only checked where that
-// component is type checked, and an empty icon is invisible in review.
+// A line icon is requested by name from the vocabulary, so a name that is not in
+// it renders an empty <svg> at runtime instead of failing loudly. Type checking
+// already covers the `satisfies` clause of the workspace registry, but a
+// `name="..."` on a <LineIcon> is only checked where that component is type
+// checked, and an empty icon is invisible in review. The scan reads every
+// component under `src/`, so the ones outside `src/lib` are covered too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { LINE_ICONS } from "./icons.ts";
 
-const SRC = fileURLToPath(new URL(".", import.meta.url));
+const SRC = fileURLToPath(new URL("..", import.meta.url));
 
 function svelteFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -21,7 +22,7 @@ function svelteFiles(dir: string): string[] {
 }
 
 const SVELTE_SOURCES = svelteFiles(SRC).map((path) => ({
-  path: path.slice(SRC.length + 1),
+  path: path.slice(SRC.length),
   text: readFileSync(path, "utf8"),
 }));
 
@@ -45,7 +46,7 @@ test("every icon a component asks for exists in the vocabulary", () => {
 });
 
 test("the registry only asks for icons the vocabulary defines", () => {
-  const registry = readFileSync(`${SRC}workspaces.svelte`, "utf8");
+  const registry = readFileSync(`${SRC}lib/workspaces.svelte`, "utf8");
   const unknown = [...registry.matchAll(/\bicon:\s*"([^"]+)"/g)]
     .map((match) => match[1])
     .filter((name) => !(name in LINE_ICONS));
