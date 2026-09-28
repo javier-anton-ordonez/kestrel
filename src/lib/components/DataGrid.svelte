@@ -10,6 +10,7 @@
   // backend did not serve.
   import { onDestroy, onMount, untrack } from "svelte";
   import { describeInvokeError, getTablePage } from "../api";
+  import { rowNumberColumnWidth } from "../gridLayout";
   import {
     applyFilterInput,
     buildPageRequest,
@@ -79,10 +80,11 @@
   // the rows, never a page size that has not been loaded.
   const pageCount = $derived(pageCountFor(page, view.draft.pageSize));
   const bodyHeight = $derived(rows.length * ROW_HEIGHT);
+  const rowNumberWidth = $derived(rowNumberColumnWidth(formatNumber(totalRows)));
   const gridTemplate = $derived(
-    `64px repeat(${Math.max(columns.length, 1)}, minmax(160px, 1fr))`,
+    `${rowNumberWidth}px repeat(${Math.max(columns.length, 1)}, minmax(160px, 1fr))`,
   );
-  const gridMinWidth = $derived(64 + Math.max(columns.length, 1) * 180);
+  const gridMinWidth = $derived(rowNumberWidth + Math.max(columns.length, 1) * 180);
   const firstVisibleNumber = $derived(page && rows.length > 0 ? page.offset + 1 : 0);
   const lastVisibleNumber = $derived(page ? page.offset + rows.length : 0);
 
@@ -879,7 +881,9 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    min-width: 0;
     padding: 0 8px;
+    overflow: hidden;
     color: var(--text-disabled);
     background: inherit;
     border-right: 1px solid var(--border-strong);
