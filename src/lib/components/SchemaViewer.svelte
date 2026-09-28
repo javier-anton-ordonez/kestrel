@@ -138,243 +138,234 @@
 {#if dataView && dataTable}
   <DataGrid connection={connection} table={dataTable} onBack={closeData} />
 {:else}
-  <div class="workspace">
-  <div class="ws-body">
-    <aside class="sidebar">
-      <div class="sidebar-head">
-        <span class="sidebar-title">Tables</span>
-        {#if !isRedis}
-          <button class="btn btn-ghost refresh-button" type="button" onclick={load} disabled={loading}>
-            <span class="btn-icon">{@render iconRefresh()}</span>
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
-        {/if}
+<div class="ws-body">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <span class="sidebar-title">Tables</span>
+      {#if !isRedis}
+        <button class="btn btn-ghost refresh-button" type="button" onclick={load} disabled={loading}>
+          <span class="btn-icon">{@render iconRefresh()}</span>
+          {loading ? "Refreshing…" : "Refresh"}
+        </button>
+      {/if}
+    </div>
+
+    {#if isRedis}
+      <div class="sidebar-note">
+        <span class="note-icon">{@render iconCylinder()}</span>
+        <span>La vista de Redis (keys, tipos, TTL) se gestiona en KES-11.</span>
       </div>
-
-      {#if isRedis}
-        <div class="sidebar-note">
-          <span class="note-icon">{@render iconCylinder()}</span>
-          <span>La vista de Redis (keys, tipos, TTL) se gestiona en KES-11.</span>
-        </div>
-      {:else if loading && !tree}
-        <p class="sidebar-note"><span class="spinner" aria-hidden="true"></span>Loading schema…</p>
-      {:else if error && !tree}
-        <div class="sidebar-note sidebar-note--error" role="alert">
-          <p class="note-error-text">{error}</p>
-          <button class="btn btn-ghost" type="button" onclick={load}>Retry</button>
-        </div>
-      {:else if tree && tree.objects.length === 0}
-        <p class="sidebar-note">No tables or views.</p>
-      {:else if tree}
-        <ul class="tree" role="tree" aria-label="Schema objects">
-          {#each tree.objects as obj (obj.name)}
-            <li role="treeitem" aria-expanded={expanded[obj.name] === true}
-                aria-selected={selected === obj.name}>
-              <div
-                class="tree-row"
-                class:tree-row--selected={selected === obj.name}
-                role="button"
-                tabindex="0"
-                onclick={() => toggleObject(obj)}
-                onkeydown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    toggleObject(obj);
-                  }
-                }}
-              >
-                <span class="row-chevron" class:row-chevron--open={expanded[obj.name] === true}>
-                  {@render iconChevron()}
-                </span>
-                <span class={"obj-icon " + (obj.kind === "view" ? "obj-icon--view" : "")}>
-                  {#if obj.kind === "view"}{@render iconView()}{:else}{@render iconTable()}{/if}
-                </span>
-                <span class="obj-name">{obj.name}</span>
-              </div>
-              {#if expanded[obj.name] === true}
-                <ul class="tree-children" role="group">
-                  {#each obj.columns as col (col.name)}
-                    <li
-                      role="treeitem"
-                      class="tree-col"
-                      class:tree-col--active={selected === obj.name}
-                      aria-selected={selected === obj.name}
-                      onclick={() => selectObject(obj.name)}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          selectObject(obj.name);
-                        }
-                      }}
-                    >
-                      <span class="col-glyph">
-                        {#if obj.primaryKey.includes(col.name)}
-                          <span class="col-glyph-key">{@render iconKey()}</span>
-                        {:else}
-                          <span class="col-glyph-type">{typeGlyph(col)}</span>
-                        {/if}
-                      </span>
-                      <span class="col-name">{col.name}</span>
-                      <span class="col-type">{col.dataType}</span>
-                    </li>
-                  {/each}
-                </ul>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </aside>
-
-    <main class="details">
-      {#if isRedis}
-        <div class="details-empty">
-          <span class="empty-icon">{@render iconCylinder()}</span>
-          <h2 class="empty-title">Vista Redis</h2>
-          <p class="empty-copy">
-            El navegador especial de Redis (scaneo de keys, tipos, TTL) se
-            implementa en KES-11.
-          </p>
-        </div>
-      {:else if loading && !tree}
-        <div class="details-empty">
-          <p class="empty-copy"><span class="spinner" aria-hidden="true"></span>Loading schema…</p>
-        </div>
-      {:else if error && !tree}
-        <div class="details-empty" role="alert">
-          <p class="empty-copy empty-copy--error">{error}</p>
-          <button class="btn btn-ghost" type="button" onclick={load}>Retry</button>
-        </div>
-      {:else if !selectedObject}
-        <div class="details-empty">
-          <p class="empty-title">No selection</p>
-          <p class="empty-copy">Select a table or view on the left to inspect it.</p>
-        </div>
-      {:else}
-        {@const obj = selectedObject}
-        <header class="details-head">
-          <span class={"details-icon " + (obj.kind === "view" ? "details-icon--view" : "")}>
-            {#if obj.kind === "view"}{@render iconView()}{:else}{@render iconTable()}{/if}
-          </span>
-          <h1 class="details-title">{obj.name}</h1>
-          <span class="kind-badge">{obj.kind === "view" ? "VIEW" : "TABLE"}</span>
-          {#if tree}
-            <span class="details-db">{tree.database}</span>
-          {/if}
-          <button class="btn btn-primary open-data-button" type="button" onclick={openData}>
-            Open data
-          </button>
-        </header>
-
-        <section class="detail-section">
-          <h3 class="detail-heading">
-            Columns
-            <span class="detail-count">{obj.columns.length}</span>
-          </h3>
-          <div class="columns-grid columns-grid--head" aria-hidden="true">
-            <span class="colh">Name</span>
-            <span class="colh">Type</span>
-            <span class="colh">Nullable</span>
-          </div>
-          {#each obj.columns as col (col.name)}
+    {:else if loading && !tree}
+      <p class="sidebar-note"><span class="spinner" aria-hidden="true"></span>Loading schema…</p>
+    {:else if error && !tree}
+      <div class="sidebar-note sidebar-note--error" role="alert">
+        <p class="note-error-text">{error}</p>
+        <button class="btn btn-ghost" type="button" onclick={load}>Retry</button>
+      </div>
+    {:else if tree && tree.objects.length === 0}
+      <p class="sidebar-note">No tables or views.</p>
+    {:else if tree}
+      <ul class="tree" role="tree" aria-label="Schema objects">
+        {#each tree.objects as obj (obj.name)}
+          <li role="treeitem" aria-expanded={expanded[obj.name] === true}
+              aria-selected={selected === obj.name}>
             <div
-              class="columns-grid columns-grid--row"
-              class:columns-grid--pk={obj.primaryKey.includes(col.name)}
+              class="tree-row"
+              class:tree-row--selected={selected === obj.name}
+              role="button"
+              tabindex="0"
+              onclick={() => toggleObject(obj)}
+              onkeydown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  toggleObject(obj);
+                }
+              }}
             >
-              <span class="cell-name">
-                {#if obj.primaryKey.includes(col.name)}
-                  <span class="cell-key">{@render iconKey()}</span>
+              <span class="row-chevron" class:row-chevron--open={expanded[obj.name] === true}>
+                {@render iconChevron()}
+              </span>
+              <span class={"obj-icon " + (obj.kind === "view" ? "obj-icon--view" : "")}>
+                {#if obj.kind === "view"}{@render iconView()}{:else}{@render iconTable()}{/if}
+              </span>
+              <span class="obj-name">{obj.name}</span>
+            </div>
+            {#if expanded[obj.name] === true}
+              <ul class="tree-children" role="group">
+                {#each obj.columns as col (col.name)}
+                  <li
+                    role="treeitem"
+                    class="tree-col"
+                    class:tree-col--active={selected === obj.name}
+                    aria-selected={selected === obj.name}
+                    onclick={() => selectObject(obj.name)}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        selectObject(obj.name);
+                      }
+                    }}
+                  >
+                    <span class="col-glyph">
+                      {#if obj.primaryKey.includes(col.name)}
+                        <span class="col-glyph-key">{@render iconKey()}</span>
+                      {:else}
+                        <span class="col-glyph-type">{typeGlyph(col)}</span>
+                      {/if}
+                    </span>
+                    <span class="col-name">{col.name}</span>
+                    <span class="col-type">{col.dataType}</span>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </aside>
+
+  <main class="details">
+    {#if isRedis}
+      <div class="details-empty">
+        <span class="empty-icon">{@render iconCylinder()}</span>
+        <h2 class="empty-title">Vista Redis</h2>
+        <p class="empty-copy">
+          El navegador especial de Redis (scaneo de keys, tipos, TTL) se
+          implementa en KES-11.
+        </p>
+      </div>
+    {:else if loading && !tree}
+      <div class="details-empty">
+        <p class="empty-copy"><span class="spinner" aria-hidden="true"></span>Loading schema…</p>
+      </div>
+    {:else if error && !tree}
+      <div class="details-empty" role="alert">
+        <p class="empty-copy empty-copy--error">{error}</p>
+        <button class="btn btn-ghost" type="button" onclick={load}>Retry</button>
+      </div>
+    {:else if !selectedObject}
+      <div class="details-empty">
+        <p class="empty-title">No selection</p>
+        <p class="empty-copy">Select a table or view on the left to inspect it.</p>
+      </div>
+    {:else}
+      {@const obj = selectedObject}
+      <header class="details-head">
+        <span class={"details-icon " + (obj.kind === "view" ? "details-icon--view" : "")}>
+          {#if obj.kind === "view"}{@render iconView()}{:else}{@render iconTable()}{/if}
+        </span>
+        <h1 class="details-title">{obj.name}</h1>
+        <span class="kind-badge">{obj.kind === "view" ? "VIEW" : "TABLE"}</span>
+        {#if tree}
+          <span class="details-db">{tree.database}</span>
+        {/if}
+        <button class="btn btn-primary open-data-button" type="button" onclick={openData}>
+          Open data
+        </button>
+      </header>
+
+      <section class="detail-section">
+        <h3 class="detail-heading">
+          Columns
+          <span class="detail-count">{obj.columns.length}</span>
+        </h3>
+        <div class="columns-grid columns-grid--head" aria-hidden="true">
+          <span class="colh">Name</span>
+          <span class="colh">Type</span>
+          <span class="colh">Nullable</span>
+        </div>
+        {#each obj.columns as col (col.name)}
+          <div
+            class="columns-grid columns-grid--row"
+            class:columns-grid--pk={obj.primaryKey.includes(col.name)}
+          >
+            <span class="cell-name">
+              {#if obj.primaryKey.includes(col.name)}
+                <span class="cell-key">{@render iconKey()}</span>
+              {/if}
+              {col.name}
+            </span>
+            <span class="cell-type">{col.dataType}</span>
+            <span class={"cell-null " + (col.nullable ? "cell-null--yes" : "")}>
+              {col.nullable ? "yes" : "not null"}
+            </span>
+          </div>
+        {/each}
+      </section>
+
+      <section class="detail-section">
+        <h3 class="detail-heading">Primary key</h3>
+        {#if obj.primaryKey.length === 0}
+          <p class="detail-none">None</p>
+        {:else}
+          <div class="detail-list">
+            {#each obj.primaryKey as name (name)}
+              <span class="detail-chip">
+                <span class="chip-key">{@render iconKey()}</span>
+                {name}
+              </span>
+            {/each}
+          </div>
+        {/if}
+      </section>
+
+      <section class="detail-section">
+        <h3 class="detail-heading">
+          Foreign keys
+          <span class="detail-count">{obj.foreignKeys.length}</span>
+        </h3>
+        {#if obj.foreignKeys.length === 0}
+          <p class="detail-none">None</p>
+        {:else}
+          <ul class="fk-list">
+            {#each obj.foreignKeys as fk, i (i)}
+              <li class="fk-row">
+                {#if fk.name}
+                  <span class="fk-name">{fk.name}</span>
+                  <span class="fk-sep">·</span>
                 {/if}
-                {col.name}
-              </span>
-              <span class="cell-type">{col.dataType}</span>
-              <span class={"cell-null " + (col.nullable ? "cell-null--yes" : "")}>
-                {col.nullable ? "yes" : "not null"}
-              </span>
-            </div>
-          {/each}
-        </section>
+                <code class="fk-code">{fk.column}</code>
+                <span class="fk-arrow">→</span>
+                <code class="fk-code">{fk.referencedTable}.{fk.referencedColumn}</code>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
 
-        <section class="detail-section">
-          <h3 class="detail-heading">Primary key</h3>
-          {#if obj.primaryKey.length === 0}
-            <p class="detail-none">None</p>
-          {:else}
-            <div class="detail-list">
-              {#each obj.primaryKey as name (name)}
-                <span class="detail-chip">
-                  <span class="chip-key">{@render iconKey()}</span>
-                  {name}
-                </span>
-              {/each}
-            </div>
-          {/if}
-        </section>
-
-        <section class="detail-section">
-          <h3 class="detail-heading">
-            Foreign keys
-            <span class="detail-count">{obj.foreignKeys.length}</span>
-          </h3>
-          {#if obj.foreignKeys.length === 0}
-            <p class="detail-none">None</p>
-          {:else}
-            <ul class="fk-list">
-              {#each obj.foreignKeys as fk, i (i)}
-                <li class="fk-row">
-                  {#if fk.name}
-                    <span class="fk-name">{fk.name}</span>
-                    <span class="fk-sep">·</span>
-                  {/if}
-                  <code class="fk-code">{fk.column}</code>
-                  <span class="fk-arrow">→</span>
-                  <code class="fk-code">{fk.referencedTable}.{fk.referencedColumn}</code>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </section>
-
-        <section class="detail-section">
-          <h3 class="detail-heading">
-            Indexes
-            <span class="detail-count">{obj.indexes.length}</span>
-          </h3>
-          {#if obj.indexes.length === 0}
-            <p class="detail-none">None</p>
-          {:else}
-            <ul class="idx-list">
-              {#each obj.indexes as index (index.name)}
-                <li class="idx-row">
-                  <code class="fk-code idx-name">{index.name}</code>
-                  {#if index.unique}
-                    <span class="idx-badge">unique</span>
-                  {/if}
-                  <span class="idx-cols">({index.columns.join(", ")})</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </section>
-      {/if}
-    </main>
-  </div>
+      <section class="detail-section">
+        <h3 class="detail-heading">
+          Indexes
+          <span class="detail-count">{obj.indexes.length}</span>
+        </h3>
+        {#if obj.indexes.length === 0}
+          <p class="detail-none">None</p>
+        {:else}
+          <ul class="idx-list">
+            {#each obj.indexes as index (index.name)}
+              <li class="idx-row">
+                <code class="fk-code idx-name">{index.name}</code>
+                {#if index.unique}
+                  <span class="idx-badge">unique</span>
+                {/if}
+                <span class="idx-cols">({index.columns.join(", ")})</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
+  </main>
 </div>
 {/if}
 
 <style>
-  .workspace {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    background: var(--bg);
-  }
-
   .ws-body {
     display: flex;
     flex: 1;
     min-height: 0;
+    background: var(--bg);
   }
 
   .sidebar {
