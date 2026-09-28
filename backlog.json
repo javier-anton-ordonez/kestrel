@@ -127,7 +127,7 @@
         "Errores del motor visibles y claros (PK/FK/NOT NULL/tipo) sin perder el contenido editado",
         "Los cambios se reflejan en el grid refrescando la fila/pagina afectada, sin recargar la app",
         "Valores parametrizados e identificadores con quoting por motor (sin concatenar strings del usuario)",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -146,7 +146,7 @@
         "Resultados en el grid virtualizado de KES-5; multi-set en pestanas separadas",
         "Errores del motor visibles junto al editor, con linea/posicion cuando el backend las provide",
         "El explorador de consultas guardadas (KES-9) se abre desde este workspace",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -160,6 +160,7 @@
       "commit": null,
       "criterios_aceptacion": [
         "Se guarda el historial de queries",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check",
         "Re-ejecutar desde el historial con un clic",
         "Persistencia entre sesiones"
       ]
@@ -180,7 +181,7 @@
         "Abrir una consulta en el editor con un clic y ejecutarla desde ahi",
         "Persistencia local versionada e independiente por conexion (mismo patron que connections.json)",
         "Errores de persistencia visibles; no se pierde el contenido al guardar",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -198,7 +199,7 @@
         "Importar CSV/JSON a una tabla con mapeo de columnas",
         "Feedback de filas importadas/exportadas y de errores, con ruta del fichero",
         "ValoresNULL, comas, comillas y saltos de linea escapados correctamente en CSV",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -214,7 +215,8 @@
         "Listar y buscar keys",
         "Ver y editar valores segun tipo",
         "Ejecutar comandos arbitrarios desde un CLI",
-        "Refrescar la vista"
+        "Refrescar la vista",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -344,7 +346,7 @@
         "Cambiar de conexion re-monta el contexto Python (o bloquea la ejecucion si no hay conexion abierta)",
         "El explorer de archivos .py (KES-9) se abre desde este workspace",
         "ADR actualizado con el contrato del contexto Python por conexion",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -396,7 +398,7 @@
         "La revision cubre al menos SQLite y MySQL/MariaDB, ademas de Redis para las operaciones startup/conexion que apliquen; cualquier limitation de live testing queda documentada explicitamente",
         "Cada optimizacion tiene evidencia de mejora o una justificacion tecnica cuantificada; no se aceptan regresiones de correccion, errores de SQL, seguridad, paginacion, datos perdidos ni memoria no acotada",
         "Se anaden pruebas o benches de regresion de rendimiento ejecutables de forma optativa y se documenta el procedimiento completo en docs/ (incluyendo como reproducir los datos y medir p50/p95)",
-        "La baseline completa queda verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm run build y npm run check:ts"
+        "La baseline completa queda verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm test, npm run build y npm run check:ts"
       ]
     },
     {
@@ -419,7 +421,7 @@
         "El workspace Data provisional sigue explorando el esquema (KES-4) y el workspace Python sigue ejecutando scripts (KES-12) dentro del rail: abrir un workspace no pierde funcionalidad existente",
         "El boton suelto de Python de la topbar de la home ya no esta; Python se abre solo desde su icono del rail",
         "La pasada de tipografia es global: ningun texto funcional (botones, tree, cabeceras de columna, celdas, etiquetas, tooltips) queda por debajo de 12px o con peso < 500, y los tokens de app.css quedan coherentes (un solo lugar que define el tamano de cada rol de texto)",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts, npm run check"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -439,7 +441,7 @@
         "Refresh manual del arbol con estados de carga y de error claros; al cambiar de conexion el arbol y el grid se recargan",
         "Los indices y la nullability de KES-4 siguen accesibles (detalle o tooltip) tras el rediseño",
         "Layout coherente a 1280x800 y 900x600: los tres paneles (rail, arbol, grid) no se solapan y el grid mantiene scroll horizontal con columnas anchas",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -459,7 +461,7 @@
         "Los mismos filtros se aplican al COUNT y a la pagina, y el grid refleja el total filtrado",
         "Tests: unitarios de validacion, integracion con 2 o mas filtros combinados (incluyendo uno de null) y de los limites (maximo de filtros, longitud de valor, operador invalido)",
         "Migrar el filtro unico de texto de KES-5 al primer filtro de la lista sin perder funcionalidad",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     }
   ]
