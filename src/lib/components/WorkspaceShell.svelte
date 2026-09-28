@@ -7,7 +7,7 @@
   import LineIcon from "./LineIcon.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WorkspaceRail from "./WorkspaceRail.svelte";
-  import { COMPACT_WIDTH, railPresentation } from "../workspaceShell";
+  import { COMPACT_WIDTH, railMode } from "../workspaceShell";
   import {
     DEFAULT_WORKSPACE_ID,
     WORKSPACES,
@@ -31,7 +31,8 @@
   let activeId = $state<WorkspaceId>(DEFAULT_WORKSPACE_ID);
   let visited = $state<WorkspaceId[]>([DEFAULT_WORKSPACE_ID]);
 
-  const presentation = $derived(railPresentation(width, railOpen));
+  const mode = $derived(railMode(width, railOpen));
+  const toggleLabel = $derived(mode === "overlay" ? "Hide workspaces" : "Show workspaces");
   const engineLabel = $derived(ENGINE_LABELS[connection.engine] ?? connection.engine);
   const target = $derived(
     connection.path?.trim() || connection.host?.trim() || connection.database?.trim() || "-",
@@ -58,10 +59,21 @@
     railOpen = false;
   }
 
+  function dismissOverlay() {
+    if (mode === "overlay") railOpen = false;
+  }
+
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && presentation.mode === "overlay") {
-      railOpen = false;
-    }
+    if (event.key === "Escape") dismissOverlay();
+  }
+
+  function onFocusOut(event: FocusEvent) {
+    if (mode !== "overlay") return;
+    const rail = (event.target as Element | null)?.closest("#workspace-rail") ?? null;
+    if (rail === null) return;
+    const next = event.relatedTarget as Node | null;
+    if (next !== null && rail.contains(next)) return;
+    railOpen = false;
   }
 </script>
 
@@ -84,14 +96,14 @@
     </div>
 
     <div class="topbar-actions">
-      {#if presentation.toggleVisible}
+      {#if mode !== "docked"}
         <button
           class="icon-btn"
           type="button"
-          title="Show workspaces"
-          aria-label="Show workspaces"
-          aria-expanded={presentation.mode === "overlay"}
-          aria-controls="workspace-rail"
+          title={toggleLabel}
+          aria-label={toggleLabel}
+          aria-expanded={mode === "overlay"}
+          aria-controls={mode === "hidden" ? undefined : "workspace-rail"}
           onclick={() => (railOpen = !railOpen)}
         >
           <LineIcon name="panel" />
@@ -104,15 +116,19 @@
     </div>
   </header>
 
-  <div class="shell-body">
-    {#if presentation.mode !== "hidden"}
-      <WorkspaceRail {activeId} onSelect={select} overlay={presentation.mode === "overlay"} />
+  <div class="shell-body" onfocusout={onFocusOut}>
+    {#if mode !== "hidden"}
+      <WorkspaceRail {activeId} onSelect={select} overlay={mode === "overlay"} />
     {/if}
 
-    <!-- A workspace mounts when it is first selected and stays mounted
-         afterwards, so switching actions neither tears down the one behind it
-         (its state survives) nor runs a workspace nobody asked for. -->
-    <div class="shell-area">
+    <!-- The overlay rail is a sibling of the area, not a parent, so the
+         outside-click handler below can never swallow a click on a rail button. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions — a dismissal backdrop
+         over a layout container, not a control of its own. -->
+    <div class="shell-area" onpointerdown={dismissOverlay}>
+      <!-- A workspace mounts when it is first selected and stays mounted
+           afterwards, so switching actions neither tears down the one behind it
+           (its state survives) nor runs a workspace nobody asked for. -->
       {#each WORKSPACES as entry (entry.id)}
         {#if visited.includes(entry.id)}
           {@const Workspace = entry.component}

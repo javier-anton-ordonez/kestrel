@@ -8,20 +8,13 @@ export const COMPACT_WIDTH = 959;
 
 export type RailMode = "docked" | "hidden" | "overlay";
 
-export interface RailPresentation {
-  mode: RailMode;
-  /**
-   * The topbar toggle is what keeps every action reachable while the rail is
-   * hidden, so it is on exactly when the rail is not docked.
-   */
-  toggleVisible: boolean;
-}
-
-export function railPresentation(width: number, open: boolean): RailPresentation {
-  if (width > COMPACT_WIDTH) {
-    return { mode: "docked", toggleVisible: false };
-  }
-  return open
-    ? { mode: "overlay", toggleVisible: true }
-    : { mode: "hidden", toggleVisible: true };
+/**
+ * How the rail has to be presented at a window width: docked beside the area
+ * when there is room for it, otherwise an overlay the topbar toggle opens and
+ * closes. The toggle is what keeps every action reachable while the rail is
+ * hidden, so the shell renders it on every mode but `docked`.
+ */
+export function railMode(width: number, open: boolean): RailMode {
+  if (width > COMPACT_WIDTH) return "docked";
+  return open ? "overlay" : "hidden";
 }
