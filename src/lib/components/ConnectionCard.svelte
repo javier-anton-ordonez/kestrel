@@ -1,7 +1,7 @@
 <script lang="ts">
-  // KES-3: one saved connection card. Keeps the KES-14 card styling (engine
-  // tile, name, `engine • host` mono line) and adds real-data actions:
-  // quick Test (inline spinner → green ok with version / red error) + Edit/Delete.
+  // One saved connection card: engine tile, name, `engine • host` mono line,
+  // plus the real-data actions — quick Test (inline spinner → green ok with
+  // version / red error) + Open/Edit/Delete.
   import type { ConnectionEntry, ConnectionTestInfo } from "../types";
   import { ENGINE_LABELS, type EngineKind } from "../types";
   import { describeInvokeError, testConnection } from "../api";
@@ -15,7 +15,7 @@
     connection: ConnectionEntry;
     onEdit: (conn: ConnectionEntry) => void;
     onDelete: (conn: ConnectionEntry) => void;
-    /** KES-4: open the schema workspace for this connection. */
+    /** Open the workspace for this connection. */
     onOpen: (conn: ConnectionEntry) => void;
   } = $props();
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // KES-3: create/edit connection form (modal content). Fields depend on the
+  // Create/edit connection form (modal content). Fields depend on the
   // selected engine (CONTRACT):
   //   sqlite      → name + path
   //   mysql/maria → name + host/port/username/password/database
@@ -301,8 +301,8 @@
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
     cursor: pointer;
     transition:
       background-color var(--transition),
@@ -334,13 +334,13 @@
 
   .field-hint {
     margin: -6px 0 0;
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
   }
 
   .form-error {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-body);
     color: var(--error);
   }
 

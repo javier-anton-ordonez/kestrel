@@ -1,6 +1,6 @@
 <script lang="ts">
-  // KES-3: destructive-action confirm (spec §18 — red only on the warning
-  // icon, the warning text and the destructive button).
+  // Destructive-action confirm (spec §18 — red only on the warning icon, the
+  // warning text and the destructive button).
   import Modal from "./Modal.svelte";
   import type { ConnectionEntry } from "../types";
 
@@ -45,17 +45,17 @@
   }
   .confirm-text {
     margin: 0 0 20px;
-    font-size: 13px;
+    font-size: var(--font-size-body);
     line-height: 1.5;
     color: var(--text-secondary);
   }
   .confirm-error {
     margin: 0 0 16px;
-    font-size: 12px;
+    font-size: var(--font-size-body);
     color: var(--error);
   }
   .confirm-name {
-    font-weight: 600;
+    font-weight: var(--font-weight-strong);
     color: var(--text-primary);
   }
   .confirm-footer {
