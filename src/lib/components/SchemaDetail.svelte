@@ -6,7 +6,14 @@
   import { columnKey, typeGlyph } from "../schemaTree";
   import type { SchemaColumn, SchemaObject } from "../types";
 
-  let { object }: { object: SchemaObject } = $props();
+  let {
+    object,
+    database = null,
+  }: {
+    object: SchemaObject;
+    /** Database (file path on SQLite) the schema was read from. */
+    database?: string | null;
+  } = $props();
 
   function nullabilityOf(column: SchemaColumn): string {
     return column.nullable ? "nullable" : "not null";
@@ -18,6 +25,10 @@
     {object.name}
     <span class="kind-badge">{object.kind === "view" ? "VIEW" : "TABLE"}</span>
   </h2>
+
+  {#if database}
+    <p class="detail-database">{database}</p>
+  {/if}
 
   <div class="detail-group">
     <h3 class="group-title">
@@ -80,6 +91,10 @@
       <ul class="item-list">
         {#each object.foreignKeys as fk, index (index)}
           <li class="item">
+            {#if fk.name}
+              <span class="item-fk-name">{fk.name}</span>
+              <span class="item-sep" aria-hidden="true">·</span>
+            {/if}
             <span class="item-column">{fk.column}</span>
             <span class="item-arrow" aria-hidden="true">→</span>
             <span class="item-target">{fk.referencedTable}.{fk.referencedColumn}</span>
@@ -130,6 +145,14 @@
     color: var(--text-primary);
     font-size: var(--font-size-body);
     font-weight: var(--font-weight-strong);
+    overflow-wrap: anywhere;
+  }
+
+  .detail-database {
+    margin: 0 0 8px;
+    color: var(--text-muted);
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
     overflow-wrap: anywhere;
   }
 
@@ -273,6 +296,19 @@
     font-family: var(--font-code);
     font-size: var(--font-size-body);
     overflow-wrap: anywhere;
+  }
+
+  .item-fk-name {
+    min-width: 0;
+    color: var(--text-muted);
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
+    overflow-wrap: anywhere;
+  }
+
+  .item-sep {
+    flex-shrink: 0;
+    color: var(--text-disabled);
   }
 
   .item-arrow {

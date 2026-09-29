@@ -273,8 +273,8 @@
     {/if}
   </div>
 
-  {#if selectedObject !== null}
-    <SchemaDetail object={selectedObject} />
+  {#if tree !== null && selectedObject !== null}
+    <SchemaDetail object={selectedObject} database={tree.database} />
   {/if}
 </aside>
 
