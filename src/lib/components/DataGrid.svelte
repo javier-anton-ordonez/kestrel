@@ -8,15 +8,24 @@
   // the control set that produced the rows on screen, and a failed request
   // rolls the draft back, so no control or footer ever advertises a request the
   // backend did not serve.
-  import { onDestroy, onMount, untrack } from "svelte";
+  //
+  // The object tree beside it drives this grid from the outside: it asks for a
+  // table, an order and a filter column through the `*Request` props, and reads
+  // back the order the rows are really in through `onSortApplied`, so the tree
+  // never claims a column is sorted when a failed request rolled it back.
+  import { onDestroy, tick, untrack } from "svelte";
   import { describeInvokeError, getTablePage } from "../api";
   import { rowNumberColumnWidth } from "../gridLayout";
   import {
+    appliedSort,
     applyFilterInput,
+    applyFilterRequest,
+    applySortRequest,
     buildPageRequest,
     clearFilterInput,
     createGridState,
     hasFilterText,
+    openTable,
     pageCountFor,
     pageNumberFor,
     requestFailed,
@@ -24,8 +33,17 @@
     requestSucceeded,
     withControls,
     withFilterInput,
+    withSort,
+    type GridFilterRequest,
+    type GridSortRequest,
   } from "../gridState";
-  import type { ConnectionEntry, SchemaColumn, SchemaObject, TableCell } from "../types";
+  import { NO_SORT, nextSort, typeGlyph as typeGlyphOf } from "../schemaTree";
+  import type {
+    ConnectionEntry,
+    SchemaObject,
+    TableCell,
+    TableSort,
+  } from "../types";
 
   const ROW_HEIGHT = 30;
   const HEADER_HEIGHT = 34;
@@ -35,22 +53,28 @@
   let {
     connection,
     table,
-    onBack,
+    sortRequest = null,
+    filterRequest = null,
+    onSortApplied,
+    onFilterColumnApplied,
   }: {
     connection: ConnectionEntry;
     table: SchemaObject;
-    onBack: () => void;
+    /** Order the object tree asks for; `null` asks for none. */
+    sortRequest?: GridSortRequest | null;
+    /** Column the object tree points the filter at, with an empty box. */
+    filterRequest?: GridFilterRequest | null;
+    /** The order the rows on screen are in, for the tree to mark. */
+    onSortApplied?: (sort: TableSort | null) => void;
+    /** The column the filter box is set to, for the tree to mark. */
+    onFilterColumnApplied?: (column: string) => void;
   } = $props();
 
-  // `table` is fixed for the lifetime of this component: the schema viewer
-  // unmounts the grid when the data view closes, so the initial controls are
-  // seeded once, from the initial columns.
-  let view = $state(
-    createGridState(untrack(() => table.columns.map((column) => column.name))),
-  );
+  let view = $state(createGridState());
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewport = $state<HTMLDivElement | null>(null);
+  let filterBox = $state<HTMLInputElement | null>(null);
 
   let requestVersion = 0;
   let destroyed = false;
@@ -113,14 +137,64 @@
     }),
   );
 
-  onMount(() => {
-    void load(1);
-  });
-
   onDestroy(() => {
     destroyed = true;
     requestVersion += 1;
     cancelFilterTimer();
+  });
+
+  // Selecting another table in the tree keeps the grid mounted, so the state it
+  // holds (page size, the order, the filter) survives the switch: only what the
+  // new table cannot show is dropped, and its first page is requested. Keyed by
+  // connection and table, so a tree refresh that hands over an equal table is
+  // not a second load, while a switch of connection always is.
+  let loadedKey: string | null = null;
+
+  $effect(() => {
+    const key = `${connection.id}/${table.name}`;
+    untrack(() => {
+      if (key === loadedKey) return;
+      loadedKey = key;
+      view = openTable(
+        view,
+        table.name,
+        table.columns.map((column) => column.name),
+        sortRequest,
+        filterRequest,
+      );
+      void load(1);
+    });
+  });
+
+  // The tree's order click. A request naming another table is ignored, so a
+  // click on a table the user has already left cannot reorder the one shown.
+  $effect(() => {
+    const request = sortRequest;
+    const name = table.name;
+    untrack(() => {
+      if (request === null || request.table !== name) return;
+      const next = applySortRequest(view, request);
+      if (next === view) return;
+      view = next;
+      void load(1);
+    });
+  });
+
+  // The tree's filter icon: select the column, empty the box, hand it over
+  // focused — the request says which column, the user types the value.
+  $effect(() => {
+    const request = filterRequest;
+    const name = table.name;
+    untrack(() => {
+      if (request === null || request.table !== name) return;
+      cancelFilterTimer();
+      const next = applyFilterRequest(view, request);
+      if (next !== view) {
+        view = next;
+        void load(1);
+      }
+      void tick().then(() => filterBox?.focus());
+    });
   });
 
   async function load(targetPage: number = loadedPage) {
@@ -148,22 +222,20 @@
       // produced them.
       view = requestFailed(view, describeInvokeError(err));
     }
+    // Reported from `applied`, after any rollback, so the tree marks the column
+    // the rows on screen are really ordered by and filtered by.
+    onSortApplied?.(appliedSort(view));
+    onFilterColumnApplied?.(view.applied?.filterColumn ?? view.draft.filterColumn);
   }
 
   function sortBy(column: string) {
-    if (sortColumn !== column) {
-      view = withControls(view, { sortColumn: column, sortAscending: true });
-    } else if (sortAscending) {
-      view = withControls(view, { sortAscending: false });
-    } else {
-      view = withControls(view, { sortColumn: null });
-    }
+    view = withSort(view, nextSort({ column: sortColumn, ascending: sortAscending }, column));
     void load(1);
   }
 
   function clearSort() {
     if (sortColumn === null) return;
-    view = withControls(view, { sortColumn: null });
+    view = withSort(view, NO_SORT);
     void load(1);
   }
 
@@ -233,15 +305,9 @@
     scrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
   }
 
-  function columnMeta(name: string): SchemaColumn | undefined {
-    return table.columns.find((column) => column.name === name);
-  }
-
   function typeGlyph(name: string): string {
-    const type = columnMeta(name)?.dataType.toLowerCase() ?? "";
-    if (/int|num|dec|real|float/.test(type)) return "123";
-    if (/char|text|str|clob/.test(type)) return "A";
-    return "#";
+    const type = table.columns.find((column) => column.name === name)?.dataType ?? "";
+    return typeGlyphOf(type);
   }
 
   function isPrimaryKey(name: string): boolean {
@@ -282,14 +348,6 @@
   }
 </script>
 
-{#snippet iconBack()}
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M19 12H5" />
-    <path d="m11 6-6 6 6 6" />
-  </svg>
-{/snippet}
-
 {#snippet iconRefresh()}
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -329,11 +387,6 @@
 
 <div class="data-view">
   <header class="grid-titlebar">
-    <button class="btn btn-ghost back-button" type="button" onclick={onBack}
-      aria-label="Back to table details">
-      {@render iconBack()}
-      Schema
-    </button>
     <span class:view-badge={table.kind === "view"} class="table-badge" aria-hidden="true">
       {@render iconTable()}
     </span>
@@ -370,6 +423,7 @@
       <input
         class="filter-input"
         type="search"
+        bind:this={filterBox}
         value={filterInput}
         oninput={filterTyped}
         onkeydown={(event) => {
@@ -536,11 +590,6 @@
     padding: 8px 12px;
     border-bottom: 1px solid var(--divider);
     background: var(--bg-sidebar);
-  }
-
-  .back-button {
-    height: 30px;
-    padding: 0 8px;
   }
 
   .table-badge,

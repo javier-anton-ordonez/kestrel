@@ -8,15 +8,20 @@ import assert from "node:assert/strict";
 import type { TablePage } from "./types";
 import {
   DEFAULT_PAGE_SIZE,
+  appliedSort,
   applyFilterInput,
+  applyFilterRequest,
+  applySortRequest,
   buildPageRequest,
   clearFilterInput,
   createControls,
   createGridState,
   hasFilterText,
   normalizeFilter,
+  openTable,
   pageCountFor,
   pageNumberFor,
+  reconcileColumns,
   requestFailed,
   requestStarted,
   requestSucceeded,
@@ -332,6 +337,129 @@ test("a whitespace-only filter is committed as no filter at all", () => {
     ).filter,
     { column: "name", query: "on" },
   );
+});
+
+test("a table with the same columns keeps the grid's controls untouched", () => {
+  const sorted = withControls(filteredGrid("on"), {
+    sortColumn: "name",
+    sortAscending: false,
+    pageSize: 100,
+  });
+  const next = reconcileColumns(sorted, ["id", "name"]);
+
+  assert.equal(next, sorted, "nothing changed, so no request is asked for");
+  assert.equal(next.draft.sortColumn, "name");
+  assert.equal(next.draft.sortAscending, false);
+  assert.equal(next.draft.filterColumn, "name");
+  assert.equal(next.draft.filterQuery, "on");
+  assert.equal(next.draft.pageSize, 100);
+});
+
+test("switching to a table without the sorted or filtered column drops them", () => {
+  const sorted = withControls(filteredGrid("on"), { sortColumn: "name" });
+  const next = reconcileColumns(sorted, ["id", "other"]);
+
+  assert.equal(next.draft.sortColumn, null, "the new table has no such column");
+  assert.equal(next.draft.filterColumn, "id", "the filter falls back to the first column");
+});
+
+test("a filter column the new table lacks takes its query with it", () => {
+  // Keeping the text would filter the fallback column with a value the user
+  // typed for another one, which returns rows nobody asked for.
+  const next = reconcileColumns(filteredGrid("on"), ["id"]);
+  assert.equal(next.draft.filterColumn, "id");
+  assert.equal(next.draft.filterQuery, "");
+  assert.equal(next.filterInput, "", "the box is empty too, not the applied text");
+});
+
+test("a workspace sort request orders the grid, and the third one clears it", () => {
+  const ascending = applySortRequest(createGridState(["id", "name"]), {
+    table: "users",
+    column: "name",
+    ascending: true,
+  });
+  assert.equal(ascending.draft.sortColumn, "name");
+  assert.equal(ascending.draft.sortAscending, true);
+
+  const descending = applySortRequest(ascending, {
+    table: "users",
+    column: "name",
+    ascending: false,
+  });
+  assert.equal(descending.draft.sortAscending, false);
+
+  const cleared = applySortRequest(descending, { table: "users", column: null, ascending: true });
+  assert.equal(cleared.draft.sortColumn, null);
+  assert.equal(buildPageRequest("users", cleared.draft, 1).sort, null);
+
+  // Asking for the order already in place is a no-op, so a request that
+  // changes nothing does not send a request.
+  assert.equal(applySortRequest(ascending, { table: "users", column: "name", ascending: true }), ascending);
+});
+
+test("opening a table applies the order the tree asked for in the same tick", () => {
+  const request = { table: "teams", column: "id", ascending: true };
+  const opened = openTable(filteredGrid("on"), "teams", ["id", "name"], request, null);
+
+  assert.equal(opened.draft.sortColumn, "id", "ordered by what the click asked for");
+  assert.equal(
+    applySortRequest(opened, request),
+    opened,
+    "the request effect that runs after this changes nothing, so it loads once",
+  );
+});
+
+test("opening a table points the box at the column the tree asked for", () => {
+  const opened = openTable(filteredGrid("on"), "teams", ["id", "name"], null, {
+    table: "teams",
+    column: "id",
+  });
+
+  assert.equal(opened.draft.filterColumn, "id");
+  assert.equal(opened.draft.filterQuery, "", "the box is empty for the value to type");
+  assert.equal(opened.filterInput, "");
+});
+
+test("opening a table ignores a request left over from another one", () => {
+  const opened = openTable(filteredGrid("on"), "teams", ["id", "name"], null, {
+    table: "users",
+    column: "id",
+  });
+
+  assert.equal(opened.draft.filterColumn, "name");
+  assert.equal(opened.draft.filterQuery, "on", "the table's own filter state survives");
+});
+
+test("a workspace filter request points the box at a column with nothing in it", () => {
+  const requested = applyFilterRequest(filteredGrid("on"), {
+    table: "users",
+    column: "id",
+  });
+  assert.equal(requested.draft.filterColumn, "id");
+  assert.equal(requested.draft.filterQuery, "", "the user types the value");
+  assert.equal(requested.filterInput, "");
+  assert.equal(buildPageRequest("users", requested.draft, 1).filter, null);
+
+  // The same column again, with the box still empty, asks for nothing new.
+  assert.equal(applyFilterRequest(requested, { table: "users", column: "id" }), requested);
+});
+
+test("the sort the tree marks is the one the loaded rows are in", () => {
+  assert.equal(appliedSort(createGridState(["id", "name"])), null, "nothing is applied yet");
+
+  const sorted = requestSucceeded(
+    requestStarted(withControls(createGridState(["id", "name"]), { sortColumn: "name" }), 1),
+    page(),
+  );
+  assert.deepEqual(appliedSort(sorted), { column: "name", ascending: true });
+
+  // A sort that never reached the backend is not what the grid is showing, so
+  // the tree must not mark it.
+  const failed = requestFailed(
+    requestStarted(withControls(sorted, { sortColumn: "id" }), 1),
+    "unknown column",
+  );
+  assert.deepEqual(appliedSort(failed), { column: "name", ascending: true });
 });
 
 test("a failed filter-column change keeps the box, and a failed filter restores it", () => {
