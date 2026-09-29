@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The detail KES-4 showed in its right-hand panel, folded under the tree so the
-  // Data workspace stays three panels: nullability, the primary key, the foreign
-  // keys with what they point at, and the indexes of the selected object.
+  // What the tree panel leaves out to stay narrow: nullability, the primary key,
+  // the foreign keys with what they point at, and the indexes of the selected
+  // object, under the tree instead of beside it.
   import LineIcon from "./LineIcon.svelte";
   import { columnKey, typeGlyph } from "../schemaTree";
   import type { SchemaColumn, SchemaObject } from "../types";
