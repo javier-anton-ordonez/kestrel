@@ -191,14 +191,16 @@
       {:else if tree !== null && tree.objects.length === 0}
         <p class="panel-note">No tables or views.</p>
       {:else if tree !== null}
-        <ul class="tree" role="tree" aria-label="Schema objects">
+        <ul class="tree" aria-label="Schema objects">
           {#each rows as row (rowKey(row))}
             {#if row.kind === "object"}
-              <li role="treeitem" aria-expanded={row.expanded} aria-selected={row.selected}>
+              <li>
                 <button
                   class="object-row"
                   class:object-row--selected={row.selected}
                   type="button"
+                  aria-expanded={row.expanded}
+                  aria-pressed={row.selected}
                   onclick={() => {
                     toggleObject(row.name);
                     onSelect(objectByName(row.name));
@@ -219,7 +221,7 @@
                 </button>
               </li>
             {:else}
-              <li role="treeitem" aria-selected={row.filtered}>
+              <li>
                 <div class="column-row">
                   <button
                     class="column-order"
