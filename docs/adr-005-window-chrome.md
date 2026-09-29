@@ -19,7 +19,9 @@ Solo Linux en v1 (ADR-001 §6).
 
 ### 2. Drag + doble-click NATIVOS de Tauri (sin handler JS propio)
 - El drag region se declara en el `<header>` de cada vista con
-  `data-tauri-drag-region="deep"` (App.svelte y SchemaViewer.svelte).
+  `data-tauri-drag-region="deep"` (App.svelte en la home y
+  WorkspaceShell.svelte en el workspace; antes App.svelte y SchemaViewer.svelte,
+  que KES-22 sustituyó por el shell de workspaces).
   `deep` propaga el arrastre a todo el subárbol (marca + área vacía) y Tauri
   excluye automáticamente los elementos clicables (botones Python/gear/refresh/
   window-controls) vía `isClickableElement` en su `drag.js` inyectado.
