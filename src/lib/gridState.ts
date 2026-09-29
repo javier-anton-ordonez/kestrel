@@ -21,6 +21,11 @@
 // The tree panel drives the grid from the outside, through the two request
 // types below, and `appliedSort` is what the panel reads back to mark the
 // column the grid is really ordered by.
+//
+// That rollback is *within* one table. The grid stays mounted while the user
+// walks the object tree, so `page` and `applied` describe *a table*: on a change
+// of table they go with it ({@link switchTable}), because a stale page under
+// another table's title is a data-integrity failure, not a visual one.
 import type { TablePage, TablePageRequest, TableSort } from "./types";
 
 export const DEFAULT_PAGE_SIZE = 500;
@@ -226,6 +231,30 @@ export function openTable(
   if (sort !== null && sort.table === table) next = applySortRequest(next, sort);
   if (filter !== null && filter.table === table) next = applyFilterRequest(next, filter);
   return next;
+}
+
+/**
+ * {@link openTable}, plus the drop of what the table being left confirmed.
+ *
+ * The grid is still mounted after the switch, so a kept `page` would render the
+ * previous table's rows, columns and total under the new table's title, and a
+ * load that then failed would roll the controls back onto a page of another
+ * table's data. With `applied` gone the failure has nothing to roll back to and
+ * is simply reported, over an empty grid. The draft survives, so the page size
+ * and an order or filter the new table can still express carry over.
+ */
+export function switchTable(
+  state: GridViewState,
+  table: string,
+  columns: string[],
+  sort: GridSortRequest | null,
+  filter: GridFilterRequest | null,
+): GridViewState {
+  return {
+    ...openTable(state, table, columns, sort, filter),
+    page: null,
+    applied: null,
+  };
 }
 
 /**

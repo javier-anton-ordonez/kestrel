@@ -25,6 +25,7 @@ import {
   requestFailed,
   requestStarted,
   requestSucceeded,
+  switchTable,
   withControls,
   withFilterInput,
   type GridViewState,
@@ -452,6 +453,35 @@ test("opening a table ignores a request left over from another one", () => {
     null,
   );
   assert.equal(sortOpened.draft.sortColumn, null, "the stale order did not reach this table");
+});
+
+test("switching to another table drops the page and the applied set it described", () => {
+  const loaded = withControls(filteredGrid("on"), {
+    sortColumn: "name",
+    pageSize: 100,
+  });
+  const switched = switchTable(loaded, "teams", ["id", "name"], null, null);
+
+  assert.equal(switched.page, null, "the other table's rows are gone, not relabelled");
+  assert.equal(switched.applied, null);
+  assert.equal(
+    appliedSort(switched),
+    null,
+    "so the tree cannot mark an order the new table was never served in",
+  );
+  assert.equal(switched.draft.pageSize, 100, "the page size the user chose survives");
+  assert.equal(switched.draft.sortColumn, "name", "an order the new table can show survives");
+  assert.equal(switched.draft.filterQuery, "on", "so does a filter it can express");
+
+  // Which is what a load of the new table that fails then meets: an error over an
+  // empty grid, not a rollback onto another table's controls and rows.
+  const failed = requestFailed(requestStarted(switched, 1), "no such table: teams");
+  assert.equal(failed.page, null);
+  assert.equal(failed.draft.pageSize, 100, "nothing was applied, so nothing rolls back");
+  assert.equal(failed.draft.filterQuery, "on", "the filter the user set stays offered");
+  assert.equal(failed.error, "no such table: teams");
+  assert.equal(pageCountFor(failed.page, failed.draft.pageSize), 1, "one page of nothing");
+  assert.equal(appliedSort(failed), null);
 });
 
 test("a workspace filter request points the box at a column with nothing in it", () => {

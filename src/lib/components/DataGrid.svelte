@@ -7,7 +7,8 @@
   // tested with `npm test`): `draft` is what the toolbar shows, `applied` is
   // the control set that produced the rows on screen, and a failed request
   // rolls the draft back, so no control or footer ever advertises a request the
-  // backend did not serve.
+  // backend did not serve. That is a statement about one table: a change of
+  // table drops the served page instead of rolling back onto it.
   //
   // The object tree beside it drives this grid from the outside: it asks for a
   // table, an order and a filter column through the `*Request` props, and reads
@@ -25,12 +26,12 @@
     clearFilterInput,
     createGridState,
     hasFilterText,
-    openTable,
     pageCountFor,
     pageNumberFor,
     requestFailed,
     requestStarted,
     requestSucceeded,
+    switchTable,
     withControls,
     withFilterInput,
     withSort,
@@ -156,11 +157,12 @@
     cancelFilterTimer();
   });
 
-  // Selecting another table in the tree keeps the grid mounted, so the state it
-  // holds (page size, the order, the filter) survives the switch: only what the
-  // new table cannot show is dropped, and its first page is requested. Keyed by
-  // connection and table, so a tree refresh that hands over an equal table is
-  // not a second load, while a switch of connection always is.
+  // Selecting another table in the tree keeps the grid mounted, so the state the
+  // user set (page size, the order, the filter) survives the switch — and what
+  // the table being left *served* does not, which is why the switch goes through
+  // `switchTable`. Keyed by connection and table, so a tree refresh that hands
+  // over an equal table is not a second load, while a switch of connection
+  // always is.
   let loadedKey: string | null = null;
 
   $effect(() => {
@@ -168,7 +170,7 @@
     untrack(() => {
       if (key === loadedKey) return;
       loadedKey = key;
-      view = openTable(
+      view = switchTable(
         view,
         table.name,
         table.columns.map((column) => column.name),
