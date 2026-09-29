@@ -14,7 +14,8 @@ use tauri::Manager;
 ///   managed as app state.
 /// - Commands: `list_connections`, `save_connection`, `delete_connection`,
 ///   `test_connection` (see `config.rs`), `get_schema` (see `db::schema`,
-///   KES-4), `get_table_page` (see `db::grid`, KES-5) and
+///   KES-4), `get_table_page` (see `db::grid`, KES-5), `insert_row`,
+///   `update_row`, `delete_rows` (see `db::write`, KES-6) and
 ///   `python::run_python_script`, `python::stop_python` (see `python.rs`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -31,6 +32,9 @@ pub fn run() {
             config::test_connection,
             db::schema::get_schema,
             db::grid::get_table_page,
+            db::write::insert_row,
+            db::write::update_row,
+            db::write::delete_rows,
             python::run_python_script,
             python::stop_python,
         ])
