@@ -43,6 +43,8 @@ export interface SchemaColumnRow {
   name: string;
   dataType: string;
   nullable: boolean;
+  /** Small data-type mark for a column that is not a key. */
+  glyph: string;
   key: ColumnKey;
   /** `table.column` of every foreign key this column carries. */
   references: string[];
@@ -88,6 +90,15 @@ export function nextSort(current: TreeSort, column: string): TreeSort {
 export function sortDirectionOf(sort: TreeSort, column: string): SortDirection {
   if (sort.column !== column) return "none";
   return sort.ascending ? "ascending" : "descending";
+}
+
+/**
+ * The mark a column row carries: the arrow of the order it is in, and a pair of
+ * opposed arrows on a column that is not sorted, which says "click to order".
+ */
+export function sortGlyph(direction: SortDirection): string {
+  if (direction === "ascending") return "↑";
+  return direction === "descending" ? "↓" : "↕";
 }
 
 /** A column that is both keys is reported as the primary one. */
@@ -141,6 +152,7 @@ export function treeRows(
         name: column.name,
         dataType: column.dataType,
         nullable: column.nullable,
+        glyph: typeGlyph(column.dataType),
         key: columnKey(object, column),
         references: foreignTargets(object, column),
         sort: selected ? sortDirectionOf(view.sort, column.name) : "none",

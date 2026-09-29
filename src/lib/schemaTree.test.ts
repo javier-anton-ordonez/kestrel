@@ -11,6 +11,7 @@ import {
   foreignTargets,
   nextSort,
   sortDirectionOf,
+  sortGlyph,
   sortObjects,
   toggleExpanded,
   treeRows,
@@ -218,6 +219,13 @@ test("the type glyph follows the data type", () => {
     "A",
   ]);
   assert.deepEqual(["BLOB", "DATE", "BOOLEAN"].map(typeGlyph), ["#", "#", "#"]);
+});
+
+test("each order a column can be in has its own mark", () => {
+  assert.deepEqual(
+    (["ascending", "descending", "none"] as const).map(sortGlyph),
+    ["↑", "↓", "↕"],
+  );
 });
 
 test("expansion survives the object list the tree was built from", () => {
