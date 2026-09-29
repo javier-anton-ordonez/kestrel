@@ -1,0 +1,785 @@
+//! Row-editing integration tests on SQLite (KES-6).
+//!
+//! These drive the three public connector methods the Tauri commands call, on a
+//! throwaway file, so the whole write path is covered without a live server:
+//! key anchoring, the refusals (ambiguous keyless row, view, a write that is not
+//! anchored), the engine's own error text reaching the caller, and the claim
+//! that a column which was left out is not written.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kestrel_lib::config::{ConnectionEntry, EngineKind};
+use kestrel_lib::db::write::{run_delete_rows, run_insert_row, run_update_row};
+use kestrel_lib::db::{
+    Cell, ConnectionConfig, DeleteRowsRequest, EditValue, InsertRowRequest, TableCell,
+    TablePageRequest, UpdateRowRequest, connect, write,
+};
+use rusqlite::Connection;
+
+fn temp_db_path(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kestrel-it-write-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("write.db");
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn cleanup(path: &Path) {
+    std::fs::remove_dir_all(path.parent().expect("temp dir")).ok();
+}
+
+/// `people` is the keyed table, `readings` has no key at all, and `items_view`
+/// is a read-only projection of the first one.
+fn seed(path: &Path) {
+    let conn = Connection::open(path).expect("open seed database");
+    conn.execute_batch(
+        "CREATE TABLE people (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             score REAL,
+             quota INTEGER NOT NULL DEFAULT 7
+         );
+         INSERT INTO people(id, name, score) VALUES
+             (1, 'Ada', 1.5),
+             (2, 'Grace', 2.5),
+             (3, 'Alan', NULL);
+         CREATE TABLE readings (
+             label TEXT NOT NULL,
+             value REAL,
+             note TEXT
+         );
+         INSERT INTO readings(label, value, note) VALUES
+             ('same', 1.0, 'first'),
+             ('same', 1.0, 'second'),
+             ('dup', 2.0, NULL),
+             ('dup', 2.0, NULL),
+             ('unique', 3.0, NULL);
+         CREATE VIEW people_view AS SELECT id, name, score FROM people;
+         CREATE TABLE \"odd\"\"table\" (
+             \"odd\"\"id\" INTEGER PRIMARY KEY,
+             \"odd\"\"name\" TEXT NOT NULL
+         );
+         INSERT INTO \"odd\"\"table\" VALUES (1, 'safe value');",
+    )
+    .expect("create schema");
+}
+
+fn values(pairs: &[(&str, EditValue)]) -> BTreeMap<String, EditValue> {
+    pairs
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.clone()))
+        .collect()
+}
+
+fn text(value: &str) -> EditValue {
+    EditValue::Text(value.to_string())
+}
+
+fn integer(value: i64) -> EditValue {
+    EditValue::Integer(value)
+}
+
+fn update(
+    table: &str,
+    edited: &[(&str, EditValue)],
+    anchor: &[(&str, EditValue)],
+) -> UpdateRowRequest {
+    UpdateRowRequest {
+        table: table.to_string(),
+        values: values(edited),
+        anchor: values(anchor),
+    }
+}
+
+fn delete(table: &str, rows: &[&[(&str, EditValue)]]) -> DeleteRowsRequest {
+    DeleteRowsRequest {
+        table: table.to_string(),
+        anchors: rows.iter().map(|row| values(row)).collect(),
+    }
+}
+
+fn page_request(table: &str) -> TablePageRequest {
+    TablePageRequest {
+        table: table.to_string(),
+        offset: 0,
+        limit: 100,
+        sort: None,
+        filter: None,
+    }
+}
+
+fn cell_text(cell: &TableCell) -> String {
+    match cell {
+        TableCell::Null => "NULL".to_string(),
+        TableCell::Integer(value) => value.to_string(),
+        TableCell::Real(value) => value.to_string(),
+        TableCell::Text(value) => value.clone(),
+        TableCell::Blob { byte_length } => format!("blob:{byte_length}"),
+    }
+}
+
+fn entry(path: &Path) -> ConnectionEntry {
+    ConnectionEntry {
+        id: "write-test".to_string(),
+        name: "write test".to_string(),
+        engine: EngineKind::Sqlite,
+        host: String::new(),
+        port: None,
+        username: None,
+        password: None,
+        database: None,
+        path: Some(path.display().to_string()),
+    }
+}
+
+#[test]
+fn insert_update_and_delete_are_anchored_to_the_primary_key() {
+    let path = temp_db_path("primary-key");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let inserted = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("name", text("Edsger")), ("score", text("3.5"))]),
+        })
+        .expect("insert a keyed row");
+    assert_eq!(inserted, 1);
+
+    // The omitted columns were not written: `quota` kept its DEFAULT and `score`
+    // was parsed against the column's own declared type.
+    let page = connector
+        .table_page(&page_request("people"))
+        .expect("page after insert");
+    let ed_sger = page
+        .rows
+        .iter()
+        .find(|row| row[1] == TableCell::Text("Edsger".to_string()))
+        .expect("the inserted row");
+    assert_eq!(ed_sger[2], TableCell::Real(3.5));
+    assert_eq!(ed_sger[3], TableCell::Integer(7));
+
+    // The anchor is the key the grid showed, and it reaches exactly one row even
+    // though two other rows carry the same score.
+    let updated = connector
+        .update_row(&update(
+            "people",
+            &[("name", text("Ada Lovelace")), ("score", integer(9))],
+            &[("id", integer(1))],
+        ))
+        .expect("update by primary key");
+    assert_eq!(updated, 1);
+    assert_eq!(
+        connector
+            .table_page(&page_request("people"))
+            .expect("page after update")
+            .rows
+            .iter()
+            .map(|row| cell_text(&row[1]))
+            .collect::<Vec<_>>(),
+        vec!["Ada Lovelace", "Grace", "Alan", "Edsger",]
+    );
+
+    let deleted = connector
+        .delete_rows(&delete(
+            "people",
+            &[&[("id", integer(2))], &[("id", integer(3))]],
+        ))
+        .expect("delete two rows by primary key");
+    assert_eq!(deleted, 2, "the count is what the engine really removed");
+    let names: Vec<String> = connector
+        .table_page(&page_request("people"))
+        .expect("page after delete")
+        .rows
+        .iter()
+        .map(|row| cell_text(&row[1]))
+        .collect();
+    assert_eq!(names, vec!["Ada Lovelace", "Edsger"]);
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_key_that_names_nothing_writes_nothing_and_reports_zero() {
+    let path = temp_db_path("missing-key");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // A stale grid: the row it showed is already gone. Not an error — the caller
+    // gets the count and reloads.
+    assert_eq!(
+        connector
+            .update_row(&update(
+                "people",
+                &[("name", text("ghost"))],
+                &[("id", integer(404))],
+            ))
+            .expect("update of an absent row is not a failure"),
+        0
+    );
+    assert_eq!(
+        connector
+            .delete_rows(&delete("people", &[&[("id", integer(404))]]))
+            .expect("delete of an absent row is not a failure"),
+        0
+    );
+    assert_eq!(
+        connector
+            .table_page(&page_request("people"))
+            .expect("page after the no-op writes")
+            .total_rows,
+        3
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_keyless_table_is_written_through_the_whole_row_and_only_when_unique() {
+    let path = temp_db_path("keyless");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // Two rows are identical in every column, so the grid cannot tell them
+    // apart and a write anchored on that row would hit both.
+    let duplicate_row: &[(&str, EditValue)] = &[
+        ("label", text("dup")),
+        ("value", integer(2)),
+        ("note", EditValue::Null),
+    ];
+    let message = connector
+        .update_row(&update(
+            "readings",
+            &[("note", text("rewritten"))],
+            duplicate_row,
+        ))
+        .expect_err("a keyless anchor matching two rows must be refused")
+        .to_string();
+    assert!(message.contains("more than one row"), "{message}");
+
+    // The same failure shape for a delete, and nothing was deleted.
+    let ambiguous_delete = connector
+        .delete_rows(&delete("readings", &[duplicate_row]))
+        .expect_err("ambiguous delete must be refused")
+        .to_string();
+    assert!(
+        ambiguous_delete.contains("more than one row"),
+        "{ambiguous_delete}"
+    );
+    assert_eq!(
+        connector
+            .table_page(&page_request("readings"))
+            .expect("page after refused writes")
+            .total_rows,
+        5
+    );
+
+    // A whole row that is unique is writable, and its NULL cell is nameable
+    // because the anchor compares with `IS`.
+    let unique_row: &[(&str, EditValue)] = &[
+        ("label", text("unique")),
+        ("value", integer(3)),
+        ("note", EditValue::Null),
+    ];
+    let updated = connector
+        .update_row(&update(
+            "readings",
+            &[("note", text("written"))],
+            unique_row,
+        ))
+        .expect("a keyless anchor that holds NULL names its row");
+    assert_eq!(updated, 1);
+
+    // The write reached exactly that row: the identical pair is untouched.
+    let page = connector
+        .table_page(&page_request("readings"))
+        .expect("page after the keyless update");
+    let written = page
+        .rows
+        .iter()
+        .filter(|row| row[2] == TableCell::Text("written".to_string()))
+        .count();
+    assert_eq!(written, 1, "only the unique row took the write: {page:?}");
+
+    // The row is now spelled by its current values, which is what a reloaded grid
+    // would send. Anchoring on the pre-update values instead matches nothing, and
+    // says so with a count rather than deleting whatever happens to be there.
+    assert_eq!(
+        connector
+            .delete_rows(&delete("readings", &[unique_row]))
+            .expect("delete against the stale anchor"),
+        0
+    );
+    let written_row: &[(&str, EditValue)] = &[
+        ("label", text("unique")),
+        ("value", integer(3)),
+        ("note", text("written")),
+    ];
+    assert_eq!(
+        connector
+            .delete_rows(&delete("readings", &[written_row]))
+            .expect("delete the unique row"),
+        1
+    );
+
+    // The identical pair is still not nameable, so it survives: without a key
+    // there is no way to say which of the two is meant, and deleting both because
+    // they look alike is exactly what a keyed anchor prevents.
+    assert_eq!(
+        connector
+            .table_page(&page_request("readings"))
+            .expect("page after the keyless writes")
+            .total_rows,
+        4
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn an_unanchored_write_is_refused_before_the_engine_sees_it() {
+    let path = temp_db_path("unanchored");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // A keyless table needs every column, so an anchor missing one is not a row.
+    let short = connector
+        .update_row(&update(
+            "readings",
+            &[("note", text("x"))],
+            &[("label", text("same"))],
+        ))
+        .expect_err("a partial anchor cannot identify a row")
+        .to_string();
+    assert!(short.contains("not anchored to column"), "{short}");
+
+    // A key that names a row cannot be widened by a request that adds columns.
+    let wide = connector
+        .update_row(&update(
+            "people",
+            &[("name", text("x"))],
+            &[("id", integer(1)), ("name", text("Ada"))],
+        ))
+        .expect_err("an anchor wider than the key must be refused")
+        .to_string();
+    assert!(
+        wide.contains("column 'name' does not identify a row"),
+        "{wide}"
+    );
+
+    // An empty selection deletes nothing at all rather than everything.
+    assert!(
+        connector.delete_rows(&delete("people", &[])).is_err(),
+        "a delete with no named row is refused"
+    );
+
+    // A write with no values is refused too: an all-empty new row inserts
+    // nothing, and an all-empty edit changes nothing.
+    assert!(
+        connector
+            .insert_row(&InsertRowRequest {
+                table: "people".to_string(),
+                values: BTreeMap::new(),
+            })
+            .is_err()
+    );
+    assert!(
+        connector
+            .update_row(&update("people", &[], &[("id", integer(1))]))
+            .is_err()
+    );
+    assert_eq!(
+        connector
+            .table_page(&page_request("people"))
+            .expect("page after refused writes")
+            .total_rows,
+        3,
+        "not one refused request changed a row"
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_view_is_refused_for_every_write() {
+    let path = temp_db_path("view");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    for message in [
+        connector
+            .insert_row(&InsertRowRequest {
+                table: "people_view".to_string(),
+                values: values(&[("name", text("nope"))]),
+            })
+            .expect_err("insert into a view")
+            .to_string(),
+        connector
+            .update_row(&update(
+                "people_view",
+                &[("name", text("nope"))],
+                &[("id", integer(1))],
+            ))
+            .expect_err("update a view")
+            .to_string(),
+        connector
+            .delete_rows(&delete("people_view", &[&[("id", integer(1))]]))
+            .expect_err("delete from a view")
+            .to_string(),
+    ] {
+        assert!(message.contains("views are read-only"), "{message}");
+    }
+
+    // An object that is not in the catalog at all is refused the same way, not
+    // passed to the engine as SQL.
+    let missing = connector
+        .insert_row(&InsertRowRequest {
+            table: "no_such_table".to_string(),
+            values: values(&[("name", text("nope"))]),
+        })
+        .expect_err("insert into a table that does not exist")
+        .to_string();
+    assert!(missing.contains("is not a table or a view"), "{missing}");
+
+    cleanup(&path);
+}
+
+#[test]
+fn constraint_violations_reach_the_caller_in_the_engine_own_words() {
+    let path = temp_db_path("violations");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let duplicate = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("name", text("Ada"))]),
+        })
+        .expect_err("the unique name is already taken");
+    assert!(
+        matches!(duplicate, kestrel_lib::db::ConnectorError::Sqlite(_)),
+        "the driver's own error type travels, not a rewritten one"
+    );
+    assert!(
+        duplicate
+            .to_string()
+            .contains("UNIQUE constraint failed: people.name"),
+        "{duplicate}"
+    );
+
+    let not_null = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("name", EditValue::Null)]),
+        })
+        .expect_err("name is NOT NULL");
+    assert!(
+        not_null
+            .to_string()
+            .contains("NOT NULL constraint failed: people.name"),
+        "{not_null}"
+    );
+
+    // A value the column cannot hold is refused by the parse rule before any
+    // statement is built, and the message names the column and the text.
+    let wrong_type = connector
+        .update_row(&update(
+            "people",
+            &[("quota", text("not a number"))],
+            &[("id", integer(1))],
+        ))
+        .expect_err("quota is an INTEGER")
+        .to_string();
+    assert!(wrong_type.contains("'quota'"), "{wrong_type}");
+    assert!(wrong_type.contains("an integer"), "{wrong_type}");
+
+    // A column the request does not know is refused too, rather than quoted
+    // into a statement that would fail with a driver message.
+    let unknown = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("nope", text("x"))]),
+        })
+        .expect_err("'nope' is not a column")
+        .to_string();
+    assert!(
+        unknown.contains("'nope' is not a column of 'people'"),
+        "{unknown}"
+    );
+
+    // A binary cell has no text to write back, and says so instead of failing
+    // as an unknown variant at the IPC boundary.
+    let blob = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("name", EditValue::Blob { byte_length: 12 })]),
+        })
+        .expect_err("a blob cannot be written back")
+        .to_string();
+    assert!(blob.contains("12 bytes"), "{blob}");
+
+    assert_eq!(
+        connector
+            .table_page(&page_request("people"))
+            .expect("page after refused writes")
+            .total_rows,
+        3
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn identifiers_are_quoted_so_a_hostile_name_stays_data() {
+    let path = temp_db_path("quoting");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let inserted = connector
+        .insert_row(&InsertRowRequest {
+            table: "odd\"table".to_string(),
+            values: values(&[("odd\"name", text("second value"))]),
+        })
+        .expect("insert through embedded quotes");
+    assert_eq!(inserted, 1);
+    let updated = connector
+        .update_row(&update(
+            "odd\"table",
+            &[("odd\"name", text("renamed"))],
+            &[("odd\"id", integer(1))],
+        ))
+        .expect("update through embedded quotes");
+    assert_eq!(updated, 1);
+    let deleted = connector
+        .delete_rows(&delete("odd\"table", &[&[("odd\"id", integer(1))]]))
+        .expect("delete through embedded quotes");
+    assert_eq!(deleted, 1);
+
+    // The name is still one table, and the injected DDL never ran.
+    assert!(
+        connector
+            .list_objects()
+            .expect("list objects")
+            .contains(&"odd\"table".to_string())
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_non_finite_real_survives_the_wire_and_stays_a_real() {
+    let path = temp_db_path("non-finite");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // What the grid sends for a value the user typed is text; what it sends for
+    // a cell the engine reported as a non-finite real is a real whose spelling is
+    // that same token. Both must cross the boundary unchanged, and it is the
+    // column's declared type that decides the engine-side type.
+    let typed = InsertRowRequest {
+        table: "readings".to_string(),
+        values: values(&[
+            ("label", text("inf")),
+            ("value", text("Infinity")),
+            ("note", EditValue::Real(f64::NEG_INFINITY)),
+        ]),
+    };
+    let json = serde_json::to_string(&typed).expect("insert request serializes");
+    assert!(json.contains(r#""value":"Infinity""#), "{json}");
+    assert!(json.contains(r#""value":"-Infinity""#), "{json}");
+    let decoded: InsertRowRequest = serde_json::from_str(&json).expect("insert request parses");
+    assert_eq!(decoded, typed, "the wire shape is lossless both ways");
+    match &decoded.values["note"] {
+        EditValue::Real(value) => assert!(value.is_infinite() && value.is_sign_negative()),
+        other => panic!("a reported real keeps its tag, got {other:?}"),
+    }
+
+    assert_eq!(
+        connector
+            .insert_row(&decoded)
+            .expect("store non-finite reals"),
+        1
+    );
+    let page = connector
+        .table_page(&page_request("readings"))
+        .expect("page with the non-finite reals");
+    let stored = page
+        .rows
+        .iter()
+        .find(|row| row[0] == TableCell::Text("inf".to_string()))
+        .expect("the row holding the non-finite reals");
+    match &stored[1] {
+        TableCell::Real(value) => assert!(
+            value.is_infinite() && value.is_sign_positive(),
+            "the typed token is read as the column's own type: {stored:?}"
+        ),
+        other => panic!("the column is REAL, so the value comes back as a real: {other:?}"),
+    }
+
+    cleanup(&path);
+}
+
+#[test]
+fn the_command_path_reports_the_engine_message_verbatim() {
+    let path = temp_db_path("command");
+    seed(&path);
+    let entry = entry(&path);
+
+    // `run_*` is what the Tauri command runs, so the string the webview shows is
+    // the one asserted here: the engine's own words behind the engine label.
+    let violation = run_insert_row(
+        &entry,
+        &InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("name", text("Ada"))]),
+        },
+    )
+    .expect_err("the unique name is already taken");
+    assert!(
+        violation.starts_with("sqlite: "),
+        "the engine label is the only prefix: {violation}"
+    );
+    assert!(
+        violation.contains("UNIQUE constraint failed: people.name"),
+        "{violation}"
+    );
+
+    let view = run_update_row(
+        &entry,
+        &update(
+            "people_view",
+            &[("name", text("nope"))],
+            &[("id", integer(1))],
+        ),
+    )
+    .expect_err("a view is read-only");
+    assert!(view.contains("views are read-only"), "{view}");
+
+    let deleted = run_delete_rows(&entry, &delete("people", &[&[("id", integer(1))]]))
+        .expect("delete through the command path");
+    assert_eq!(deleted, 1);
+    let remaining = Connection::open(&path)
+        .expect("reopen for the final count")
+        .query_row("SELECT COUNT(*) FROM people", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .expect("count rows");
+    assert_eq!(remaining, 2);
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_write_waits_on_the_database_lock_without_blocking_the_command() {
+    let path = temp_db_path("locking");
+    let lock = Connection::open(&path).expect("open database");
+    lock.execute_batch(
+        "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+         INSERT INTO people(id, name) VALUES (1, 'Ada');
+         BEGIN EXCLUSIVE;",
+    )
+    .expect("seed and lock database");
+
+    // A thread releases the lock while the command is in flight, so the test
+    // never hangs and the write's wait on the lock is the real one.
+    let releaser = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        lock.execute_batch("COMMIT")
+            .expect("release exclusive database lock");
+    });
+
+    let request = InsertRowRequest {
+        table: "people".to_string(),
+        values: values(&[("name", text("blocked"))]),
+    };
+    let mut future = pin!(write::insert_row(entry(&path), request));
+    let waker = Waker::noop();
+    let mut context = Context::from_waker(waker);
+    let started = Instant::now();
+    let first_poll = future.as_mut().poll(&mut context);
+    let elapsed = started.elapsed();
+
+    // Wait for the lock holder even when the implementation regresses, so a
+    // failing assertion does not leave a worker or file lock behind.
+    releaser.join().expect("lock releaser thread");
+
+    assert!(
+        matches!(first_poll, Poll::Pending),
+        "the command must await its blocking task instead of completing on the polling executor"
+    );
+    assert!(
+        elapsed < Duration::from_millis(250),
+        "first poll took {elapsed:?}; expected it to yield well before the 500ms DB lock"
+    );
+
+    let affected = tauri::async_runtime::block_on(future).expect("insert task should complete");
+    assert_eq!(affected, 1);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("reconnect");
+    let page = connector
+        .table_page(&page_request("people"))
+        .expect("page after the locked insert");
+    assert_eq!(page.total_rows, 2);
+
+    cleanup(&path);
+}
+
+#[test]
+fn one_statement_per_row_keeps_a_failing_delete_from_taking_the_selection() {
+    let path = temp_db_path("partial-delete");
+    let seed = Connection::open(&path).expect("open database");
+    seed.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+         CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL
+             REFERENCES parents(id));
+         INSERT INTO parents(id, name) VALUES (1, 'p1'), (2, 'p2'), (3, 'p3');
+         INSERT INTO children(id, parent_id) VALUES (10, 1), (11, 2), (12, 3);",
+    )
+    .expect("seed parents and children");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+    let err = connector
+        .delete_rows(&delete(
+            "parents",
+            &[
+                &[("id", integer(1))],
+                &[("id", integer(2))],
+                &[("id", integer(3))],
+            ],
+        ))
+        .expect_err("a child row blocks the delete of its parent");
+    let message = err.to_string();
+    assert!(
+        message.contains("FOREIGN KEY constraint failed"),
+        "{message}"
+    );
+
+    // Nothing was deleted: the first statement already failed, so the write is
+    // refused rather than half-applied.
+    let count = connector
+        .execute("SELECT COUNT(*) FROM parents")
+        .expect("count parents")
+        .rows[0][0]
+        .clone();
+    assert_eq!(count, Cell::Integer(3));
+
+    cleanup(&path);
+}
