@@ -89,21 +89,30 @@
     });
   });
 
+  // Two Refresh clicks in a row leave two reads in flight, and the slower one
+  // would otherwise land last: the panel would show the older schema and clear
+  // `loading` while the newer read is still on its way.
+  let loadVersion = 0;
+
   async function load() {
     if (isRedis) return;
+    const version = ++loadVersion;
     loading = true;
     error = null;
     try {
-      tree = await getSchema(connection);
+      const next = await getSchema(connection);
+      if (version !== loadVersion) return;
+      tree = next;
       // A refresh after the selected table was dropped must not leave the grid
       // pointing at an object the schema no longer reports.
       if (selected !== null && !tree.objects.some((object) => object.name === selected)) {
         onSelect(null);
       }
     } catch (err) {
+      if (version !== loadVersion) return;
       error = describeInvokeError(err);
     } finally {
-      loading = false;
+      if (version === loadVersion) loading = false;
     }
   }
 
