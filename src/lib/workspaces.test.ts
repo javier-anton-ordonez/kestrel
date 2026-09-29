@@ -160,3 +160,20 @@ test("the rail toggle is rendered on every mode but docked, so no action is unre
     "the toggle is rendered only while the rail is docked, which is the one mode that does not need it",
   );
 });
+
+test("the data workspace cycles the order off the request, not off the report it waits for", () => {
+  // The grid only reports the order it served after the round-trip, so a cycle
+  // built from that report loses every click made before the answer — and the
+  // loss is invisible here, in a local SQLite and in `node --test`.
+  const text = read("components/workspaces/DataWorkspace.svelte");
+  assert.match(
+    text,
+    /sortRequest = cycleSortRequest\(sortRequest, tableName, column\)/,
+    "the tree's order click does not cycle off the pending request",
+  );
+  assert.doesNotMatch(
+    text,
+    /nextSort|NO_SORT/,
+    "the workspace keeps a second copy of the order cycle, which the grid can disagree with",
+  );
+});

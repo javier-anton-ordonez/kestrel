@@ -8,10 +8,19 @@
   // column, and the grid reports back the order the rows on screen are really
   // in, which is the mark the tree shows. A request that failed therefore never
   // leaves a column marked as sorted.
+  //
+  // That report arrives after the round-trip, so the order cycle is driven by
+  // the *request* and the report is what settles it: a click that lands before
+  // the answer still advances the cycle, and a request that rolled back restarts
+  // it from the order the rows on screen are really in.
   import DataGrid from "../DataGrid.svelte";
   import SchemaTree from "../SchemaTree.svelte";
-  import { NO_SORT, nextSort } from "../../schemaTree";
-  import type { GridFilterRequest, GridSortRequest } from "../../gridState";
+  import {
+    appliedSortRequest,
+    cycleSortRequest,
+    type GridFilterRequest,
+    type GridSortRequest,
+  } from "../../gridState";
   import type { SchemaObject, TableSort } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
 
@@ -41,15 +50,18 @@
   // the table the grid was showing a moment ago. A request for a table the grid
   // has already left is ignored by the grid itself.
   function requestSort(tableName: string, column: string) {
-    const next = nextSort(
-      sort === null ? NO_SORT : { column: sort.column, ascending: sort.ascending },
-      column,
-    );
-    sortRequest = { table: tableName, column: next.column, ascending: next.ascending };
+    sortRequest = cycleSortRequest(sortRequest, tableName, column);
   }
 
   function requestFilter(tableName: string, column: string) {
     filterRequest = { table: tableName, column };
+  }
+
+  function sortApplied(next: TableSort | null) {
+    sort = next;
+    // The report settles the cycle, whatever the request asked for: the rows on
+    // screen are the only order that was really served.
+    sortRequest = table === null ? null : appliedSortRequest(table.name, next);
   }
 </script>
 
@@ -70,7 +82,7 @@
         {table}
         {sortRequest}
         {filterRequest}
-        onSortApplied={(next) => (sort = next)}
+        onSortApplied={sortApplied}
         onFilterColumnApplied={(next) => (filterColumn = next)}
       />
     {:else if connection.engine === "redis"}

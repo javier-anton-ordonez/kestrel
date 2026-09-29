@@ -27,6 +27,10 @@
 // of table they go with it ({@link switchTable}), because a stale page under
 // another table's title is a data-integrity failure, not a visual one.
 import type { TablePage, TablePageRequest, TableSort } from "./types";
+// Spelled with the extension because this is the first *value* import between
+// two pure modules here, and `node --test` resolves it — a type-only import is
+// erased before the runner ever looks at the specifier.
+import { NO_SORT, nextSort, type TreeSort } from "./schemaTree.ts";
 
 export const DEFAULT_PAGE_SIZE = 500;
 
@@ -207,6 +211,42 @@ export function applySortRequest(
     return state;
   }
   return withControls(state, { sortColumn: request.column, sortAscending: ascending });
+}
+
+/**
+ * The order the next click on `column` asks for, cycling from the request
+ * already made for this table rather than from the order the grid reported.
+ *
+ * The report only lands after the request round-trips, so a base read from it is
+ * stale for every click that arrives before the answer: three quick clicks would
+ * ask for the same order twice and never reach "no order". {@link
+ * appliedSortRequest} puts the base back on the served order once a request
+ * settles, including when it rolled back.
+ */
+export function cycleSortRequest(
+  pending: GridSortRequest | null,
+  table: string,
+  column: string,
+): GridSortRequest {
+  const base: TreeSort =
+    pending !== null && pending.table === table
+      ? { column: pending.column, ascending: pending.ascending }
+      : NO_SORT;
+  const next = nextSort(base, column);
+  return { table, column: next.column, ascending: next.ascending };
+}
+
+/**
+ * The order the grid really served, as the request the next click cycles from. A
+ * request that rolled back is replaced by it, so the cycle does not skip the
+ * step the user never saw applied.
+ */
+export function appliedSortRequest(
+  table: string,
+  applied: TableSort | null,
+): GridSortRequest | null {
+  if (applied === null) return null;
+  return { table, column: applied.column, ascending: applied.ascending };
 }
 
 /**

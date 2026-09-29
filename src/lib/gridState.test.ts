@@ -9,6 +9,7 @@ import type { TablePage } from "./types";
 import {
   DEFAULT_PAGE_SIZE,
   appliedSort,
+  appliedSortRequest,
   applyFilterInput,
   applyFilterRequest,
   applySortRequest,
@@ -16,6 +17,7 @@ import {
   clearFilterInput,
   createControls,
   createGridState,
+  cycleSortRequest,
   hasFilterText,
   normalizeFilter,
   openTable,
@@ -482,6 +484,47 @@ test("switching to another table drops the page and the applied set it described
   assert.equal(failed.error, "no such table: teams");
   assert.equal(pageCountFor(failed.page, failed.draft.pageSize), 1, "one page of nothing");
   assert.equal(appliedSort(failed), null);
+});
+
+test("the order cycle runs off the request, so three quick clicks reach no order", () => {
+  // The grid reports the order it served only after the request comes back, so a
+  // cycle read from that report is stale for every click made before the answer.
+  const first = cycleSortRequest(null, "users", "email");
+  assert.deepEqual(first, { table: "users", column: "email", ascending: true });
+
+  const second = cycleSortRequest(first, "users", "email");
+  assert.equal(second.column, "email");
+  assert.equal(second.ascending, false);
+
+  // No settle in between: the base is the request in flight, not the report.
+  const third = cycleSortRequest(second, "users", "email");
+  assert.equal(third.column, null, "the third click drops the order");
+  assert.deepEqual(third, { table: "users", column: null, ascending: true });
+
+  // A request for another table is not a base: the cycle starts from no order.
+  assert.deepEqual(cycleSortRequest(third, "teams", "id"), {
+    table: "teams",
+    column: "id",
+    ascending: true,
+  });
+});
+
+test("the cycle restarts from the order the grid really served", () => {
+  assert.equal(appliedSortRequest("users", null), null, "no order served, no base");
+
+  const served = appliedSortRequest("users", { column: "email", ascending: true });
+  assert.deepEqual(served, { table: "users", column: "email", ascending: true });
+
+  // A request that failed reports the order still on screen, so the step that
+  // failed is asked again instead of being skipped.
+  const asked = cycleSortRequest(served, "users", "email");
+  assert.equal(asked.ascending, false);
+  const afterFailure = appliedSortRequest("users", { column: "email", ascending: true });
+  assert.deepEqual(
+    cycleSortRequest(afterFailure, "users", "email"),
+    asked,
+    "a rolled-back request does not advance the cycle",
+  );
 });
 
 test("a workspace filter request points the box at a column with nothing in it", () => {
