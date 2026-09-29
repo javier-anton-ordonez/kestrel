@@ -395,6 +395,18 @@ test("a workspace sort request orders the grid, and the third one clears it", ()
   // Asking for the order already in place is a no-op, so a request that
   // changes nothing does not send a request.
   assert.equal(applySortRequest(ascending, { table: "users", column: "name", ascending: true }), ascending);
+
+  // A request naming no column is the request to drop the order, whatever
+  // direction it carries: the direction is meaningless without a column, so it
+  // is normalized away and asking for no order twice is still one request.
+  const dropped = applySortRequest(descending, { table: "users", column: null, ascending: false });
+  assert.equal(dropped.draft.sortColumn, null);
+  assert.equal(dropped.draft.sortAscending, true, "the direction of a dropped order is not kept");
+  assert.equal(
+    applySortRequest(dropped, { table: "users", column: null, ascending: true }),
+    dropped,
+    "a normalized no-order request asks for nothing new",
+  );
 });
 
 test("opening a table applies the order the tree asked for in the same tick", () => {
@@ -421,13 +433,25 @@ test("opening a table points the box at the column the tree asked for", () => {
 });
 
 test("opening a table ignores a request left over from another one", () => {
-  const opened = openTable(filteredGrid("on"), "teams", ["id", "name"], null, {
+  const filterOpened = openTable(filteredGrid("on"), "teams", ["id", "name"], null, {
     table: "users",
     column: "id",
   });
+  assert.equal(filterOpened.draft.filterColumn, "name");
+  assert.equal(filterOpened.draft.filterQuery, "on", "the table's own filter state survives");
 
-  assert.equal(opened.draft.filterColumn, "name");
-  assert.equal(opened.draft.filterQuery, "on", "the table's own filter state survives");
+  // The order is guarded the same way, and a stale one is the worse of the two:
+  // the click named a table the user has left, so ordering this one by a column
+  // it does not even have asks the backend for a request that can only fail.
+  const sorted = withControls(filteredGrid("on"), { sortColumn: "name" });
+  const sortOpened = openTable(
+    sorted,
+    "teams",
+    ["id", "at"],
+    { table: "users", column: "gone_with_users", ascending: true },
+    null,
+  );
+  assert.equal(sortOpened.draft.sortColumn, null, "the stale order did not reach this table");
 });
 
 test("a workspace filter request points the box at a column with nothing in it", () => {
@@ -446,6 +470,18 @@ test("a workspace filter request points the box at a column with nothing in it",
 
 test("the sort the tree marks is the one the loaded rows are in", () => {
   assert.equal(appliedSort(createGridState(["id", "name"])), null, "nothing is applied yet");
+
+  // An order the user asked for before the grid ever loaded one is still only a
+  // draft. Reading the draft here would mark the tree's column while the grid
+  // shows no rows at all, or the previous table's.
+  const asked = withControls(createGridState(["id", "name"]), { sortColumn: "name" });
+  assert.equal(appliedSort(asked), null, "a draft order was never served");
+
+  // And a first request that failed leaves it unserved: there is nothing to roll
+  // back to, so the draft keeps the order and the tree must still not claim it.
+  const firstFailure = requestFailed(requestStarted(asked, 1), "cannot open database");
+  assert.equal(firstFailure.draft.sortColumn, "name", "the draft keeps what was asked for");
+  assert.equal(appliedSort(firstFailure), null, "and the tree is told there is no order");
 
   const sorted = requestSucceeded(
     requestStarted(withControls(createGridState(["id", "name"]), { sortColumn: "name" }), 1),

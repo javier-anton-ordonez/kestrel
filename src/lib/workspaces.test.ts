@@ -140,3 +140,23 @@ test("a visited workspace stays mounted, so its state survives a switch away", (
     "an inactive workspace is destroyed instead of hidden, discarding its state",
   );
 });
+
+test("the rail toggle is rendered on every mode but docked, so no action is unreachable", () => {
+  // `railMode` is the pure half and `workspaceShell.test.ts` pins it, but a rule
+  // nobody renders is not a guarantee: the button's own condition is markup, and
+  // deleting `{#if mode !== "docked"}` would take the only way into a hidden
+  // rail with it, leaving every action unreachable on a narrow window with a
+  // green suite. The match is on code — a block that opens on the mode and
+  // reaches the button's handler — so it cannot be satisfied by prose about it.
+  const text = read("components/WorkspaceShell.svelte");
+  assert.match(
+    text,
+    /\{#if mode !== "docked"\}[\s\S]*?onclick=\{\(\) => \(railOpen = !railOpen\)\}[\s\S]*?\{\/if\}/,
+    "the toggle is not rendered for the modes where the rail is not docked",
+  );
+  assert.doesNotMatch(
+    text,
+    /\{#if mode === "docked"\}[\s\S]*?railOpen/,
+    "the toggle is rendered only while the rail is docked, which is the one mode that does not need it",
+  );
+});
