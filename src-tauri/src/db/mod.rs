@@ -10,6 +10,7 @@ pub mod mysql;
 pub mod redis;
 pub mod schema;
 pub mod sqlite;
+pub mod write;
 
 pub use connector::{
     Cell, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata, MAX_TABLE_FILTER_CHARS,
@@ -18,4 +19,8 @@ pub use connector::{
 };
 pub use schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
+};
+pub use write::{
+    DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, delete_rows, insert_row,
+    update_row,
 };
