@@ -1,5 +1,5 @@
 <script lang="ts">
-  // KES-3: generic modal shell following spec §18 — elevated surface
+  // Generic modal shell following spec §18 — elevated surface
   // (#202125), 1px strong border (#34363C), 12px radius, soft deep shadow,
   // slightly darkened + blurred backdrop. Composition via the `children`
   // snippet; optional `title` renders a header with an X close button.
@@ -83,8 +83,8 @@
 
   .dialog-title {
     margin: 0;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     color: var(--text-primary);
   }
 </style>

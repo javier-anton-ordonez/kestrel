@@ -127,7 +127,7 @@
         "Errores del motor visibles y claros (PK/FK/NOT NULL/tipo) sin perder el contenido editado",
         "Los cambios se reflejan en el grid refrescando la fila/pagina afectada, sin recargar la app",
         "Valores parametrizados e identificadores con quoting por motor (sin concatenar strings del usuario)",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -146,7 +146,7 @@
         "Resultados en el grid virtualizado de KES-5; multi-set en pestanas separadas",
         "Errores del motor visibles junto al editor, con linea/posicion cuando el backend las provide",
         "El explorador de consultas guardadas (KES-9) se abre desde este workspace",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -160,6 +160,7 @@
       "commit": null,
       "criterios_aceptacion": [
         "Se guarda el historial de queries",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check",
         "Re-ejecutar desde el historial con un clic",
         "Persistencia entre sesiones"
       ]
@@ -180,7 +181,7 @@
         "Abrir una consulta en el editor con un clic y ejecutarla desde ahi",
         "Persistencia local versionada e independiente por conexion (mismo patron que connections.json)",
         "Errores de persistencia visibles; no se pierde el contenido al guardar",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -198,7 +199,7 @@
         "Importar CSV/JSON a una tabla con mapeo de columnas",
         "Feedback de filas importadas/exportadas y de errores, con ruta del fichero",
         "ValoresNULL, comas, comillas y saltos de linea escapados correctamente en CSV",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -214,7 +215,8 @@
         "Listar y buscar keys",
         "Ver y editar valores segun tipo",
         "Ejecutar comandos arbitrarios desde un CLI",
-        "Refrescar la vista"
+        "Refrescar la vista",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -344,7 +346,7 @@
         "Cambiar de conexion re-monta el contexto Python (o bloquea la ejecucion si no hay conexion abierta)",
         "El explorer de archivos .py (KES-9) se abre desde este workspace",
         "ADR actualizado con el contrato del contexto Python por conexion",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -396,18 +398,18 @@
         "La revision cubre al menos SQLite y MySQL/MariaDB, ademas de Redis para las operaciones startup/conexion que apliquen; cualquier limitation de live testing queda documentada explicitamente",
         "Cada optimizacion tiene evidencia de mejora o una justificacion tecnica cuantificada; no se aceptan regresiones de correccion, errores de SQL, seguridad, paginacion, datos perdidos ni memoria no acotada",
         "Se anaden pruebas o benches de regresion de rendimiento ejecutables de forma optativa y se documenta el procedimiento completo en docs/ (incluyendo como reproducir los datos y medir p50/p95)",
-        "La baseline completa queda verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm run build y npm run check:ts"
+        "La baseline completa queda verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm test, npm run build y npm run check:ts"
       ]
     },
     {
       "id": "KES-22",
       "nombre": "Shell de workspaces: rail de acciones a la izquierda",
       "descripcion": "Rediseño de la navegacion (peticion del jefe 2026-09-26, CosasParaLaIA.md: 'una columna a la izquierda con los botones de las acciones - Data, SQL, Python y futuras - y todo el espacio a la derecha para visualizar la accion seleccionada'). Cuando hay una conexion abierta, la ventana muestra un rail fijo a la izquierda con un icono por accion y el resto del ancho dedicado al workspace activo. El rail sustituye a la pantalla completa de SchemaViewer (KES-4) y al boton suelto de Python en la home (KES-12). Debe integrarse con el chrome custom de KES-16 (drag region + min/max/close), respetar los tokens de la spec DBPro (iconos lineales 14-16px, stroke 1.5, acento azul solido) y ser usable en 1280x800 y 900x600. Esta tarea es solo shell y navegacion: el contenido de cada workspace lo implementan KES-23 (Data), KES-7 (SQL) y KES-18 (Python). DECISIONES DEL PM (2026-09-28, fijadas para evitar reinterpretaciones): (a) el workspace Data monta el SchemaViewer de KES-4 actual como implementacion provisional dentro del area de workspace, para que la app no pierda el explorador de esquema mientras KES-23 no llega; el rail lo envuelve, no lo sustituye todavia; (b) el boton suelto de Python de la topbar de la home se elimina y el workspace Python del rail monta el PythonPanel de KES-12 existente en el area de workspace; (c) la pasada de tipografia es GLOBAL y de una sola vez (tokens de app.css + reglas de componente), no solo del texto nuevo: arreglar la escala tipografica una vez evita que cada ticket posterior re-litigue tamaños; (d) Redis entra YA en el registro del rail con su workspace placeholder, para que el criterio 'registro extensible' se demuestre con una entrada real y no con un placeholder vacio; (e) el rail y el area de workspace se montan dentro del shell del workspace, con la topbar KES-16 por encima de ambos, de modo que abrir/cerrar workspace no pueda romper el drag region ni los controles de ventana.",
-      "estado": "Todo",
+      "estado": "Review",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-09-28",
       "fecha_fin": null,
-      "commit": null,
+      "commit": "e71a87e",
       "criterios_aceptacion": [
         "Rail fijo a la izquierda con un icono lineal (14-16px, stroke 1.5) por accion: Data, SQL y Python; la accion activa destacada con el acento azul solido; tooltip y aria-label en cada icono",
         "Registro de acciones extensible: anadir una accion nueva (p.ej. el Redis browser de KES-11) es anadir una entrada, no rehacer el shell",
@@ -419,7 +421,7 @@
         "El workspace Data provisional sigue explorando el esquema (KES-4) y el workspace Python sigue ejecutando scripts (KES-12) dentro del rail: abrir un workspace no pierde funcionalidad existente",
         "El boton suelto de Python de la topbar de la home ya no esta; Python se abre solo desde su icono del rail",
         "La pasada de tipografia es global: ningun texto funcional (botones, tree, cabeceras de columna, celdas, etiquetas, tooltips) queda por debajo de 12px o con peso < 500, y los tokens de app.css quedan coherentes (un solo lugar que define el tamano de cada rol de texto)",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts, npm run check"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -439,7 +441,7 @@
         "Refresh manual del arbol con estados de carga y de error claros; al cambiar de conexion el arbol y el grid se recargan",
         "Los indices y la nullability de KES-4 siguen accesibles (detalle o tooltip) tras el rediseño",
         "Layout coherente a 1280x800 y 900x600: los tres paneles (rail, arbol, grid) no se solapan y el grid mantiene scroll horizontal con columnas anchas",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -459,7 +461,27 @@
         "Los mismos filtros se aplican al COUNT y a la pagina, y el grid refleja el total filtrado",
         "Tests: unitarios de validacion, integracion con 2 o mas filtros combinados (incluyendo uno de null) y de los limites (maximo de filtros, longitud de valor, operador invalido)",
         "Migrar el filtro unico de texto de KES-5 al primer filtro de la lista sin perder funcionalidad",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm run build, npm run check:ts"
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-25",
+      "nombre": "Un solo vocabulario de iconos: migrar los SVG crudos a LineIcon",
+      "descripcion": "KES-22 introdujo el vocabulario compartido de iconos lineales (src/lib/icons.ts + LineIcon.svelte) para el rail, pero el resto de la aplicacion sigue dibujando 26 <svg> crudos a mano en ConnectionCard, DataGrid, SchemaViewer, WindowControls, ConnectionForm y Modal, con tamanos mezclados (11, 12, 13, 14, 15 y 16 px) frente a la escala de 14-16 px acordada. El criterio 1 de KES-22 es scoped al rail, asi que KES-22 cierra bien, pero el fallo real es que el modulo que existe para ser la fuente unica miente en su doc y hay glifos duplicados dibujados a mano (por ejemplo el chevron de SchemaViewer y el de DataGrid). Este ticket migra todos los iconos funcionales al vocabulario y fija una escala unica. No es solo cosmetico: es lo que hace cierto el invariante que KES-22 dejo escrito. El revisor de KES-22 decidio expresamente que esto no bloqueaba el merge de KES-22. Excepcion admitida: el logo de la marca en App.svelte, que no es icono funcional (trazo 2.6 y color fijo) y quedara documentada con el motivo.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "No queda ningun <svg> crudo en src/ para iconos funcionales; la unica excepcion es el logo de la marca en App.svelte, con un comentario que explica por que no es icono funcional",
+        "Escala unica: todo LineIcon se pide con 14, 15 o 16 px; no quedan 11, 12 ni 13 px en iconos funcionales",
+        "Los iconos migrados usan stroke 1.5 y currentColor; ninguno conserva color fijo ni relleno heredado del SVG antiguo",
+        "Un mismo significado se dibuja con un unico glifo: no hay dos chevrons, ni dos lapices, ni dos flechas de paginacion dibujados a mano",
+        "El doc de src/lib/icons.ts describe el estado real y su invariante es cierto: toda fuente de icono funcional pasa por el vocabulario",
+        "El estado activo del rail y los estados hover y focus de los botones con icono siguen funcionando tras la migracion",
+        "Tests: icons.test.ts falla ante un icono funcional dibujado como <svg> crudo fuera de App.svelte y ante un tamano fuera de la escala; el escaneo cubre tambien App.svelte",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     }
   ]

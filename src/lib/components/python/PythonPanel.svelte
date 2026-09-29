@@ -1,10 +1,12 @@
 <script lang="ts">
-  /* KES-12 — Python "serverless": panel overlay con editor de scripts,
-     consola en tiempo real (eventos Tauri) y control Run/Stop. */
+  // Python "serverless": editor, real-time console (Tauri events) and the
+  // Run/Stop control. It fills the Python workspace of the shell, so the rail
+  // — not a modal — decides when it is on screen.
 
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onDestroy, onMount } from "svelte";
+  import LineIcon from "../LineIcon.svelte";
 
   interface OutputPayload {
     stream: "stdout" | "stderr";
@@ -24,9 +26,7 @@
     text: string;
   }
 
-  let { open, onclose }: { open: boolean; onclose: () => void } = $props();
-
-  const DEFAULT_SCRIPT = `# Kestrel · Python serverless (KES-12)
+  const DEFAULT_SCRIPT = `# Kestrel · Python serverless
 # Accede a tus conexiones vía el helper 'kestrel' (ver docs/adr-003).
 import kestrel
 
@@ -97,27 +97,17 @@ for conn in kestrel.connections():
     }
   }
 
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && open) {
-      onclose();
-    }
-  }
-
   onMount(() => {
     wireEvents();
-    window.addEventListener("keydown", onKeydown);
   });
 
   onDestroy(() => {
-    window.removeEventListener("keydown", onKeydown);
     for (const unlisten of unlisteners) {
       unlisten();
     }
   });
 
-  // Auto-scroll de la consola al llegar líneas nuevas.
   $effect(() => {
-    if (!open) return;
     if (consoleEl) {
       consoleEl.scrollTop = consoleEl.scrollHeight;
     }
@@ -136,116 +126,56 @@ for conn in kestrel.connections():
   );
 </script>
 
-{#if open}
-  <div class="pyp-backdrop" role="dialog" aria-modal="true" aria-label="Python scripts">
-    <div class="pyp-panel">
-      <header class="pyp-header">
-        <div class="pyp-title">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="3" y="4" width="18" height="14" rx="2" />
-            <path d="m8 9 3 2.5L8 14" />
-            <path d="M12.5 14.5H16" />
-          </svg>
-          Python scripts
-        </div>
-        <div class="pyp-status" class:is-error={exitCode !== null && exitCode !== 0}>
-          <span class="pyp-dot" class:is-running={running}></span>
-          {statusText}
-        </div>
-        <button class="pyp-close" type="button" aria-label="Cerrar panel" title="Cerrar (Esc)" onclick={onclose}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            aria-hidden="true"
-          >
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-        </button>
-      </header>
+<section class="pyp-panel" aria-label="Python scripts">
+  <header class="pyp-header">
+    <div class="pyp-title">
+      <LineIcon name="terminal" />
+      Python scripts
+    </div>
+    <div class="pyp-status" class:is-error={exitCode !== null && exitCode !== 0}>
+      <span class="pyp-dot" class:is-running={running}></span>
+      {statusText}
+    </div>
+  </header>
 
-      <textarea
-        class="pyp-editor"
-        spellcheck="false"
-        placeholder="# Escribe aquí tu script Python…"
-        aria-label="Editor de scripts Python"
-        bind:value={script}
-      ></textarea>
+  <textarea
+    class="pyp-editor"
+    spellcheck="false"
+    placeholder="# Escribe aquí tu script Python…"
+    aria-label="Editor de scripts Python"
+    bind:value={script}
+  ></textarea>
 
-      <div class="pyp-toolbar">
-        <button
-          class="pyp-btn pyp-btn-primary"
-          type="button"
-          disabled={running}
-          onclick={runScript}
-        >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M7 4.5v15l13-7.5-13-7.5Z" />
-          </svg>
-          Run
-        </button>
-        <button class="pyp-btn pyp-btn-secondary" type="button" disabled={!running} onclick={stopScript}>
-          <span class="pyp-stop-icon"></span>
-          Stop
-        </button>
-      </div>
+  <div class="pyp-toolbar">
+    <button class="pyp-btn pyp-btn-primary" type="button" disabled={running} onclick={runScript}>
+      <LineIcon name="play" />
+      Run
+    </button>
+    <button class="pyp-btn pyp-btn-secondary" type="button" disabled={!running} onclick={stopScript}>
+      <span class="pyp-stop-icon"></span>
+      Stop
+    </button>
+  </div>
 
-      <div class="pyp-console-wrap">
-        <div class="pyp-console" bind:this={consoleEl}>
-          {#if lines.length === 0}
-            <div class="pyp-console-empty">La salida del script aparecerá aquí.</div>
-          {/if}
-          {#each lines as line, i (i)}
-            <div class="pyp-line pyp-line-{line.stream}">{line.text}</div>
-          {/each}
-        </div>
-      </div>
+  <div class="pyp-console-wrap">
+    <div class="pyp-console" bind:this={consoleEl}>
+      {#if lines.length === 0}
+        <div class="pyp-console-empty">La salida del script aparecerá aquí.</div>
+      {/if}
+      {#each lines as line, i (i)}
+        <div class="pyp-line pyp-line-{line.stream}">{line.text}</div>
+      {/each}
     </div>
   </div>
-{/if}
+</section>
 
 <style>
-  .pyp-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-    background: rgba(16, 17, 20, 0.6);
-    backdrop-filter: blur(2px);
-  }
-
   .pyp-panel {
     display: flex;
     flex-direction: column;
-    width: min(780px, 100%);
-    height: min(600px, 100%);
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
-    overflow: hidden;
+    flex: 1;
+    min-height: 0;
+    background: var(--bg);
   }
 
   .pyp-header {
@@ -253,9 +183,9 @@ for conn in kestrel.connections():
     align-items: center;
     gap: 12px;
     flex-shrink: 0;
-    padding: 0 10px 0 14px;
+    padding: 0 12px;
     height: 38px;
-    background: var(--bg-topbar);
+    background: var(--bg-sidebar);
     border-bottom: 1px solid var(--divider);
     user-select: none;
   }
@@ -264,8 +194,8 @@ for conn in kestrel.connections():
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     color: var(--text-primary);
   }
 
@@ -275,7 +205,7 @@ for conn in kestrel.connections():
     gap: 6px;
     margin-left: auto;
     font-family: var(--font-code);
-    font-size: 11px;
+    font-size: var(--font-size-body);
     color: var(--text-muted);
   }
   .pyp-status.is-error {
@@ -293,30 +223,10 @@ for conn in kestrel.connections():
     box-shadow: 0 0 0 3px rgba(25, 184, 107, 0.18);
   }
 
-  .pyp-close {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-md);
-    background: transparent;
-    color: var(--text-muted);
-    cursor: pointer;
-    transition:
-      background-color var(--transition),
-      color var(--transition);
-  }
-  .pyp-close:hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-
   .pyp-editor {
-    flex-shrink: 0;
+    flex: 1;
+    min-height: 160px;
     width: 100%;
-    height: 170px;
     padding: 12px 14px;
     resize: none;
     border: none;
@@ -326,7 +236,7 @@ for conn in kestrel.connections():
     background: var(--bg);
     color: var(--text-primary);
     font-family: var(--font-code);
-    font-size: 12.5px;
+    font-size: var(--font-size-body);
     line-height: 1.55;
     tab-size: 2;
     caret-color: var(--accent);
@@ -356,8 +266,8 @@ for conn in kestrel.connections():
     height: 28px;
     padding: 0 12px;
     border-radius: var(--radius-md);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-strong);
     cursor: pointer;
     transition:
       background-color var(--transition),
@@ -415,7 +325,7 @@ for conn in kestrel.connections():
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     font-family: var(--font-code);
-    font-size: 12px;
+    font-size: var(--font-size-body);
     line-height: 1.5;
   }
 

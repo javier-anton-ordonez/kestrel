@@ -1,5 +1,5 @@
 /* ============================================================
-   Kestrel — design tokens & global styles (KES-14 rework)
+   Kestrel — design tokens & global styles
    Canonical spec: "Descripción general.md" (repo root), §21
    practical token summary. Dark-only desktop aesthetic.
    Offline-safe: system font stacks only, no webfonts,
@@ -43,7 +43,13 @@
   --radius-card: 9px;
   --radius-lg: 12px;
 
-  /* Typography (spec §9 / §21) */
+  /* Typography (spec §9 / §21). This block is the only place that decides a
+     text size or weight: 12px / 500 are the floors for functional text (cells,
+     tree, column headers, labels, tooltips), 16px / 600 the title role. */
+  --font-size-body: 12px;
+  --font-size-title: 16px;
+  --font-weight-regular: 500;
+  --font-weight-strong: 600;
   --font-ui:
     Inter,
     ui-sans-serif,
@@ -79,7 +85,8 @@ body {
 
 body {
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   line-height: 1.5;
   background: var(--bg);
   color: var(--text-primary);
@@ -89,6 +96,16 @@ body {
 
 ::selection {
   background: rgba(40, 104, 246, 0.28);
+}
+
+/* Form controls take their typography from the UA stylesheet, so without this
+   every input, select and textarea would render at 400 — below the weight
+   floor the type scale sets for functional text. */
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-weight: inherit;
 }
 
 :focus-visible {
@@ -144,10 +161,35 @@ body {
 }
 
 .topbar-brand {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   letter-spacing: 0.02em;
   color: var(--text-secondary);
+}
+
+/* Chrome shared by the home topbar and the workspace shell topbar. */
+.topbar-main,
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topbar-title {
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-strong);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.topbar-meta {
+  font-family: var(--font-code);
+  font-size: var(--font-size-body);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .icon-btn {
@@ -222,8 +264,8 @@ body {
 }
 
 .version-label {
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   color: var(--text-muted);
   user-select: none;
 }
@@ -268,8 +310,8 @@ body {
   border: none;
   outline: none;
   font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   color: var(--text-primary);
 }
 
@@ -285,7 +327,7 @@ body {
 .kbd {
   flex-shrink: 0;
   font-family: var(--font-code);
-  font-size: 10px;
+  font-size: var(--font-size-body);
   line-height: 1;
   color: var(--text-muted);
   background: var(--surface-hover);
@@ -304,8 +346,8 @@ body {
 
 .section-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-strong);
   color: var(--text-primary);
 }
 
@@ -337,8 +379,8 @@ button {
   height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-md);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -378,7 +420,7 @@ button {
   color: var(--text-primary);
 }
 
-/* Destructive (KES-3 delete confirm; spec §18: red only on the action) */
+/* Destructive (spec §18: red only on the action) */
 .btn-danger {
   background: var(--error);
   border: 1px solid var(--error);
@@ -423,8 +465,8 @@ button {
   background: #ffffff;
   border: 1px solid #ffffff;
   color: #0d0e10;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-strong);
   user-select: none;
 }
 
@@ -437,8 +479,8 @@ button {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   cursor: pointer;
   transition:
     background-color var(--transition),
@@ -470,8 +512,8 @@ button {
   border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -569,8 +611,8 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   color: var(--text-primary);
 }
 
@@ -579,19 +621,19 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-code);
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   color: var(--text-muted);
 }
 
 /* ============================================================
-   Form fields & test status (KES-3 connection form/cards)
+   Form fields & test status (connection form/cards)
    ============================================================ */
 .field-label {
   display: block;
   margin-bottom: 5px;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   letter-spacing: 0.01em;
   color: var(--text-secondary);
 }
@@ -605,7 +647,7 @@ button {
   border-radius: var(--radius-md);
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--font-size-body);
   transition:
     border-color var(--transition),
     box-shadow var(--transition);
@@ -620,11 +662,11 @@ button {
 }
 .field-input--mono {
   font-family: var(--font-code);
-  font-size: 12px;
+  font-size: var(--font-size-body);
 }
 .field-input--mono::placeholder {
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--font-size-body);
 }
 
 /* Inline test/status feedback (form + card) */
@@ -633,7 +675,7 @@ button {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--font-size-body);
   line-height: 1.4;
 }
 .test-status--ok {

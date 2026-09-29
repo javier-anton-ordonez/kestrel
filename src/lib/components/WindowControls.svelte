@@ -1,7 +1,7 @@
 <script lang="ts">
-  /* KES-16: custom window chrome — min / max-restore / close buttons cluster.
-     Rendered at the right edge of the workspace topbar (home, schema and data
-     grid) so the window stays controllable with decorations:false.
+  /* Custom window chrome — min / max-restore / close buttons cluster.
+     Rendered at the right edge of the topbar (home and workspace shell) so the
+     window stays controllable with decorations:false.
      Uses Tauri v2 native window API (@tauri-apps/api/window). Double-click on
      the topbar drag region to maximize is handled natively by Tauri's
      drag.js on Linux (internal_toggle_maximize) — no handler needed here;
