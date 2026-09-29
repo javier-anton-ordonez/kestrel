@@ -1,17 +1,26 @@
 <script lang="ts">
   // Destructive-action confirm (spec §18 — red only on the warning icon, the
-  // warning text and the destructive button).
+  // warning text and the destructive button). The title, the body and the
+  // confirm label are the caller's, because the two destructive actions say
+  // different things: a connection is named, a row count is not.
   import Modal from "./Modal.svelte";
-  import type { ConnectionEntry } from "../types";
 
   let {
-    connection,
+    title,
+    body,
+    confirmLabel,
+    busyLabel = "Working…",
     onCancel,
     onConfirm,
     busy = false,
     error = null,
   }: {
-    connection: ConnectionEntry;
+    title: string;
+    /** The question, with the outcome spelled out (what will be removed, and that it cannot be undone). */
+    body: string;
+    confirmLabel: string;
+    /** What the button reads while the action is in flight. */
+    busyLabel?: string;
     onCancel: () => void;
     onConfirm: () => void;
     busy?: boolean;
@@ -19,12 +28,9 @@
   } = $props();
 </script>
 
-<Modal title="Delete connection" onClose={onCancel}>
+<Modal {title} onClose={onCancel}>
   <div class="confirm">
-    <p class="confirm-text">
-      Delete <strong class="confirm-name">{connection.name}</strong>? This only removes the saved
-      connection — the database itself is not touched.
-    </p>
+    <p class="confirm-text">{body}</p>
     {#if error}
       <p class="confirm-error" role="alert">{error}</p>
     {/if}
@@ -33,7 +39,7 @@
         Cancel
       </button>
       <button class="btn btn-danger" type="button" onclick={onConfirm} disabled={busy}>
-        {busy ? "Deleting…" : "Delete"}
+        {busy ? busyLabel : confirmLabel}
       </button>
     </footer>
   </div>
@@ -53,10 +59,6 @@
     margin: 0 0 16px;
     font-size: var(--font-size-body);
     color: var(--error);
-  }
-  .confirm-name {
-    font-weight: var(--font-weight-strong);
-    color: var(--text-primary);
   }
   .confirm-footer {
     display: flex;

@@ -479,6 +479,21 @@ fn constraint_violations_reach_the_caller_in_the_engine_own_words() {
         "{duplicate}"
     );
 
+    // The key itself: a new row may name its own `id`, so inserting one that is
+    // already taken has to reach the engine as a duplicate key and not be
+    // silently reassigned by the autoincrement.
+    let duplicate_key = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("id", integer(1)), ("name", text("Turing"))]),
+        })
+        .expect_err("id 1 is already taken")
+        .to_string();
+    assert!(
+        duplicate_key.contains("UNIQUE constraint failed: people.id"),
+        "{duplicate_key}"
+    );
+
     let not_null = connector
         .insert_row(&InsertRowRequest {
             table: "people".to_string(),

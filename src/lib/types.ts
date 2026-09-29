@@ -5,6 +5,8 @@
 // i64 is rounded and non-finite reals stay representable.
 // See docs/adr-006-virtualized-data-grid.md §4.
 
+import type { EditValue, EditValues } from "./rowEditing";
+
 export type EngineKind = "sqlite" | "mysql" | "mariadb" | "redis";
 
 /** One saved connection — the pm-fixed connections.json CONTRACT object. */
@@ -128,4 +130,31 @@ export interface TablePage {
   totalRows: number;
   offset: number;
   limit: number;
+}
+
+// Row-editing types — mirror src-tauri/src/db/write.rs (`EditValue`,
+// `InsertRowRequest`, `UpdateRowRequest`, `DeleteRowsRequest`).
+//
+// `EditValue` is the same tagged shape `TableCell` already has, for the same
+// reason: integers and reals are decimal strings so no `i64` is rounded and
+// `NaN`/`Infinity` survive the trip. `rowEditing.ts` builds these; nothing here
+// decides which engine type a value becomes — Rust does, from the column's
+// declared type.
+
+export type { EditValue, EditValues };
+
+export interface InsertRowRequest {
+  table: string;
+  values: Record<string, EditValue>;
+}
+
+export interface UpdateRowRequest {
+  table: string;
+  values: Record<string, EditValue>;
+  anchor: Record<string, EditValue>;
+}
+
+export interface DeleteRowsRequest {
+  table: string;
+  anchors: Record<string, EditValue>[];
 }

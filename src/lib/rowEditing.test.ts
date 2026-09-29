@@ -1,0 +1,373 @@
+// Row-editing state tests — the pure module (`rowEditing.ts`), no webview.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  allSelected,
+  anchorFor,
+  buildDeleteRequest,
+  buildInsertRequest,
+  buildUpdateRequest,
+  canEditCell,
+  canSelectAll,
+  cancelEdit,
+  cancelNewRow,
+  cellEditValue,
+  cellText,
+  clearSelection,
+  createRowEditingState,
+  deleteConfirmation,
+  editorPlaceholder,
+  filledColumnIndexes,
+  isEditing,
+  isSelected,
+  isWritable,
+  nextFilledColumn,
+  newRowText,
+  openCell,
+  startNewRow,
+  toggleRow,
+  toggleSelectAll,
+  withEditText,
+  withNewRowText,
+  writeFailed,
+  writeStarted,
+  writeSucceeded,
+} from "./rowEditing.ts";
+import type { SchemaObject, TableCell } from "./types.ts";
+
+const TABLE: Pick<SchemaObject, "name" | "kind" | "columns" | "primaryKey"> = {
+  name: "people",
+  kind: "table",
+  columns: [
+    { name: "id", dataType: "INTEGER", nullable: false },
+    { name: "name", dataType: "TEXT", nullable: false },
+    { name: "score", dataType: "REAL", nullable: true },
+  ],
+  primaryKey: ["id"],
+};
+
+const KEYLESS: Pick<SchemaObject, "name" | "kind" | "columns" | "primaryKey"> = {
+  name: "readings",
+  kind: "table",
+  columns: [
+    { name: "label", dataType: "TEXT", nullable: false },
+    { name: "value", dataType: "REAL", nullable: true },
+  ],
+  primaryKey: [],
+};
+
+const VIEW: Pick<SchemaObject, "name" | "kind" | "columns" | "primaryKey"> = {
+  ...TABLE,
+  name: "people_view",
+  kind: "view",
+};
+
+const ADA: TableCell[] = [
+  { type: "integer", value: "1" },
+  { type: "text", value: "Ada" },
+  { type: "real", value: "1.5" },
+];
+
+const GRACE: TableCell[] = [
+  { type: "integer", value: "2" },
+  { type: "text", value: "Grace" },
+  { type: "null" },
+];
+
+const HUGE: TableCell[] = [
+  { type: "integer", value: "9007199254740993" },
+  { type: "text", value: "two53" },
+  { type: "real", value: "NaN" },
+];
+
+const ROWS: TableCell[][] = [ADA, GRACE];
+
+function editing(cell: TableCell, rowIndex = 0, columnIndex = 0) {
+  return openCell(
+    createRowEditingState(),
+    { rowIndex, columnIndex },
+    cell,
+  );
+}
+
+test("a cell's wire value repeats its own tag, never a re-typed number", () => {
+  assert.deepEqual(cellEditValue(ADA[0]), { type: "integer", value: "1" });
+  assert.deepEqual(cellEditValue(ADA[2]), { type: "real", value: "1.5" });
+  assert.deepEqual(cellEditValue(GRACE[2]), { type: "null" });
+  // A value above 2^53 keeps every digit on the way to the backend.
+  assert.deepEqual(cellEditValue(HUGE[0]), {
+    type: "integer",
+    value: "9007199254740993",
+  });
+  assert.deepEqual(cellEditValue(HUGE[2]), { type: "real", value: "NaN" });
+  assert.equal(cellEditValue(undefined), null);
+});
+
+test("a binary cell is not sent, so it cannot be written back as its length", () => {
+  const blob: TableCell = { type: "blob", value: { byteLength: 12 } };
+  assert.equal(cellEditValue(blob), null);
+  assert.equal(cellText(blob), "<blob: 12 bytes>");
+});
+
+test("a NULL cell opens as an empty editor that says so", () => {
+  assert.equal(editorPlaceholder(GRACE[2]), "NULL");
+  assert.equal(editorPlaceholder(ADA[1]), "");
+  const opened = editing(GRACE[2], 1, 2);
+  assert.equal(opened.edit.draft, "", "NULL never opens as the text NULL");
+  assert.equal(cellText(GRACE[2]), "NULL", "but it is shown as NULL");
+});
+
+test("a view offers no write at all", () => {
+  assert.equal(isWritable(TABLE), true);
+  assert.equal(isWritable(VIEW), false);
+  assert.equal(canEditCell(TABLE, ADA, 0), true);
+  assert.equal(canEditCell(VIEW, ADA, 0), false);
+  const blob: TableCell = { type: "blob", value: { byteLength: 3 } };
+  assert.equal(
+    canEditCell(TABLE, [blob, ADA[1], ADA[2]], 0),
+    false,
+    "a binary cell stays readable but is not editable",
+  );
+});
+
+test("the anchor is the primary key, and every column when there is none", () => {
+  assert.deepEqual(anchorFor(TABLE, ADA), { id: { type: "integer", value: "1" } });
+  assert.deepEqual(anchorFor(KEYLESS, [ADA[1], ADA[2]]), {
+    label: { type: "text", value: "Ada" },
+    value: { type: "real", value: "1.5" },
+  });
+  // A row the grid cannot name is refused instead of anchored on less than it is.
+  const blob: TableCell = { type: "blob", value: { byteLength: 3 } };
+  assert.equal(anchorFor(TABLE, [blob, ADA[1], ADA[2]]), null);
+});
+
+test("the update request names the row by its key and writes one column", () => {
+  const state = withEditText(editing(ADA[1], 0, 1), "Ada Lovelace");
+  assert.deepEqual(buildUpdateRequest(state, TABLE, ADA, 0), {
+    table: "people",
+    values: { name: { type: "text", value: "Ada Lovelace" } },
+    anchor: { id: { type: "integer", value: "1" } },
+  });
+});
+
+test("an emptied editor writes nothing, so the column keeps its value", () => {
+  const nullEdited = editing(GRACE[2], 1, 2);
+  assert.equal(
+    buildUpdateRequest(nullEdited, TABLE, GRACE, 1),
+    null,
+    "a NULL the user left alone is not overwritten with an empty string",
+  );
+  const cleared = withEditText(editing(ADA[1]), "");
+  assert.equal(
+    buildUpdateRequest(cleared, TABLE, ADA, 0),
+    null,
+    "a cell emptied back to nothing sends no column at all",
+  );
+});
+
+test("a retyped number is sent as text, for the backend to read as the column", () => {
+  const state = withEditText(editing(ADA[2], 0, 2), "9");
+  const request = buildUpdateRequest(state, TABLE, ADA, 0);
+  assert.deepEqual(request?.values, { score: { type: "text", value: "9" } });
+  // "42" typed and 42 reported therefore cannot end up stored differently.
+  const reported = withEditText(editing({ type: "integer", value: "42" }, 0, 0), "42");
+  assert.deepEqual(buildUpdateRequest(reported, TABLE, ADA, 0)?.values, {
+    id: { type: "text", value: "42" },
+  });
+});
+
+test("an update is only built for the row the editor is on", () => {
+  const state = withEditText(editing(ADA[1]), "changed");
+  assert.equal(buildUpdateRequest(state, TABLE, GRACE, 1), null);
+  assert.equal(buildUpdateRequest(createRowEditingState(), TABLE, ADA, 0), null);
+
+  // A NULL outside the key is no obstacle: the anchor only needs the key, so the
+  // row is still addressable and the edit still lands.
+  const withNull = [ADA[0], ADA[1], { type: "null" } as TableCell];
+  const request = buildUpdateRequest(state, TABLE, withNull, 0);
+  assert.deepEqual(request?.anchor, { id: { type: "integer", value: "1" } });
+});
+
+test("cancelling an editor keeps the rows and the selection", () => {
+  const state = withEditText(editing(ADA[1]), "changed");
+  const selected = toggleRow(withEditText(state, "changed"), 1);
+  const cancelled = cancelEdit(selected);
+  assert.equal(cancelled.edit.target, null);
+  assert.deepEqual(cancelled.selected, [1]);
+  assert.equal(isEditing(cancelled, { rowIndex: 0, columnIndex: 1 }), false);
+});
+
+test("a failed write keeps the draft and shows the engine's own words", () => {
+  const state = withEditText(editing(ADA[1], 0, 1), "Ada Lovelace");
+  const started = writeStarted(state);
+  assert.equal(started.busy, true);
+  assert.equal(started.edit.saving, true);
+  const failed = writeFailed(
+    started,
+    "sqlite: UNIQUE constraint failed: people.name",
+  );
+  assert.equal(failed.busy, false);
+  assert.equal(failed.edit.saving, false);
+  assert.equal(failed.edit.draft, "Ada Lovelace", "the typing is still wanted");
+  assert.equal(
+    failed.edit.error,
+    "sqlite: UNIQUE constraint failed: people.name",
+  );
+  assert.equal(isEditing(failed, { rowIndex: 0, columnIndex: 1 }), true);
+});
+
+test("a write that landed closes the editor, drops the selection and reloads", () => {
+  const state = toggleRow(withEditText(editing(ADA[1]), "changed"), 1);
+  const done = writeSucceeded(writeStarted(state));
+  assert.equal(done.reload, true);
+  assert.equal(done.state.edit.target, null);
+  assert.deepEqual(done.state.selected, []);
+  assert.equal(done.state.busy, false);
+  assert.equal(done.state.newRow, null);
+});
+
+test("a new row starts empty and only carries what was typed", () => {
+  const started = startNewRow(createRowEditingState());
+  assert.deepEqual(started.newRow, { values: {}, columnIndex: 0 });
+  assert.equal(
+    buildInsertRequest(started, TABLE),
+    null,
+    "an all-empty row is not a row",
+  );
+  const typed = withNewRowText(started, TABLE, "Edsger");
+  assert.deepEqual(buildInsertRequest(typed, TABLE), {
+    table: "people",
+    values: { id: { type: "text", value: "Edsger" } },
+  });
+  const cleared = withNewRowText(typed, TABLE, "");
+  assert.equal(buildInsertRequest(cleared, TABLE), null);
+});
+
+test("a new row's cell shows what was typed, and a cleared cell reads back empty", () => {
+  const started = startNewRow(createRowEditingState());
+  assert.equal(newRowText(started, TABLE, 0), "");
+  // Typing lands on the column the editor is on, and reads back from that same
+  // column: the row has one editor, so the text has exactly one home.
+  const typed = withNewRowText(started, TABLE, "Alan");
+  assert.equal(newRowText(typed, TABLE, 0), "Alan");
+  assert.equal(newRowText(typed, TABLE, 1), "", "another column is not this one's text");
+  const cleared = withNewRowText(typed, TABLE, "");
+  assert.equal(newRowText(cleared, TABLE, 0), "");
+  assert.equal(buildInsertRequest(cleared, TABLE), null, "clearing it leaves nothing to insert");
+  assert.equal(newRowText(typed, TABLE, 9), "", "a column that does not exist holds nothing");
+  assert.equal(newRowText(cancelNewRow(typed), TABLE, 0), "");
+});
+
+test("Enter walks the filled columns of a new row and inserts when none is left", () => {
+  let state = startNewRow(createRowEditingState());
+  state = withNewRowText(state, TABLE, "3");
+  state = { ...state, newRow: { ...state.newRow!, columnIndex: 1 } };
+  assert.equal(
+    nextFilledColumn(state, TABLE),
+    null,
+    "nothing typed after this column: Enter inserts",
+  );
+  state = withNewRowText(state, TABLE, "Alan");
+  assert.deepEqual(Object.keys(state.newRow!.values), ["id", "name"]);
+  assert.equal(nextFilledColumn(state, TABLE), null, "on the last filled column");
+  const onEmptyColumn = { ...state, newRow: { ...state.newRow!, columnIndex: 2 } };
+  assert.equal(
+    nextFilledColumn(onEmptyColumn, TABLE),
+    null,
+    "an empty column past the last value inserts instead of jumping backwards",
+  );
+  assert.deepEqual(buildInsertRequest(onEmptyColumn, TABLE)?.values, {
+    id: { type: "text", value: "3" },
+    name: { type: "text", value: "Alan" },
+  });
+
+  // A value further right than the current column is where Enter goes next.
+  const typedId = withNewRowText(startNewRow(createRowEditingState()), TABLE, "3");
+  const typedScore = withNewRowText(
+    { ...typedId, newRow: { ...typedId.newRow!, columnIndex: 2 } },
+    TABLE,
+    "4.5",
+  );
+  assert.deepEqual(filledColumnIndexes(typedScore, TABLE), [0, 2]);
+  assert.equal(
+    nextFilledColumn({ ...typedScore, newRow: { ...typedScore.newRow!, columnIndex: 0 } }, TABLE),
+    2,
+    "Enter moves to the next value holding one",
+  );
+});
+
+test("opening a stored cell abandons a half-typed new row", () => {
+  const state = withNewRowText(startNewRow(createRowEditingState()), TABLE, "half");
+  const opened = openCell(state, { rowIndex: 0, columnIndex: 1 }, ADA[1]);
+  assert.equal(opened.newRow, null);
+  assert.equal(opened.edit.draft, "Ada");
+  assert.equal(buildInsertRequest(opened, TABLE), null);
+});
+
+test("cancelling a new row discards what was typed into it", () => {
+  const state = withNewRowText(startNewRow(createRowEditingState()), TABLE, "half");
+  const cancelled = cancelNewRow(state);
+  assert.equal(cancelled.newRow, null);
+  assert.equal(buildInsertRequest(cancelled, TABLE), null);
+});
+
+test("selection is a sorted set of row indices the header can describe", () => {
+  let state = createRowEditingState();
+  state = toggleRow(state, 1);
+  state = toggleRow(state, 0);
+  assert.deepEqual(state.selected, [0, 1]);
+  assert.equal(isSelected(state, 0), true);
+  state = toggleRow(state, 0);
+  assert.deepEqual(state.selected, [1]);
+
+  state = toggleSelectAll(createRowEditingState(), 2);
+  assert.deepEqual(state.selected, [0, 1]);
+  assert.equal(allSelected(state, 2), true);
+  state = toggleSelectAll(state, 2);
+  assert.deepEqual(state.selected, [], "a second click clears the selection");
+  assert.equal(allSelected(state, 2), false);
+  assert.equal(allSelected(createRowEditingState(), 0), null, "no rows, no state");
+  assert.equal(canSelectAll(0), false);
+  assert.equal(canSelectAll(2), true);
+  assert.deepEqual(clearSelection(state).selected, []);
+});
+
+test("the delete request names every ticked row and stops if one cannot be named", () => {
+  let state = toggleRow(createRowEditingState(), 1);
+  state = toggleRow(state, 0);
+  assert.deepEqual(buildDeleteRequest(state, TABLE, ROWS), {
+    table: "people",
+    anchors: [
+      { id: { type: "integer", value: "1" } },
+      { id: { type: "integer", value: "2" } },
+    ],
+  });
+  assert.equal(
+    buildDeleteRequest(createRowEditingState(), TABLE, ROWS),
+    null,
+    "nothing ticked deletes nothing",
+  );
+  const blob: TableCell = { type: "blob", value: { byteLength: 4 } };
+  assert.equal(
+    buildDeleteRequest(state, TABLE, [ADA, [blob, GRACE[1], GRACE[2]]]),
+    null,
+    "a row that cannot be anchored stops the request instead of being skipped",
+  );
+  assert.equal(
+    buildDeleteRequest(toggleRow(createRowEditingState(), 9), TABLE, ROWS),
+    null,
+    "an index past the loaded rows cannot be addressed",
+  );
+});
+
+test("the delete confirmation states how many rows are named", () => {
+  assert.deepEqual(deleteConfirmation(1), {
+    title: "Delete rows",
+    body: "Delete 1 row? This cannot be undone.",
+    confirmLabel: "Delete row",
+  });
+  const many = deleteConfirmation(3);
+  assert.match(many.body, /Delete 3 rows\?/);
+  assert.equal(many.confirmLabel, "Delete 3 rows");
+});
