@@ -27,9 +27,9 @@
 // of table they go with it ({@link switchTable}), because a stale page under
 // another table's title is a data-integrity failure, not a visual one.
 import type { TablePage, TablePageRequest, TableSort } from "./types";
-// Spelled with the extension because this is the first *value* import between
-// two pure modules here, and `node --test` resolves it — a type-only import is
-// erased before the runner ever looks at the specifier.
+// The extension is spelled out because this is the first *value* import between
+// two pure modules here, and `node --test` resolves it: a type-only import is
+// erased before the runner ever sees the specifier.
 import { NO_SORT, nextSort, type TreeSort } from "./schemaTree.ts";
 
 export const DEFAULT_PAGE_SIZE = 500;
