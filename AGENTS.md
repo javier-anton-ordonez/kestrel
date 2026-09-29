@@ -72,6 +72,8 @@ Agents live in `.opencode/agents/`. Roles:
 
 Any GitHub→backlog intake (only if a remote is configured later) is unidirectional and goes through `pm` — never into a third-party tracker.
 
+**`.opencode/agents/<role>.md` is the single source of truth for a role.** Do not duplicate a role as an OpenCode *skill*: `.agents/skills/` and `.claude/skills/` are auto-discovered project sources (the ID comes from the path, not the frontmatter `name`), so a copy there is loaded and advertised to the model as a second, parallel definition of that role — and it rots silently, since nothing derives it from the agent. A skill is for reusable *task* knowledge (how to cut a release, how to run a migration), not for re-describing a role that already has an agent. If a duplicate of an existing role shows up, that is drift: report it to `meta` (or `@meta`) instead of editing it.
+
 ## Stack — Rust + Svelte/TS + databases
 
 - **Language**: Rust. Toolchain baseline (must stay green on every task):
