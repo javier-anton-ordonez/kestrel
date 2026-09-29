@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{Connection, OptionalExtension, types::ValueRef};
 
 use super::connector::{
     Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
@@ -231,11 +231,16 @@ impl SqliteConnector {
 
     /// `sqlite_master.type` for one name. The name is bound, not interpolated.
     fn object_kind(&self, table: &str) -> Result<Option<SchemaObjectKind>, ConnectorError> {
-        let kind: Option<String> = self.conn.query_row(
-            "SELECT type FROM sqlite_master WHERE name = ?1",
-            [table],
-            |row| row.get(0),
-        )?;
+        // `optional` rather than a bare `query_row`: a name that is not in the
+        // catalog is an answer ("no such object"), not a driver error.
+        let kind: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT type FROM sqlite_master WHERE name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .optional()?;
         Ok(match kind.as_deref() {
             Some("table") => Some(SchemaObjectKind::Table),
             Some("view") => Some(SchemaObjectKind::View),
