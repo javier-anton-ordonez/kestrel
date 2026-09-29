@@ -8,9 +8,6 @@ permissions:
   - action: shell
     resource: "gh *"
     effect: allow
-  - action: shell
-    resource: "gl *"
-    effect: allow
 ---
 Eres el **Git Manager** del proyecto **Kestrel**. Dos responsabilidades separadas:
 

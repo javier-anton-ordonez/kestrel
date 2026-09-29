@@ -64,7 +64,7 @@ All work in this repository is tracked **in the repo** in [`backlog.json`](backl
 Agents live in `.opencode/agents/`. Roles:
 
 - **pm** (main orchestrator, `primary`): plans, prioritizes, decides which agent does what and when, unblocks loops. Owner of `backlog.json` (creates entries, writes descriptions and acceptance criteria).
-- **desarrollador**: implements Rust code, creates the branch and commits for its own ticket.
+- **desarrollador**: implements Rust and Svelte/TS code, creates the branch and commits for its own ticket.
 - **tester**: writes/runs tests and verifies acceptance criteria.
 - **reviewer**: read-only gate (diff, security, quality). Never edits code.
 - **git-manager**: repo mechanics (branches, push, PRs) and GitHub issue triage handed to `pm` for `backlog.json`.
@@ -72,7 +72,7 @@ Agents live in `.opencode/agents/`. Roles:
 
 Any GitHub→backlog intake (only if a remote is configured later) is unidirectional and goes through `pm` — never into a third-party tracker.
 
-## Stack — Rust + databases
+## Stack — Rust + Svelte/TS + databases
 
 - **Language**: Rust. Toolchain baseline (must stay green on every task):
   - `cargo build`
@@ -80,10 +80,18 @@ Any GitHub→backlog intake (only if a remote is configured later) is unidirecti
   - `cargo test`
   - `cargo clippy --all-targets --all-features -- -D warnings`
   - `cargo fmt --check`
+- **Frontend baseline** (Svelte/TS — same rule: green on every task that touches `src/`):
+  - `npm test` — unit tests of the pure modules (`node --test`, no browser, no DOM). Needs **Node ≥ 22.18** (native TS type stripping; `package.json` pins no `engines`, so an older Node breaks the suite).
+  - `npm run build` — `vite build`.
+  - `npm run check:ts` — `tsc --noEmit` over `src/**/*.ts`.
+  - `npm run check` — `svelte-check`; the **only** gate that type-checks `.svelte` components, because `tsc` cannot parse them. A ticket that requires only `check:ts` leaves the components unchecked.
+  - A ticket touching `src/` must list the frontend baseline in its `criterios_aceptacion` (that text belongs to the `pm`). If it doesn't, ask the `pm` to add it — a green cargo-only run is not "baseline verde".
+- **Frontend tests**: testable logic lives in a plain module next to its test (`src/lib/gridState.ts` + `src/lib/gridState.test.ts` — the KES-5 precedent), using `node:test` + `node:assert`. Components stay thin: anything verifiable without a webview belongs in a module, not in a `.svelte` file.
+  - **Gotcha — the `test` glob must be quoted and recursive**: `node --test "src/**/*.test.ts"`. npm runs scripts through `sh`, where an unquoted `**` collapses to a single level, and a non-recursive glob (`src/lib/*.test.ts`) makes subdirectory tests disappear *silently* — a green run that proves nothing. After adding a test file, check that the reported test count went up; if it didn't, the runner isn't picking the file up.
 - **UI**: Tauri 2 (webview) + Svelte frontend (TypeScript) — decided in `docs/adr-001-stack.md`; record further decisions in `docs/`.
-- **Database access in v1**: `rusqlite`/`sqlx` (SQLite), `mysql`/`mysql_async` (MySQL/MariaDB), `redis-rs` (Redis) — exact crates TBD in KES-2 (ADR-002). PostgreSQL/MSSQL/MongoDB/ClickHouse are out of v1.
+- **Database access in v1**: `rusqlite` (SQLite, bundled), `mysql` (MySQL/MariaDB), `redis` (Redis) — chosen in the KES-2 spike, rationale in `docs/adr-002-connectors.md`. PostgreSQL/MSSQL/MongoDB/ClickHouse are out of v1.
 - **Python**: external `python3` subprocess for "serverless" scripts (no `pyo3` embedding in v1).
-- **SO v1**: Linux. Crate rename `dbvisualizer` → `kestrel` tracked in KES-1.
+- **SO v1**: Linux (crate `kestrel`, renamed from `dbvisualizer` in KES-1).
 - **Git remote: NOT configured yet** for this repo (the user will decide). Do not assume a remote exists; `git-manager` works locally until then.
 
 ## Harness self-maintenance
@@ -111,6 +119,6 @@ Any GitHub→backlog intake (only if a remote is configured later) is unidirecti
   - Then a **deny list** (the safety net) for destructive/state-mutating commands: privilege escalation (`sudo`, `su`, `pkexec`, `doas`), ownership/perms (`chown`, `chmod` — with `chmod +x *` carve-out), file teardown (`rm`, `rmdir`, `unlink`, `mv`, `mvdir`, `dd`), disk ops (`mkfs*`, `fdisk`, `parted`), power (`shutdown`, `reboot`, `poweroff`, `halt`), user/system mutation (`crontab`, `passwd`), systemd mutation (`systemctl start|stop|restart|reload|enable|disable|mask|unmask|kill|poweroff|reboot|halt|suspend|hibernate|kexec|isolate|set-default|emergency|rescue`), sysv services (`service * start|stop|restart|reload|force-reload`), docker destruction (`docker rm|rmi|stop|kill|volume rm`, `docker * prune *`, `docker compose down`, `docker-compose down`), git destruction (`git reset --hard`, `git clean` — with `git clean -n*` / `--dry-run*` carve-outs —, `git checkout -B`, `git push --force|-f|--force-with-lease`, `git branch -D`, `git stash drop|clear`), package teardown (`cargo clean|uninstall`, `npm uninstall|remove|rm`, `pip|pip3|python -m pip|python3 -m pip uninstall`), and redirections to system dirs (`* > /etc|/usr|/var|/root/*`, `* >> …`, `tee * <dir>/*`).
   - **`ask` rules (prompt once; "Allow always" saves a project-scoped allow)**: `docker run` (containers are used for DB tests, but mounts/privileged mode make it prompt), the `kill -9`/SIGKILL family (SIGKILL could kill the OpenCode background service; TERM/INT stay allowed), `git push --delete`/`-d` (deletes remote branches — git-manager's cleanup once a remote exists). Saved approvals **never** override a configured `deny`.
   - **Escalation**: a workflow that genuinely needs a denied command is reported (to PM/user) and `meta` adds a precise carve-out placed after the corresponding deny. Pattern-level `deny` does **not** break subagent spawning — only a top-level `shell: deny` / `read: deny` effect in a frontmatter does (never add that).
-  - **`rm` carve-out for throwaway scratch files** (escalation from tester + desarrollador, 2026-09-26): agents may delete their own probe files with `rm src-tauri/tests/qa_*`, `rm src-tauri/tests/zz_*` and `rm /tmp/opencode/*` (no flags). Anything else — `rm -f`, `rm -rf`, `rmdir`, `unlink`, or `rm` on any other path — stays denied and must be escalated or asked of the human. Naming a scratch file `qa_*` / `zz_*` is the convention that keeps it self-cleanable.
+  - **`rm` carve-out for throwaway scratch files** (escalation from tester + desarrollador, 2026-09-26; extended to the frontend by the reviewer, 2026-09-28): agents may delete their own probe files with `rm src-tauri/tests/qa_*`, `rm src-tauri/tests/zz_*`, `rm src/lib/zz_*`, `rm src/lib/qa_*` and `rm /tmp/opencode/*` (no flags). The `src/lib/` rules also cover nested probe files at any depth (`src/lib/components/zz_x.ts`, `src/lib/components/python/zz_x.ts`) — pass the **concrete path**, not a shell glob, so it is not left to zsh to expand. Anything else — `rm -f`, `rm -rf`, `rmdir`, `unlink`, or `rm` on any other path (e.g. a real `src/lib/gridState.ts`) — stays denied and must be escalated or asked of the human. Naming a scratch file `qa_*` / `zz_*` is the convention that keeps it self-cleanable.
   - **Limitations** (the deny list is an accident/autopilot safety net, **not** a security sandbox): any agent with `edit` + `execute` can script arbitrary host commands (`bash script.sh` is allowed), and `shell` runs with the host user's filesystem/process/network authority. Redirection denies are best-effort (they only match if the shell scanner produces the full compound text; `~` is not expanded in shell resources). Informative commands need no rules anymore — the default covers them.
   - Matching note: a `shell` pattern ending in ` *` also matches the bare command (V2 matching rule, see https://opencode.ai/v2/docs/permissions).
