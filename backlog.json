@@ -432,7 +432,7 @@
       "prioridad": "P1",
       "fecha_inicio": "2026-09-29",
       "fecha_fin": null,
-      "commit": null,
+      "commit": "d7d11bf",
       "criterios_aceptacion": [
         "Columna de objetos con tablas y vistas ordenadas alfabeticamente, con flecha (> / v) de expandir y contraer",
         "Expandir una tabla muestra sus columnas (nombre + tipo) con icono de llave: naranja = primary key, azul = foreign key, con tooltip indicando la tabla referenciada en la FK",
