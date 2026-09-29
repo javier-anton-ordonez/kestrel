@@ -463,6 +463,26 @@
         "Migrar el filtro unico de texto de KES-5 al primer filtro de la lista sin perder funcionalidad",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
+    },
+    {
+      "id": "KES-25",
+      "nombre": "Un solo vocabulario de iconos: migrar los SVG crudos a LineIcon",
+      "descripcion": "KES-22 introdujo el vocabulario compartido de iconos lineales (src/lib/icons.ts + LineIcon.svelte) para el rail, pero el resto de la aplicacion sigue dibujando 26 <svg> crudos a mano en ConnectionCard, DataGrid, SchemaViewer, WindowControls, ConnectionForm y Modal, con tamanos mezclados (11, 12, 13, 14, 15 y 16 px) frente a la escala de 14-16 px acordada. El criterio 1 de KES-22 es scoped al rail, asi que KES-22 cierra bien, pero el fallo real es que el modulo que existe para ser la fuente unica miente en su doc y hay glifos duplicados dibujados a mano (por ejemplo el chevron de SchemaViewer y el de DataGrid). Este ticket migra todos los iconos funcionales al vocabulario y fija una escala unica. No es solo cosmetico: es lo que hace cierto el invariante que KES-22 dejo escrito. El revisor de KES-22 decidio expresamente que esto no bloqueaba el merge de KES-22. Excepcion admitida: el logo de la marca en App.svelte, que no es icono funcional (trazo 2.6 y color fijo) y quedara documentada con el motivo.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "No queda ningun <svg> crudo en src/ para iconos funcionales; la unica excepcion es el logo de la marca en App.svelte, con un comentario que explica por que no es icono funcional",
+        "Escala unica: todo LineIcon se pide con 14, 15 o 16 px; no quedan 11, 12 ni 13 px en iconos funcionales",
+        "Los iconos migrados usan stroke 1.5 y currentColor; ninguno conserva color fijo ni relleno heredado del SVG antiguo",
+        "Un mismo significado se dibuja con un unico glifo: no hay dos chevrons, ni dos lapices, ni dos flechas de paginacion dibujados a mano",
+        "El doc de src/lib/icons.ts describe el estado real y su invariante es cierto: toda fuente de icono funcional pasa por el vocabulario",
+        "El estado activo del rail y los estados hover y focus de los botones con icono siguen funcionando tras la migracion",
+        "Tests: icons.test.ts falla ante un icono funcional dibujado como <svg> crudo fuera de App.svelte y ante un tamano fuera de la escala; el escaneo cubre tambien App.svelte",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
     }
   ]
 }
