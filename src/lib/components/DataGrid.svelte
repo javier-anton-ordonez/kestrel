@@ -37,7 +37,14 @@
     type GridFilterRequest,
     type GridSortRequest,
   } from "../gridState";
-  import { NO_SORT, nextSort, typeGlyph as typeGlyphOf } from "../schemaTree";
+  import {
+    NO_SORT,
+    nextSort,
+    sortDirectionOf,
+    sortGlyph,
+    typeGlyph as typeGlyphOf,
+    type TreeSort,
+  } from "../schemaTree";
   import type {
     ConnectionEntry,
     SchemaObject,
@@ -89,6 +96,12 @@
   const requestedPage = $derived(view.requestedPage);
   const sortColumn = $derived(view.draft.sortColumn);
   const sortAscending = $derived(view.draft.sortAscending);
+  // The order the headers describe. `../schemaTree` answers what a given column
+  // header shows, so the grid header and the tree row cannot disagree on it.
+  const draftSort = $derived<TreeSort>({
+    column: sortColumn,
+    ascending: sortAscending,
+  });
   const filterColumn = $derived(view.draft.filterColumn);
   const pageSize = $derived(view.draft.pageSize);
   // Raw filter-box text. It is the user's own: only typing, Clear and a failed
@@ -229,7 +242,7 @@
   }
 
   function sortBy(column: string) {
-    view = withSort(view, nextSort({ column: sortColumn, ascending: sortAscending }, column));
+    view = withSort(view, nextSort(draftSort, column));
     void load(1);
   }
 
@@ -312,6 +325,10 @@
 
   function isPrimaryKey(name: string): boolean {
     return table.primaryKey.includes(name);
+  }
+
+  function orderGlyph(name: string): string {
+    return sortGlyph(sortDirectionOf(draftSort, name));
   }
 
   function cellText(cell: TableCell | undefined): string {
@@ -402,7 +419,7 @@
     <span class="sort-summary" class:sort-summary--active={sortColumn !== null}>
       {sortColumn === null
         ? "Unsorted"
-        : `Sorted by ${sortColumn} ${sortAscending ? "↑" : "↓"}`}
+        : `Sorted by ${sortColumn} ${orderGlyph(sortColumn)}`}
     </span>
     <button class="btn btn-secondary refresh-button" type="button" onclick={() => void load()}
       disabled={loading}>
@@ -475,9 +492,7 @@
               class="header-cell"
               class:header-cell--active={sortColumn === column}
               role="columnheader"
-              aria-sort={sortColumn === column
-                ? (sortAscending ? "ascending" : "descending")
-                : "none"}
+              aria-sort={sortDirectionOf(draftSort, column)}
             >
               <button type="button" onclick={() => sortBy(column)}
                 title={`Sort by ${column}`}>
@@ -487,7 +502,7 @@
                 {/if}
                 <span class="column-name">{column}</span>
                 <span class="sort-glyph" aria-hidden="true">
-                  {sortColumn === column ? (sortAscending ? "↑" : "↓") : "↕"}
+                  {orderGlyph(column)}
                 </span>
               </button>
             </div>
