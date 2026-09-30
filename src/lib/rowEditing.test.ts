@@ -19,6 +19,7 @@ import {
   deleteConfirmation,
   editorPlaceholder,
   filledColumnIndexes,
+  hasPendingChange,
   isEditing,
   isSelected,
   isWritable,
@@ -28,9 +29,11 @@ import {
   startNewRow,
   toggleRow,
   toggleSelectAll,
+  unnamedRowMessage,
   withEditText,
   withNewRowText,
   writeFailed,
+  writeNotSent,
   writeStarted,
   writeSucceeded,
 } from "./rowEditing.ts";
@@ -370,4 +373,25 @@ test("the delete confirmation states how many rows are named", () => {
   const many = deleteConfirmation(3);
   assert.match(many.body, /Delete 3 rows\?/);
   assert.equal(many.confirmLabel, "Delete 3 rows");
+});
+
+test("a write that could not be built says so instead of failing silently", () => {
+  const state = withEditText(editing(ADA[1], 0, 1), "Ada Lovelace");
+  assert.notEqual(buildUpdateRequest(state, TABLE, ADA, 0), null);
+  const refused = writeNotSent(state, unnamedRowMessage("update"));
+  assert.equal(refused.edit.draft, "Ada Lovelace", "the typing is still wanted");
+  assert.match(refused.edit.error ?? "", /^Nothing was saved\./);
+  assert.equal(isEditing(refused, { rowIndex: 0, columnIndex: 1 }), true);
+  assert.match(
+    unnamedRowMessage("delete"),
+    /^Nothing was deleted\./,
+    "the confirmed outcome is named, not left to be guessed",
+  );
+});
+
+test("an emptied editor is no change to report", () => {
+  const cleared = withEditText(editing(ADA[1]), "");
+  assert.equal(hasPendingChange(cleared), false);
+  assert.equal(hasPendingChange(withEditText(cleared, "Ada")), true);
+  assert.equal(buildUpdateRequest(cleared, TABLE, ADA, 0), null);
 });

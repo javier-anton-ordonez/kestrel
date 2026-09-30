@@ -59,6 +59,7 @@
     createRowEditingState,
     deleteConfirmation,
     editorPlaceholder,
+    hasPendingChange,
     isEditing,
     isSelected,
     isWritable,
@@ -68,9 +69,11 @@
     startNewRow,
     toggleRow,
     toggleSelectAll,
+    unnamedRowMessage,
     withEditText,
     withNewRowText,
     writeFailed,
+    writeNotSent,
     writeStarted,
     writeSucceeded,
   } from "../rowEditing";
@@ -526,7 +529,9 @@
       target.rowIndex,
     );
     if (request === null) {
-      editing = cancelEdit(editing);
+      editing = hasPendingChange(editing)
+        ? writeNotSent(editing, unnamedRowMessage("update"))
+        : cancelEdit(editing);
       return;
     }
     await runUpdate(request);
@@ -592,7 +597,9 @@
   async function confirmDelete() {
     const request = buildDeleteRequest(editing, table, rows);
     if (request === null) {
-      confirmingDelete = false;
+      // The dialog stays open on purpose: it is the only place deleteError is
+      // rendered, so closing it here would throw the reason away.
+      deleteError = unnamedRowMessage("delete");
       return;
     }
     editing = writeStarted(editing);

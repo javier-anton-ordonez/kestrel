@@ -231,6 +231,26 @@ export function writeFailed(state: RowEditingState, message: string): RowEditing
 }
 
 /**
+ * A write that never reached the engine: the request could not be built, so
+ * nothing was sent and nothing changed. The draft stays for the same reason it
+ * survives a rejected write — the user typed it and may still want it — and the
+ * message has to say that nothing was written, because nothing was attempted.
+ */
+export function writeNotSent(state: RowEditingState, message: string): RowEditingState {
+  return { ...state, edit: { ...state.edit, error: message } };
+}
+
+/**
+ * Whether an open editor holds a change worth sending. An emptied editor is
+ * "leave this column alone" rather than "store an empty string": the editor
+ * closes and the cell visibly keeps its stored value, so there is no refusal to
+ * report.
+ */
+export function hasPendingChange(state: RowEditingState): boolean {
+  return state.edit.draft !== "";
+}
+
+/**
  * A write that landed. The editor closes and the selection is dropped: both
  * describe rows the reloaded page is about to replace, and a selected row that no
  * longer exists would be a delete request for a row the user cannot see.
@@ -443,6 +463,21 @@ export function buildDeleteRequest(
     anchors.push(anchor);
   }
   return { table: object.name, anchors };
+}
+
+/**
+ * What a write that could not even be built has to say.
+ *
+ * Nothing was sent and nothing changed, so the message says both: a confirmed
+ * delete that ends in silence, or a draft that vanishes, leaves the user
+ * deciding whether their rows are gone. The cause is always a row the anchor
+ * cannot name — a binary column the grid only reports the length of, or a row
+ * the loaded page no longer holds.
+ */
+export function unnamedRowMessage(action: "delete" | "update"): string {
+  return action === "delete"
+    ? "Nothing was deleted. A selected row cannot be named: binary column, or no longer on this page."
+    : "Nothing was saved. The row cannot be named: binary column, or no longer on this page.";
 }
 
 /**
