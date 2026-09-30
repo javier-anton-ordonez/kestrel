@@ -327,8 +327,8 @@ fn mysql_keyless_rows_are_only_written_when_the_whole_row_is_unique() {
         .to_string();
     assert!(message.contains("more than one row"), "{message}");
 
-    // A row that is unique is writable, NULL included: the anchor compares with
-    // `IS`, which is MySQL's null-safe equality.
+    // A row that is unique is writable, NULL included: the anchor names its NULL
+    // columns with `IS NULL`, which is the spelling MySQL does have.
     let unique: &[(&str, EditValue)] = &[
         ("label", text("unique")),
         ("value", EditValue::Integer(3)),

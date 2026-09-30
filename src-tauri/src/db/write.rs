@@ -12,7 +12,9 @@
 //!   from it;
 //! - the anchoring rule. A write is never built without a `WHERE`, and that
 //!   `WHERE` is the row's primary key — or, for a table with none, the whole row,
-//!   and only once the row has been proven to be unique.
+//!   and only once the row has been proven to be unique. It is built from the
+//!   anchor's own values, so a NULL anywhere in a keyless row is nameable and the
+//!   clause and the values it binds are produced by the same pass.
 //!
 //! Statement building is shared too: the two v1 SQL engines differ only in how an
 //! identifier is quoted, and both bind values positionally with `?`.
@@ -162,6 +164,20 @@ impl WriteTarget {
     }
 }
 
+/// One column of a row's anchor, with the value its `WHERE` compares against.
+#[derive(Debug, Clone, PartialEq)]
+struct AnchorColumn {
+    name: String,
+    value: BindValue,
+}
+
+/// A `WHERE` built from an anchor, with the values it binds.
+#[derive(Debug, Clone, PartialEq)]
+struct AnchorPredicate {
+    clause: String,
+    values: Vec<BindValue>,
+}
+
 /// A statement ready to run, with the values to bind in order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WritePlan {
@@ -246,7 +262,7 @@ pub(crate) fn plan_insert(
     })
 }
 
-/// `UPDATE "t" SET "a" = ? WHERE "k" IS ?`.
+/// `UPDATE "t" SET "a" = ? WHERE "k" = ?`.
 pub(crate) fn plan_update(
     dialect: SqlDialect,
     table: &str,
@@ -259,29 +275,30 @@ pub(crate) fn plan_update(
         )));
     }
     let anchor = anchor_bindings(table, target, &request.anchor)?;
+    let predicate = anchor_predicate(dialect, &anchor);
 
     let mut assignments = Vec::with_capacity(request.values.len());
-    let mut values = Vec::with_capacity(request.values.len() + anchor.len());
+    let mut values = Vec::with_capacity(request.values.len() + predicate.values.len());
     for (name, value) in &request.values {
         let column = known_column(target, table, name)?;
         assignments.push(format!("{} = ?", dialect.quote(&column.name)));
         values.push(bind_column_value(column, value.clone())?);
     }
-    values.extend(anchor.iter().cloned());
+    values.extend(predicate.values.iter().cloned());
 
     Ok(WritePlan {
         sql: format!(
             "UPDATE {} SET {} WHERE {}",
             dialect.quote(table),
             assignments.join(", "),
-            where_clause(dialect, &target.anchor_columns())
+            predicate.clause
         ),
         values,
-        unique_row_check: unique_row_check(dialect, table, target, &anchor),
+        unique_row_check: unique_row_check(dialect, table, target, &predicate),
     })
 }
 
-/// `DELETE FROM "t" WHERE "k" IS ?`.
+/// `DELETE FROM "t" WHERE "k" = ?`.
 pub(crate) fn plan_delete(
     dialect: SqlDialect,
     table: &str,
@@ -289,23 +306,24 @@ pub(crate) fn plan_delete(
     anchor: &BTreeMap<String, EditValue>,
 ) -> Result<WritePlan, ConnectorError> {
     let anchor = anchor_bindings(table, target, anchor)?;
+    let predicate = anchor_predicate(dialect, &anchor);
     Ok(WritePlan {
         sql: format!(
             "DELETE FROM {} WHERE {}",
             dialect.quote(table),
-            where_clause(dialect, &target.anchor_columns())
+            predicate.clause
         ),
-        values: anchor.clone(),
-        unique_row_check: unique_row_check(dialect, table, target, &anchor),
+        values: predicate.values.clone(),
+        unique_row_check: unique_row_check(dialect, table, target, &predicate),
     })
 }
 
-/// The anchor's values, in the order its `WHERE` clause uses them.
+/// The anchor's columns, each with the value the request gave for it.
 fn anchor_bindings(
     table: &str,
     target: &WriteTarget,
     anchor: &BTreeMap<String, EditValue>,
-) -> Result<Vec<BindValue>, ConnectorError> {
+) -> Result<Vec<AnchorColumn>, ConnectorError> {
     let required = target.anchor_columns();
     if required.is_empty() {
         return Err(ConnectorError::Other(format!(
@@ -326,37 +344,60 @@ fn anchor_bindings(
             )));
         }
     }
-    required
-        .iter()
-        .map(|name| bind_anchor_value(anchor[name].clone()))
-        .collect()
+    let mut bound = Vec::with_capacity(required.len());
+    for name in &required {
+        bound.push(AnchorColumn {
+            name: name.clone(),
+            value: bind_anchor_value(anchor[name].clone())?,
+        });
+    }
+    Ok(bound)
 }
 
-fn where_clause(dialect: SqlDialect, columns: &[String]) -> String {
-    // `IS` instead of `=`: a keyless anchor is the whole row, and a row holding
-    // NULL can never be named by `col = ?` because that comparison is never true.
-    // `IS` is the null-safe equality of both engines, and for a non-null value it
-    // compares exactly like `=`.
-    columns
-        .iter()
-        .map(|name| format!("{} IS ?", dialect.quote(name)))
-        .collect::<Vec<_>>()
-        .join(" AND ")
+/// The anchor's `WHERE` and the values it binds, from one pass over the same
+/// column-to-value pairs: a NULL names its column with `IS NULL` and binds
+/// nothing, every other value becomes a `=` placeholder.
+///
+/// `col = ?` is never true for a NULL, so a keyless row — anchored on every
+/// column, and a NULL in one of them in most tables — could not be named at all.
+/// The other spelling for this, `<=>`, is not portable, and `IS` is not an
+/// equality operator in MySQL/MariaDB: there it only ever precedes NULL.
+fn anchor_predicate(dialect: SqlDialect, anchor: &[AnchorColumn]) -> AnchorPredicate {
+    let mut clause = Vec::with_capacity(anchor.len());
+    let mut values = Vec::with_capacity(anchor.len());
+    for column in anchor {
+        let name = dialect.quote(&column.name);
+        match &column.value {
+            BindValue::Null => clause.push(format!("{name} IS NULL")),
+            value => {
+                clause.push(format!("{name} = ?"));
+                values.push(value.clone());
+            }
+        }
+    }
+    AnchorPredicate {
+        clause: clause.join(" AND "),
+        values,
+    }
 }
 
+/// The query that proves a keyless anchor names exactly one row, reusing the
+/// write's own clause and values: the moment the two compare differently,
+/// "unique" stops meaning "one row", because the check would be answering a
+/// question the write never asks.
 fn unique_row_check(
     dialect: SqlDialect,
     table: &str,
     target: &WriteTarget,
-    values: &[BindValue],
+    predicate: &AnchorPredicate,
 ) -> Option<RowMatchCheck> {
     target.anchor_needs_unique_row().then(|| RowMatchCheck {
         sql: format!(
             "SELECT 1 FROM {} WHERE {} LIMIT 2",
             dialect.quote(table),
-            where_clause(dialect, &target.anchor_columns())
+            predicate.clause
         ),
-        values: values.to_vec(),
+        values: predicate.values.clone(),
     })
 }
 
@@ -748,7 +789,7 @@ mod tests {
         let plan =
             plan_update(SqlDialect::Sqlite, "items", &target(&["id"]), &request).expect("plan");
 
-        assert_eq!(plan.sql, r#"UPDATE "items" SET "name" = ? WHERE "id" IS ?"#);
+        assert_eq!(plan.sql, r#"UPDATE "items" SET "name" = ? WHERE "id" = ?"#);
         assert_eq!(
             plan.values,
             vec![BindValue::Text("Ada".to_string()), BindValue::Integer(4)]
@@ -815,17 +856,16 @@ mod tests {
 
         assert_eq!(
             plan.sql,
-            "UPDATE `items` SET `name` = ? WHERE `id` IS ? AND `name` IS ? AND `score` IS ?"
+            "UPDATE `items` SET `name` = ? WHERE `id` = ? AND `name` = ? AND `score` IS NULL"
         );
-        // A NULL in the anchor has to be bound as NULL: the row holds one, and only
-        // `IS` can name it.
+        // A NULL in the anchor is named by `IS NULL`, which takes no placeholder:
+        // the bound values are exactly the two the clause asks for.
         assert_eq!(
             plan.values,
             vec![
                 BindValue::Text("A.".to_string()),
                 BindValue::Integer(1),
                 BindValue::Text("Ada".to_string()),
-                BindValue::Null,
             ]
         );
         let check = plan
@@ -833,15 +873,11 @@ mod tests {
             .expect("a keyless row write must prove it names one row");
         assert_eq!(
             check.sql,
-            "SELECT 1 FROM `items` WHERE `id` IS ? AND `name` IS ? AND `score` IS ? LIMIT 2"
+            "SELECT 1 FROM `items` WHERE `id` = ? AND `name` = ? AND `score` IS NULL LIMIT 2"
         );
         assert_eq!(
             check.values,
-            vec![
-                BindValue::Integer(1),
-                BindValue::Text("Ada".to_string()),
-                BindValue::Null
-            ]
+            vec![BindValue::Integer(1), BindValue::Text("Ada".to_string())]
         );
 
         let request = UpdateRowRequest {
@@ -862,7 +898,7 @@ mod tests {
             &pairs(&[("id", EditValue::Integer(4))]),
         )
         .expect("plan");
-        assert_eq!(plan.sql, r#"DELETE FROM "items" WHERE "id" IS ?"#);
+        assert_eq!(plan.sql, r#"DELETE FROM "items" WHERE "id" = ?"#);
         assert_eq!(plan.values, vec![BindValue::Integer(4)]);
         assert!(plan.unique_row_check.is_none());
     }
@@ -906,7 +942,85 @@ mod tests {
         let plan = plan_update(SqlDialect::Sqlite, "odd\"table", &hostile, &request).expect("plan");
         assert_eq!(
             plan.sql,
-            r#"UPDATE "odd""table" SET "odd""column" = ? WHERE "id" IS ?"#
+            r#"UPDATE "odd""table" SET "odd""column" = ? WHERE "id" = ?"#
+        );
+    }
+
+    #[test]
+    fn a_null_in_the_anchor_is_named_with_is_null_and_binds_nothing() {
+        let keyless = target(&[]);
+        let request = UpdateRowRequest {
+            table: "items".to_string(),
+            values: pairs(&[("score", text("1.5"))]),
+            anchor: pairs(&[
+                ("id", EditValue::Integer(1)),
+                ("name", text("Ada")),
+                ("score", EditValue::Null),
+            ]),
+        };
+        let plan = plan_update(SqlDialect::Sqlite, "items", &keyless, &request).expect("plan");
+
+        assert_eq!(
+            plan.sql,
+            r#"UPDATE "items" SET "score" = ? WHERE "id" = ? AND "name" = ? AND "score" IS NULL"#
+        );
+        assert_eq!(
+            plan.values,
+            vec![
+                BindValue::Real(1.5),
+                BindValue::Integer(1),
+                BindValue::Text("Ada".to_string()),
+            ],
+            "one placeholder per bound value, and the NULL contributes none"
+        );
+        let check = plan
+            .unique_row_check
+            .expect("a keyless anchor must prove it names one row");
+        assert_eq!(
+            check.sql,
+            r#"SELECT 1 FROM "items" WHERE "id" = ? AND "name" = ? AND "score" IS NULL LIMIT 2"#
+        );
+        assert_eq!(
+            check.values,
+            vec![BindValue::Integer(1), BindValue::Text("Ada".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_composite_key_pairs_every_value_with_its_own_column() {
+        let composite = WriteTarget::new(
+            vec![
+                column("a", "INTEGER"),
+                column("b", "INTEGER"),
+                column("note", "TEXT"),
+            ],
+            vec!["a".to_string(), "b".to_string()],
+        );
+        let request = UpdateRowRequest {
+            table: "pairs".to_string(),
+            values: pairs(&[("note", text("written"))]),
+            // The request is a map, so it carries no order of its own: the values
+            // are read by column name, and a `(1, 2)` row can never be written as
+            // if it were the `(2, 1)` one.
+            anchor: pairs(&[("b", EditValue::Integer(2)), ("a", EditValue::Integer(1))]),
+        };
+        let plan = plan_update(SqlDialect::MySql, "pairs", &composite, &request).expect("plan");
+
+        assert_eq!(
+            plan.sql,
+            "UPDATE `pairs` SET `note` = ? WHERE `a` = ? AND `b` = ?"
+        );
+        assert_eq!(
+            plan.values,
+            vec![
+                BindValue::Text("written".to_string()),
+                BindValue::Integer(1),
+                BindValue::Integer(2),
+            ]
+        );
+        assert!(
+            plan.unique_row_check.is_none(),
+            "a composite key is unique by construction too"
         );
     }
 
