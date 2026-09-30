@@ -629,9 +629,8 @@ mod tests {
         assert_eq!(result.rows[0], vec![Cell::Integer(10)]);
     }
 
-    /// KES-4 acceptance #1/#2/#4 (SQLite side): the schema tree exposes
-    /// tables AND views with columns (name/type/nullable), primary keys,
-    /// foreign keys and indexes.
+    /// The schema tree exposes tables AND views with columns (name/type/nullable),
+    /// primary keys, foreign keys and indexes.
     #[test]
     fn schema_introspection_lists_tables_views_columns_pk_fk_indexes() {
         let conn = Connection::open_in_memory().expect("open memory");
