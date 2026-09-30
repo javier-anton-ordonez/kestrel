@@ -1,4 +1,4 @@
-//! Row-editing integration tests on SQLite (KES-6).
+//! Row-editing integration tests on SQLite.
 //!
 //! These drive the three public connector methods the Tauri commands call, on a
 //! throwaway file, so the whole write path is covered without a live server:

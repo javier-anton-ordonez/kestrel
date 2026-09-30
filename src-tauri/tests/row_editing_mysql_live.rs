@@ -1,4 +1,4 @@
-//! Optional live coverage for the row-editing path on MySQL/MariaDB (KES-6).
+//! Optional live coverage for the row-editing path on MySQL/MariaDB.
 //!
 //! Set `KESTREL_TEST_MYSQL_URL` to run; otherwise each test reports SKIP and the
 //! no-server baseline stays green — the same policy as

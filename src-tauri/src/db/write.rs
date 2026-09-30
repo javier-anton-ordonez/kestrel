@@ -18,7 +18,7 @@
 //! identifier is quoted, and both bind values positionally with `?`.
 //!
 //! Redis does not implement these methods; it keeps the trait default that
-//! reports row writing as unsupported (its browser is KES-11).
+//! reports row writing as unsupported.
 
 use std::collections::BTreeMap;
 use std::fmt;

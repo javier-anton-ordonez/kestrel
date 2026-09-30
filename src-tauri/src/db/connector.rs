@@ -152,8 +152,9 @@ impl SqlDialect {
 /// projection is stringified, and deserialization still accepts the previous
 /// numeric form so an older webview can be upgraded without a cache flush.
 /// BLOBs expose their byte length rather than copying arbitrary binary data
-/// through the Tauri IPC bridge. The frontend renders a compact placeholder;
-/// KES-6 can extend this value contract when inline editing is introduced.
+/// through the Tauri IPC bridge. The frontend renders a compact placeholder and
+/// never sends one back, so a write refuses such a value instead of storing the
+/// length it reported (`EditValue`, `db/write.rs`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum TableCell {
@@ -375,7 +376,7 @@ pub trait Connector: Send {
     /// Insert one row into a table, returning the rows affected.
     ///
     /// SQL connectors override this. Redis inherits the default, which fails with
-    /// a clear "not supported" message (its key browser is KES-11).
+    /// a clear "not supported" message.
     ///
     /// The contract is in `db/write.rs`: values arrive in the grid's own
     /// encoding, are parsed against the column's declared type, and identifiers
