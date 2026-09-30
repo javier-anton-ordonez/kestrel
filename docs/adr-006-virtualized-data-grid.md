@@ -235,8 +235,14 @@ characters. This keeps the command bounded even if called outside the UI.
   than once, keeps its logical term only, so those specific positions do not get
   the bytewise refinement. Both are engine-level facts, and neither is reachable
   in normal use (see §1).
-- The current UI intentionally does not edit cells; KES-6 can extend the cell
-  contract and interaction model after this read-only path is validated.
+- ~~The current UI intentionally does not edit cells; KES-6 can extend the cell
+  contract and interaction model after this read-only path is validated.~~
+  **Superseded by KES-6**, which shipped inline cell editing on this grid:
+  INSERT, UPDATE and DELETE anchored to the row's key (or, for a keyless table,
+  the whole row once proven unique), with the anchoring and comparison rule in
+  `src-tauri/src/db/write.rs` and the write lifecycle in
+  `src/lib/rowEditing.ts`. The read-only path described here is unchanged
+  underneath it — a write re-reads the page rather than patching a row.
 
 ## Verification
 
