@@ -306,7 +306,9 @@ export function isEditing(state: RowEditingState, target: EditTarget): boolean {
 /**
  * The update request for the open editor, or `null` when there is nothing to
  * send — no editor on this row, or a draft that is empty, which means "leave
- * this column alone" rather than "store an empty string".
+ * this column alone" rather than "store an empty string". A `null` is also how a
+ * row whose anchor cannot be named, or a column that is no longer at the
+ * editor's index, says so; `unnamedRowMessage` is what the caller shows for it.
  */
 export function buildUpdateRequest(
   state: RowEditingState,
@@ -490,14 +492,16 @@ export function buildDeleteRequest(
  *
  * Nothing was sent and nothing changed, so the message says both: a confirmed
  * delete that ends in silence, or a draft that vanishes, leaves the user
- * deciding whether their rows are gone. The cause is always a row the anchor
- * cannot name — a binary column the grid only reports the length of, or a row
- * the loaded page no longer holds.
+ * deciding whether their rows are gone. The cause is a row the anchor cannot
+ * name — a binary column the grid only reports the length of. The delete path
+ * can also be refused because the loaded page no longer holds a ticked row, but
+ * the update path is anchored to the row the editor is open on, so its only
+ * other cause is a column index that went stale while the editor was open.
  */
 export function unnamedRowMessage(action: "delete" | "update"): string {
   return action === "delete"
     ? "Nothing was deleted. A selected row cannot be named: binary column, or no longer on this page."
-    : "Nothing was saved. The row cannot be named: binary column, or no longer on this page.";
+    : "Nothing was saved. The row or the column cannot be named: a binary cell, or the table changed while it was open.";
 }
 
 /**

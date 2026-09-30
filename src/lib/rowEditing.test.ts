@@ -445,6 +445,29 @@ test("a write that could not be built says so instead of failing silently", () =
   );
 });
 
+test("the update refusal names the causes it can actually have", () => {
+  const message = unnamedRowMessage("update");
+  // The editor is open on the row it refuses to write, so a row that is "no
+  // longer on this page" is not a cause here — a stale column index is.
+  assert.doesNotMatch(message, /no longer on this page/, message);
+  assert.match(message, /table changed/, message);
+
+  // Both remaining causes really do reach that message.
+  const stale = withEditText(editing(ADA[1], 0, 1), "renamed");
+  assert.equal(
+    buildUpdateRequest(stale, { ...TABLE, columns: [TABLE.columns[0]] }, ADA, 0),
+    null,
+    "a column that is no longer at the editor's index cannot be written",
+  );
+  const blob: TableCell = { type: "blob", value: { byteLength: 4 } };
+  const keyless = withEditText(editing(ADA[2], 0, 1), "3.5");
+  assert.equal(
+    buildUpdateRequest(keyless, KEYLESS, [blob, GRACE[2]], 0),
+    null,
+    "a keyless row holding a binary cell cannot be anchored on at all",
+  );
+});
+
 test("an emptied editor is no change to report", () => {
   const cleared = withEditText(editing(ADA[1]), "");
   assert.equal(hasPendingChange(cleared), false);
