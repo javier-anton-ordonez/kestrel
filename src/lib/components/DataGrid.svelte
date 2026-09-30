@@ -74,6 +74,7 @@
     withNewRowText,
     writeFailed,
     writeNotSent,
+    writeSettled,
     writeStarted,
     writeSucceeded,
   } from "../rowEditing";
@@ -613,6 +614,10 @@
     } catch (err) {
       if (destroyed) return;
       deleteError = describeInvokeError(err);
+      // The dialog has no editor of its own, so the message lands here — but the
+      // write did start, and only `writeSettled` ends one. Without it every
+      // control in the grid stays disabled for good.
+      editing = writeSettled(editing);
     }
   }
 

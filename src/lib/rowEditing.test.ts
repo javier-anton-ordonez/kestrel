@@ -34,6 +34,7 @@ import {
   withNewRowText,
   writeFailed,
   writeNotSent,
+  writeSettled,
   writeStarted,
   writeSucceeded,
 } from "./rowEditing.ts";
@@ -218,6 +219,37 @@ test("a failed write keeps the draft and shows the engine's own words", () => {
     "sqlite: UNIQUE constraint failed: people.name",
   );
   assert.equal(isEditing(failed, { rowIndex: 0, columnIndex: 1 }), true);
+});
+
+test("a write the engine refuses leaves the grid writable again", () => {
+  // The delete path has no editor to write a failure into, so it can only settle
+  // the write: anything else leaves `busy` set and every control in the grid
+  // disabled for the rest of the session.
+  const deleted = writeSettled(writeStarted(toggleRow(createRowEditingState(), 1)));
+  assert.equal(deleted.busy, false);
+  assert.deepEqual(deleted.selected, [1], "the selection is not the write's business");
+  assert.deepEqual(buildDeleteRequest(deleted, TABLE, ROWS)?.anchors, [
+    { id: { type: "integer", value: "2" } },
+  ]);
+
+  // The three commands share the transitions, so a refusal of any of them ends
+  // the same way — this is the asymmetry that survived review untested.
+  for (const refused of [
+    writeFailed(writeStarted(createRowEditingState()), "sqlite: FOREIGN KEY constraint failed"),
+    writeSettled(writeStarted(createRowEditingState())),
+  ]) {
+    assert.equal(refused.busy, false);
+    assert.equal(refused.edit.saving, false);
+  }
+});
+
+test("a write that never started does not claim the grid was busy", () => {
+  const state = withEditText(editing(ADA[1], 0, 1), "Ada Lovelace");
+  const notSent = writeNotSent(state, unnamedRowMessage("update"));
+  assert.equal(notSent.busy, false, "nothing was started, so nothing is in flight");
+  assert.equal(notSent.edit.saving, false);
+  assert.equal(notSent.edit.draft, "Ada Lovelace");
+  assert.equal(isEditing(notSent, { rowIndex: 0, columnIndex: 1 }), true);
 });
 
 test("a write that landed closes the editor, drops the selection and reloads", () => {

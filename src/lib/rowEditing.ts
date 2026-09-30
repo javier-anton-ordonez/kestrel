@@ -219,15 +219,23 @@ export function writeStarted(state: RowEditingState): RowEditingState {
 }
 
 /**
- * A write that failed. The draft stays — the user typed it and still wants it —
- * and the engine's own message is what is shown, verbatim.
+ * A write that is no longer in flight, with no verdict on the data: the grid is
+ * writable again and the draft survives, because the user typed it and may still
+ * want it. Every path that started a write comes back through here or through
+ * `writeSucceeded`, or the controls stay disabled with nothing left running.
+ */
+export function writeSettled(state: RowEditingState): RowEditingState {
+  return { ...state, busy: false, edit: { ...state.edit, saving: false } };
+}
+
+/**
+ * A write the engine refused, on top of `writeSettled`: the request reached the
+ * engine and came back with a reason, and the engine's own message is what is
+ * shown, verbatim.
  */
 export function writeFailed(state: RowEditingState, message: string): RowEditingState {
-  return {
-    ...state,
-    busy: false,
-    edit: { ...state.edit, saving: false, error: message },
-  };
+  const settled = writeSettled(state);
+  return { ...settled, edit: { ...settled.edit, error: message } };
 }
 
 /**
@@ -235,6 +243,9 @@ export function writeFailed(state: RowEditingState, message: string): RowEditing
  * nothing was sent and nothing changed. The draft stays for the same reason it
  * survives a rejected write — the user typed it and may still want it — and the
  * message has to say that nothing was written, because nothing was attempted.
+ *
+ * `busy` is deliberately left alone: nothing was started, so there is no
+ * in-flight write to end. `writeSettled` is the transition that ends one.
  */
 export function writeNotSent(state: RowEditingState, message: string): RowEditingState {
   return { ...state, edit: { ...state.edit, error: message } };
