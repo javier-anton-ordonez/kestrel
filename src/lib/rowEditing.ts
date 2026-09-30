@@ -252,6 +252,15 @@ export function writeNotSent(state: RowEditingState, message: string): RowEditin
 }
 
 /**
+ * Whether the delete confirmation may be opened. A confirmation promises a row
+ * count, so a dialog with nothing named would ask "Delete 0 rows?" and its
+ * confirm button would do nothing at all.
+ */
+export function askDeleteAllowed(rowCount: number): boolean {
+  return rowCount > 0;
+}
+
+/**
  * Whether an open editor holds a change worth sending. An emptied editor is
  * "leave this column alone" rather than "store an empty string": the editor
  * closes and the cell visibly keeps its stored value, so there is no refusal to

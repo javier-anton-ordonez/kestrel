@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   allSelected,
   anchorFor,
+  askDeleteAllowed,
   buildDeleteRequest,
   buildInsertRequest,
   buildUpdateRequest,
@@ -405,6 +406,29 @@ test("the delete confirmation states how many rows are named", () => {
   const many = deleteConfirmation(3);
   assert.match(many.body, /Delete 3 rows\?/);
   assert.equal(many.confirmLabel, "Delete 3 rows");
+  // Nothing named is nothing to confirm, so the dialog is not opened at all
+  // rather than asking to delete a row count of zero.
+  assert.equal(askDeleteAllowed(0), false);
+  assert.equal(askDeleteAllowed(1), true);
+});
+
+test("a confirmation whose request cannot be built stops offering the action", () => {
+  // The dialog stays open — `deleteError` renders nowhere else — but the rows it
+  // named cannot be named, so a second press would build the same absent
+  // request. What the dialog is offering has to be visible in the dialog.
+  const state = toggleRow(createRowEditingState(), 0);
+  const blob: TableCell = { type: "blob", value: { byteLength: 4 } };
+  const rows = [[blob, GRACE[1], GRACE[2]]];
+  assert.equal(
+    buildDeleteRequest(state, TABLE, rows),
+    null,
+    "the row cannot be named, so there is no request",
+  );
+  assert.match(
+    unnamedRowMessage("delete"),
+    /Nothing was deleted\./,
+    "and the dialog says the confirmed outcome is an unchanged table",
+  );
 });
 
 test("a write that could not be built says so instead of failing silently", () => {

@@ -13,6 +13,7 @@
     onCancel,
     onConfirm,
     busy = false,
+    confirmDisabled = false,
     error = null,
   }: {
     title: string;
@@ -24,6 +25,12 @@
     onCancel: () => void;
     onConfirm: () => void;
     busy?: boolean;
+    /**
+     * Set when confirming cannot work — the request was already refused, and
+     * asking again would build the same one. Cancel stays available, so the
+     * dialog can still be dismissed and the user can change the selection.
+     */
+    confirmDisabled?: boolean;
     error?: string | null;
   } = $props();
 </script>
@@ -38,7 +45,12 @@
       <button class="btn btn-ghost" type="button" onclick={onCancel} disabled={busy}>
         Cancel
       </button>
-      <button class="btn btn-danger" type="button" onclick={onConfirm} disabled={busy}>
+      <button
+        class="btn btn-danger"
+        type="button"
+        onclick={onConfirm}
+        disabled={busy || confirmDisabled}
+      >
         {busy ? busyLabel : confirmLabel}
       </button>
     </footer>

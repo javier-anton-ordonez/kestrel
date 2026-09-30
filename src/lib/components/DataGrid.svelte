@@ -48,6 +48,7 @@
   } from "../gridState";
   import {
     allSelected,
+    askDeleteAllowed,
     buildDeleteRequest,
     buildInsertRequest,
     buildUpdateRequest,
@@ -130,6 +131,7 @@
   let editorBox = $state<HTMLInputElement | null>(null);
   let confirmingDelete = $state(false);
   let deleteError = $state<string | null>(null);
+  let deleteRequestRefused = $state(false);
   let focusNewRow = $state(false);
 
   let requestVersion = 0;
@@ -590,8 +592,9 @@
 
   /** A DELETE has no undo, so it is confirmed with the exact row count. */
   function askDelete() {
-    if (editing.busy || editing.selected.length === 0) return;
+    if (editing.busy || !askDeleteAllowed(editing.selected.length)) return;
     deleteError = null;
+    deleteRequestRefused = false;
     confirmingDelete = true;
   }
 
@@ -599,8 +602,10 @@
     const request = buildDeleteRequest(editing, table, rows);
     if (request === null) {
       // The dialog stays open on purpose: it is the only place deleteError is
-      // rendered, so closing it here would throw the reason away.
+      // rendered, so closing it here would throw the reason away. Confirming
+      // again would build the same absent request, so the button goes instead.
       deleteError = unnamedRowMessage("delete");
+      deleteRequestRefused = true;
       return;
     }
     editing = writeStarted(editing);
@@ -916,7 +921,7 @@
     {/if}
   </div>
 
-  {#if confirmingDelete}
+  {#if confirmingDelete && editing.selected.length > 0}
     {@const confirmation = deleteConfirmation(editing.selected.length)}
     <ConfirmDialog
       title={confirmation.title}
@@ -925,9 +930,11 @@
       busyLabel="Deleting…"
       error={deleteError}
       busy={editing.busy}
+      confirmDisabled={deleteRequestRefused}
       onCancel={() => {
         confirmingDelete = false;
         deleteError = null;
+        deleteRequestRefused = false;
       }}
       onConfirm={() => void confirmDelete()}
     />
