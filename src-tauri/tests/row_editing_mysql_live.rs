@@ -406,18 +406,17 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         ))
         .expect("create odd table");
 
-    // `VARCHAR` is text even when the value arrives as a number, `DECIMAL` is a
-    // real, and `POINT` — whose name contains "int" — is text too. `BIGINT` takes
-    // the largest `i64` the wire model can carry, which is a value a JavaScript
-    // number could not hold. The column is signed `BIGINT(20)`, so the token it is
-    // compared against below is `i64::MAX` and not the unsigned spelling of it.
+    // `VARCHAR` is text even when the value arrives as a number and `DECIMAL` is a
+    // real. `BIGINT` takes the largest `i64` the wire model can carry, which is a
+    // value a JavaScript number could not hold. The column is signed `BIGINT(20)`,
+    // so the token it is compared against below is `i64::MAX` and not the unsigned
+    // spelling of it.
     assert_eq!(
         connector
             .insert_row(&InsertRowRequest {
                 table: table.to_string(),
                 values: values(&[
                     ("label", EditValue::Integer(7)),
-                    ("point", text("POINT(1 2)")),
                     ("ratio", text("2.500")),
                     ("count_a", EditValue::Integer(i64::MAX)),
                 ]),
@@ -437,9 +436,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     assert_eq!(
         count(
             &mut *connector,
-            &format!(
-                "SELECT COUNT(*) FROM {table} WHERE ratio = 2.5 AND ST_Equals(point, POINT(1, 2))"
-            )
+            &format!("SELECT COUNT(*) FROM {table} WHERE ratio = 2.5")
         ),
         1
     );
@@ -455,6 +452,22 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         .to_string();
     assert!(wrong_type.contains("'count_a'"), "{wrong_type}");
     assert!(wrong_type.contains("an integer"), "{wrong_type}");
+
+    // `POINT` — whose name contains "int" — is not an integer, so the value is
+    // bound as the string it is and the engine is the one that refuses it. A
+    // spatial column cannot hold the text however strictly the mode is set, which
+    // is what the engine's own message has to be about: were the column read as an
+    // integer, the parse above would have named one and nothing would ever have
+    // reached the server.
+    let spatial = connector
+        .update_row(&UpdateRowRequest {
+            table: table.to_string(),
+            values: values(&[("point", text("not a point"))]),
+            anchor: values(&[("id", EditValue::Integer(1))]),
+        })
+        .expect_err("a string is not a geometry")
+        .to_string();
+    assert!(!spatial.contains("an integer"), "{spatial}");
 
     // The embedded quote in the table and column names is data, not syntax.
     assert_eq!(
