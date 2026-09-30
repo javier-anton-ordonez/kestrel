@@ -201,9 +201,11 @@ pub struct RowMatchCheck {
 
 /// How many rows a write changed.
 ///
-/// A write that changed nothing is not an error: the key it named is gone (or was
-/// never there), and the caller reports the count it got rather than inventing a
-/// failure.
+/// A write that changed nothing is not an error, and 0 is not a verdict to read
+/// one into: the key it named may be gone or never have been there, and on
+/// MySQL/MariaDB an UPDATE that writes the value a row already holds reports 0
+/// affected. The grid reloads the page and shows what is there, which is the only
+/// thing that can say what landed.
 pub type AffectedRows = u64;
 
 /// Resolve the target of a write and refuse anything that is not a writable
@@ -539,7 +541,9 @@ const REAL_TYPES: &[&str] = &[
 /// The base name is matched whole, never as a substring: `POINT` contains "int" and
 /// a spatial column is not an integer. A type outside the two lists is text, which
 /// is the safe reading — SQLite re-applies the column's own affinity to a bound
-/// string, and MySQL coerces a string literal into the column's type.
+/// string, and MySQL/MariaDB in its default strict mode refuses a string that does
+/// not fit the column instead of coercing it. That refusal is the better outcome
+/// and reaches the user verbatim, engine label and all.
 fn numeric_family(data_type: &str) -> NumericFamily {
     let base = base_type_name(data_type);
     if INTEGER_TYPES.contains(&base.as_str()) {
