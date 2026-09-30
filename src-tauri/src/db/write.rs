@@ -401,6 +401,23 @@ fn unique_row_check(
     })
 }
 
+/// A delete that stopped at a row the engine refused, carrying how far it got.
+///
+/// The rows of a multi-row delete are committed one at a time, so the ones
+/// before the failure are already gone. The engine's message alone says only
+/// that one row failed, and the user would have to guess which of their
+/// selection survived it.
+pub(crate) fn delete_stopped_here(deleted: u64, err: &ConnectorError) -> ConnectorError {
+    let (rows, verb) = if deleted == 1 {
+        ("row", "was")
+    } else {
+        ("rows", "were")
+    };
+    ConnectorError::Other(format!(
+        "{deleted} {rows} of the selection {verb} already deleted, the rest was not: {err}"
+    ))
+}
+
 fn known_column<'a>(
     target: &'a WriteTarget,
     table: &str,
@@ -901,6 +918,26 @@ mod tests {
         assert_eq!(plan.sql, r#"DELETE FROM "items" WHERE "id" = ?"#);
         assert_eq!(plan.values, vec![BindValue::Integer(4)]);
         assert!(plan.unique_row_check.is_none());
+    }
+
+    #[test]
+    fn a_delete_that_stops_says_how_many_rows_it_had_already_removed() {
+        let one = delete_stopped_here(1, &ConnectorError::Other("FOREIGN KEY failed".to_string()));
+        assert!(
+            one.to_string()
+                .contains("1 row of the selection was already deleted"),
+            "{one}"
+        );
+        let many = delete_stopped_here(4, &ConnectorError::Other("FOREIGN KEY failed".to_string()));
+        assert!(
+            many.to_string()
+                .contains("4 rows of the selection were already deleted"),
+            "{many}"
+        );
+        assert!(
+            many.to_string().contains("FOREIGN KEY failed"),
+            "the engine's own reason is not replaced by the count: {many}"
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //!
 //! See `docs/adr-002-connectors.md` for the crate decision.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
@@ -16,8 +17,8 @@ use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
 use super::write::{
-    BindValue, DeleteRowsRequest, InsertRowRequest, UpdateRowRequest, WritePlan, WriteTarget,
-    plan_delete, plan_insert, plan_update, writable_target,
+    BindValue, DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, WritePlan,
+    WriteTarget, delete_stopped_here, plan_delete, plan_insert, plan_update, writable_target,
 };
 
 /// A live connection to a SQLite database file (or `:memory:`).
@@ -212,19 +213,31 @@ impl Connector for SqliteConnector {
             ));
         }
         let mut affected = 0;
-        // One statement per row: the count is what the engine really deleted, and a
-        // row that violates a constraint cannot silently take the rest of the
-        // selection with it.
         for anchor in &request.anchors {
-            let plan = plan_delete(SqlDialect::Sqlite, &request.table, &target, anchor)?;
-            self.require_unique_row(&plan)?;
-            affected += self.run_write(&plan)?;
+            let deleted = affected;
+            affected += self
+                .delete_one(&request.table, &target, anchor)
+                .map_err(|err| delete_stopped_here(deleted, &err))?;
         }
         Ok(affected)
     }
 }
 
 impl SqliteConnector {
+    /// Delete exactly one named row: plan, prove the anchor, run. The count is
+    /// what the engine really removed, so a row that is already gone contributes
+    /// nothing instead of widening the delete.
+    fn delete_one(
+        &self,
+        table: &str,
+        target: &WriteTarget,
+        anchor: &BTreeMap<String, EditValue>,
+    ) -> Result<u64, ConnectorError> {
+        let plan = plan_delete(SqlDialect::Sqlite, table, target, anchor)?;
+        self.require_unique_row(&plan)?;
+        self.run_write(&plan)
+    }
+
     /// Resolve what a write may target. A view never gets this far: the caller is
     /// refused before any statement is built.
     fn writable_target(&self, table: &str) -> Result<WriteTarget, ConnectorError> {

@@ -4,6 +4,8 @@
 //! `mysql_async`: v1 is blocking by design; the tokio-based client adds a
 //! runtime dependency we do not need yet).
 
+use std::collections::BTreeMap;
+
 use mysql::params;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
@@ -17,8 +19,8 @@ use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
 use super::write::{
-    BindValue, DeleteRowsRequest, InsertRowRequest, UpdateRowRequest, WritePlan, WriteTarget,
-    plan_delete, plan_insert, plan_update, writable_target,
+    BindValue, DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, WritePlan,
+    WriteTarget, delete_stopped_here, plan_delete, plan_insert, plan_update, writable_target,
 };
 
 /// A live MySQL/MariaDB connection to one database/schema.
@@ -288,15 +290,30 @@ impl Connector for MySqlConnector {
         }
         let mut affected = 0;
         for anchor in &request.anchors {
-            let plan = plan_delete(SqlDialect::MySql, &request.table, &target, anchor)?;
-            self.require_unique_row(&plan)?;
-            affected += self.run_write(&plan)?;
+            let deleted = affected;
+            affected += self
+                .delete_one(&request.table, &target, anchor)
+                .map_err(|err| delete_stopped_here(deleted, &err))?;
         }
         Ok(affected)
     }
 }
 
 impl MySqlConnector {
+    /// Delete exactly one named row: plan, prove the anchor, run. The count is
+    /// what the server really removed, so a row that is already gone contributes
+    /// nothing instead of widening the delete.
+    fn delete_one(
+        &mut self,
+        table: &str,
+        target: &WriteTarget,
+        anchor: &BTreeMap<String, EditValue>,
+    ) -> Result<u64, ConnectorError> {
+        let plan = plan_delete(SqlDialect::MySql, table, target, anchor)?;
+        self.require_unique_row(&plan)?;
+        self.run_write(&plan)
+    }
+
     /// Resolve what a write may target. A view is refused before any statement is
     /// built, so the caller never gets an engine error for a read-only object.
     fn writable_target(&mut self, table: &str) -> Result<WriteTarget, ConnectorError> {
