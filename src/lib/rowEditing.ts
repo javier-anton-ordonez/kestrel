@@ -19,11 +19,13 @@
 //   travels as text. Which engine type a value becomes is decided by the column's
 //   declared type in Rust (`db/write.rs`), not here: the frontend repeats what it
 //   was given and nothing else, so the parse rule has one home.
-// - **An empty cell is not sent**. The frontend omits the column, which means
-//   "keep the engine's DEFAULT" for a new row and "do not touch it" for an
-//   existing one. This is why no NULL can be written from the grid: a NULL cell
-//   opens as an empty box whose placeholder says `NULL`, and saving it empty
-//   leaves the value alone.
+// - **An unchanged cell is not sent**. An empty editor leaves the column out of
+//   the request, which means "keep the engine's DEFAULT" for a new row and "do
+//   not touch it" for an existing one, and a draft equal to the text the cell
+//   opened with is not a write at all: the engine would run its triggers and
+//   bump a `rowversion` to store what it already held. This is also why no NULL
+//   can be written from the grid: a NULL cell opens as an empty box whose
+//   placeholder says `NULL`, and saving it empty leaves the value alone.
 // - **A view is read-only**. `isWritable` is false for a view, and the backend
 //   refuses the same writes, so hiding the controls is a convenience and not the
 //   guarantee.
@@ -55,6 +57,12 @@ export interface EditState {
   target: EditTarget | null;
   /** What the user has typed; the editor's own text, not the cell's. */
   draft: string;
+  /**
+   * The draft as the editor opened it — the cell's own text. A NULL opens as
+   * `""` like the draft does, because a NULL and an untouched empty editor are
+   * the same "leave this column alone".
+   */
+  original: string;
   saving: boolean;
   error: string | null;
 }
@@ -77,7 +85,7 @@ export interface RowEditingState {
 }
 
 export function createEditState(): EditState {
-  return { target: null, draft: "", saving: false, error: null };
+  return { target: null, draft: "", original: "", saving: false, error: null };
 }
 
 export function createRowEditingState(): RowEditingState {
@@ -186,13 +194,16 @@ export function openCell(
 ): RowEditingState {
   // A pending new row is a different edit: opening a stored cell abandons the
   // half-typed row rather than merging the two.
+  //
+  // NULL opens empty: sending the literal text "NULL" would store a string.
+  const opened = cell?.type === "null" ? "" : cellText(cell);
   return {
     ...state,
     newRow: null,
     edit: {
       target,
-      // NULL opens empty: sending the literal text "NULL" would store a string.
-      draft: cell?.type === "null" ? "" : cellText(cell),
+      draft: opened,
+      original: opened,
       saving: false,
       error: null,
     },
@@ -261,13 +272,22 @@ export function askDeleteAllowed(rowCount: number): boolean {
 }
 
 /**
- * Whether an open editor holds a change worth sending. An emptied editor is
- * "leave this column alone" rather than "store an empty string": the editor
- * closes and the cell visibly keeps its stored value, so there is no refusal to
- * report.
+ * Whether an open editor holds a change worth sending.
+ *
+ * Two drafts are not a change. An emptied editor is "leave this column alone"
+ * rather than "store an empty string", and a draft equal to the text the cell
+ * opened with is a value the row already holds — an `UPDATE` for it would fire
+ * triggers and bump a `rowversion` or a timestamp without changing anything. In
+ * both cases the cell visibly keeps its stored value and the editor closes, so
+ * there is no refusal to report.
+ *
+ * The comparison is textual because that is all the frontend knows: a draft
+ * spelling a number differently ("1.50" for 1.5) is a change here, and only the
+ * backend's parse knows it is not.
  */
 export function hasPendingChange(state: RowEditingState): boolean {
-  return state.edit.draft !== "";
+  const { draft, original } = state.edit;
+  return draft !== "" && draft !== original;
 }
 
 /**
@@ -305,10 +325,11 @@ export function isEditing(state: RowEditingState, target: EditTarget): boolean {
 
 /**
  * The update request for the open editor, or `null` when there is nothing to
- * send — no editor on this row, or a draft that is empty, which means "leave
- * this column alone" rather than "store an empty string". A `null` is also how a
- * row whose anchor cannot be named, or a column that is no longer at the
- * editor's index, says so; `unnamedRowMessage` is what the caller shows for it.
+ * send: no editor on this row, a draft that is empty or exactly what the cell
+ * holds (both mean "leave this column alone" rather than "store an empty
+ * string"), a row whose anchor cannot be named, or a column that is no longer at
+ * the editor's index. `unnamedRowMessage` is what the caller shows for the last
+ * two, and the first two close the editor without a word.
  */
 export function buildUpdateRequest(
   state: RowEditingState,
@@ -318,16 +339,16 @@ export function buildUpdateRequest(
 ): { table: string; values: EditValues; anchor: EditValues } | null {
   const edit = state.edit;
   if (edit.target === null || edit.target.rowIndex !== rowIndex) return null;
+  if (!hasPendingChange(state)) return null;
   const column = object.columns[edit.target.columnIndex];
   if (column === undefined) return null;
   const anchor = anchorFor(object, cells);
   if (anchor === null) return null;
-  // An emptied editor is "do not touch this column", not "store an empty
-  // string": sending nothing is the only reading that is right for both a NULL
-  // cell and a text cell the user cleared back to empty.
-  const values: EditValues = edit.draft === "" ? {} : { [column.name]: textEditValue(edit.draft) };
-  if (Object.keys(values).length === 0) return null;
-  return { table: object.name, values, anchor };
+  return {
+    table: object.name,
+    values: { [column.name]: textEditValue(edit.draft) },
+    anchor,
+  };
 }
 
 /** Open a new row, focused on its first column. */

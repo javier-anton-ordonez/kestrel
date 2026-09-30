@@ -175,10 +175,12 @@ test("a retyped number is sent as text, for the backend to read as the column", 
   const state = withEditText(editing(ADA[2], 0, 2), "9");
   const request = buildUpdateRequest(state, TABLE, ADA, 0);
   assert.deepEqual(request?.values, { score: { type: "text", value: "9" } });
-  // "42" typed and 42 reported therefore cannot end up stored differently.
-  const reported = withEditText(editing({ type: "integer", value: "42" }, 0, 0), "42");
-  assert.deepEqual(buildUpdateRequest(reported, TABLE, ADA, 0)?.values, {
-    id: { type: "text", value: "42" },
+  // The grid reported an integer and the user typed a number, so the value could
+  // travel either way; the tag it leaves with is text and the column's declared
+  // type is the only thing that decides what it becomes.
+  const retagged = withEditText(editing(ADA[0], 0, 0), "7");
+  assert.deepEqual(buildUpdateRequest(retagged, TABLE, ADA, 0)?.values, {
+    id: { type: "text", value: "7" },
   });
 });
 
@@ -468,9 +470,33 @@ test("the update refusal names the causes it can actually have", () => {
   );
 });
 
-test("an emptied editor is no change to report", () => {
+test("a draft that changes nothing is no change to report", () => {
   const cleared = withEditText(editing(ADA[1]), "");
-  assert.equal(hasPendingChange(cleared), false);
-  assert.equal(hasPendingChange(withEditText(cleared, "Ada")), true);
+  assert.equal(hasPendingChange(cleared), false, "an emptied editor leaves the column alone");
   assert.equal(buildUpdateRequest(cleared, TABLE, ADA, 0), null);
+
+  // Opening a cell and pressing Enter types nothing, so there is no request: an
+  // UPDATE storing the value the row already holds would fire the table's
+  // triggers and bump its rowversion for nothing.
+  const untouched = editing(ADA[1]);
+  assert.equal(untouched.edit.draft, "Ada");
+  assert.equal(hasPendingChange(untouched), false);
+  assert.equal(
+    buildUpdateRequest(untouched, TABLE, ADA, 0),
+    null,
+    "Enter on an unchanged cell writes nothing",
+  );
+  assert.equal(
+    buildUpdateRequest(withEditText(cleared, "Ada"), TABLE, ADA, 0),
+    null,
+    "typing the stored value back over a cleared editor is still not a change",
+  );
+
+  // Any difference at all is a change, and a NULL that opened empty has nothing
+  // stored to be equal to.
+  assert.equal(hasPendingChange(withEditText(untouched, "Ada Lovelace")), true);
+  assert.notEqual(buildUpdateRequest(withEditText(untouched, "Ada Lovelace"), TABLE, ADA, 0), null);
+  const nullCell = editing(GRACE[2], 1, 2);
+  assert.equal(hasPendingChange(nullCell), false);
+  assert.equal(hasPendingChange(withEditText(nullCell, "text")), true);
 });
