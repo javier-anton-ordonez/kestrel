@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use kestrel_lib::config::{ConnectionEntry, EngineKind};
 use kestrel_lib::db::write::{run_delete_rows, run_insert_row, run_update_row};
 use kestrel_lib::db::{
-    Cell, ConnectionConfig, DeleteRowsRequest, EditValue, InsertRowRequest, TableCell,
+    Cell, ConnectionConfig, Connector, DeleteRowsRequest, EditValue, InsertRowRequest, TableCell,
     TablePageRequest, UpdateRowRequest, connect, write,
 };
 use rusqlite::Connection;
@@ -819,16 +819,83 @@ fn a_write_waits_on_the_database_lock_without_blocking_the_command() {
 }
 
 #[test]
-fn one_statement_per_row_keeps_a_failing_delete_from_taking_the_selection() {
+fn a_composite_key_writes_the_row_it_names_and_not_its_mirror() {
+    let path = temp_db_path("composite-key");
+    let seed = Connection::open(&path).expect("open database");
+    seed.execute_batch(
+        "CREATE TABLE pairs (
+             a INTEGER NOT NULL,
+             b INTEGER NOT NULL,
+             note TEXT NOT NULL,
+             PRIMARY KEY (a, b)
+         );
+         INSERT INTO pairs(a, b, note) VALUES (1, 2, 'first'), (2, 1, 'second');",
+    )
+    .expect("seed a composite key");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // The anchor is a map of column names to values, so nothing in the request
+    // says which value belongs to which column. Pairing them the wrong way round
+    // writes to (1, 2) instead of (2, 1) and still reports one affected row,
+    // which is why this reads the rows back instead of trusting the count.
+    assert_eq!(
+        connector
+            .update_row(&update(
+                "pairs",
+                &[("note", text("written"))],
+                &[("a", integer(2)), ("b", integer(1))],
+            ))
+            .expect("update through a composite key"),
+        1
+    );
+    assert_eq!(
+        pair_notes(&mut *connector),
+        vec!["first", "written"],
+        "only the (2, 1) row took the write"
+    );
+
+    assert_eq!(
+        connector
+            .delete_rows(&delete("pairs", &[&[("a", integer(1)), ("b", integer(2))]]))
+            .expect("delete through a composite key"),
+        1
+    );
+    assert_eq!(
+        pair_notes(&mut *connector),
+        vec!["written"],
+        "the mirror row is the one that survived: it was never the row named"
+    );
+
+    cleanup(&path);
+}
+
+/// The `note` of every `pairs` row, in `(a, b)` order.
+fn pair_notes(connector: &mut dyn Connector) -> Vec<String> {
+    connector
+        .execute("SELECT note FROM pairs ORDER BY a, b")
+        .expect("read the pairs rows")
+        .rows
+        .iter()
+        .map(|row| match &row[0] {
+            Cell::Text(value) => value.clone(),
+            other => panic!("note is TEXT, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_delete_stops_at_the_first_row_the_engine_refuses_and_says_how_far_it_got() {
     let path = temp_db_path("partial-delete");
     let seed = Connection::open(&path).expect("open database");
     seed.execute_batch(
-        "PRAGMA foreign_keys = ON;
-         CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+        "CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
          CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL
              REFERENCES parents(id));
          INSERT INTO parents(id, name) VALUES (1, 'p1'), (2, 'p2'), (3, 'p3');
-         INSERT INTO children(id, parent_id) VALUES (10, 1), (11, 2), (12, 3);",
+         INSERT INTO children(id, parent_id) VALUES (12, 2);",
     )
     .expect("seed parents and children");
     drop(seed);
@@ -848,17 +915,25 @@ fn one_statement_per_row_keeps_a_failing_delete_from_taking_the_selection() {
     let message = err.to_string();
     assert!(
         message.contains("FOREIGN KEY constraint failed"),
-        "{message}"
+        "the engine's own reason, not a rewritten one: {message}"
+    );
+    assert!(
+        message.contains("1 row of the selection was already deleted"),
+        "the rows before the refused one are gone, and the user is told so: {message}"
     );
 
-    // Nothing was deleted: the first statement already failed, so the write is
-    // refused rather than half-applied.
-    let count = connector
-        .execute("SELECT COUNT(*) FROM parents")
-        .expect("count parents")
-        .rows[0][0]
-        .clone();
-    assert_eq!(count, Cell::Integer(3));
+    // Row 1 is deleted, row 2 is refused and row 3 is never reached. A single
+    // `IN (…)` statement would have deleted nothing at all, so this pins one
+    // statement per row and the count that comes with it — the refused row first
+    // would have proved neither.
+    assert_eq!(
+        connector
+            .execute("SELECT COUNT(*) FROM parents")
+            .expect("count parents")
+            .rows[0][0]
+            .clone(),
+        Cell::Integer(2)
+    );
 
     cleanup(&path);
 }
