@@ -699,6 +699,70 @@ fn the_command_path_reports_the_engine_message_verbatim() {
 }
 
 #[test]
+fn a_cell_the_grid_reports_and_a_value_a_write_carries_are_the_same_json() {
+    // The grid reports a value and a write carries it back, so the two shapes have
+    // to be one. Pinned across the whole enum: each side round-trips on its own
+    // today, and that is exactly how they could drift apart while both stay green.
+    for (cell, value) in [
+        (TableCell::Null, EditValue::Null),
+        (TableCell::Integer(-7), EditValue::Integer(-7)),
+        (
+            TableCell::Integer(9_007_199_254_740_993),
+            EditValue::Integer(9_007_199_254_740_993),
+        ),
+        (TableCell::Real(0.1), EditValue::Real(0.1)),
+        (TableCell::Real(-0.0), EditValue::Real(-0.0)),
+        (
+            TableCell::Real(f64::INFINITY),
+            EditValue::Real(f64::INFINITY),
+        ),
+        (
+            TableCell::Real(f64::NEG_INFINITY),
+            EditValue::Real(f64::NEG_INFINITY),
+        ),
+        (
+            TableCell::Text("42".to_string()),
+            EditValue::Text("42".to_string()),
+        ),
+        (
+            TableCell::Text(String::new()),
+            EditValue::Text(String::new()),
+        ),
+        (
+            TableCell::Blob { byte_length: 12 },
+            EditValue::Blob { byte_length: 12 },
+        ),
+    ] {
+        let json = serde_json::to_string(&value).expect("the write value serializes");
+        assert_eq!(
+            serde_json::to_string(&cell).expect("the cell serializes"),
+            json,
+            "the grid spells {cell:?} the way a write carries it"
+        );
+        assert_eq!(
+            serde_json::from_str::<EditValue>(&json).expect("a write takes it back"),
+            value
+        );
+        assert_eq!(
+            serde_json::from_str::<TableCell>(&json).expect("the grid reads it back"),
+            cell
+        );
+    }
+
+    // `NaN` never equals itself, so only its spelling can be compared.
+    let nan = serde_json::to_string(&EditValue::Real(f64::NAN)).expect("serializes");
+    assert_eq!(nan, r#"{"type":"real","value":"NaN"}"#);
+    assert_eq!(
+        serde_json::to_string(&TableCell::Real(f64::NAN)).expect("serializes"),
+        nan
+    );
+    match serde_json::from_str::<EditValue>(&nan).expect("NaN parses") {
+        EditValue::Real(value) => assert!(value.is_nan(), "{nan}"),
+        other => panic!("NaN keeps its real tag, got {other:?}"),
+    }
+}
+
+#[test]
 fn a_write_waits_on_the_database_lock_without_blocking_the_command() {
     let path = temp_db_path("locking");
     let lock = Connection::open(&path).expect("open database");
