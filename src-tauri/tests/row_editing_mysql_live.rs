@@ -409,7 +409,8 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     // `VARCHAR` is text even when the value arrives as a number, `DECIMAL` is a
     // real, and `POINT` — whose name contains "int" — is text too. `BIGINT` takes
     // the largest `i64` the wire model can carry, which is a value a JavaScript
-    // number could not hold.
+    // number could not hold. The column is signed `BIGINT(20)`, so the token it is
+    // compared against below is `i64::MAX` and not the unsigned spelling of it.
     assert_eq!(
         connector
             .insert_row(&InsertRowRequest {
@@ -428,7 +429,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         count(
             &mut *connector,
             &format!(
-                "SELECT COUNT(*) FROM {table} WHERE label = '7' AND count_a = 18446744073709551615"
+                "SELECT COUNT(*) FROM {table} WHERE label = '7' AND count_a = 9223372036854775807"
             )
         ),
         1
