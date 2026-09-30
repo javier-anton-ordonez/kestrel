@@ -290,10 +290,10 @@ impl Connector for MySqlConnector {
         }
         let mut affected = 0;
         for anchor in &request.anchors {
-            let deleted = affected;
+            let deleted_before = affected;
             affected += self
                 .delete_one(&request.table, &target, anchor)
-                .map_err(|err| delete_stopped_here(deleted, &err))?;
+                .map_err(|err| delete_stopped_here(deleted_before, &err))?;
         }
         Ok(affected)
     }
