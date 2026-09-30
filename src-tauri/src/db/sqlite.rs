@@ -30,6 +30,11 @@ impl SqliteConnector {
     pub fn connect(path: impl AsRef<Path>) -> Result<Self, ConnectorError> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
+        // Per connection and off unless asked for, so a write that violates a
+        // foreign key is refused by the engine instead of silently orphaning the
+        // row that points at it. Whether that is enforced is the difference
+        // between a DELETE the user can undo and one they cannot.
+        conn.execute_batch("PRAGMA foreign_keys = ON")?;
         Ok(Self {
             conn,
             path: path.to_path_buf(),
