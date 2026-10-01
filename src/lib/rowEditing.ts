@@ -73,6 +73,12 @@ export interface NewRowState {
   values: EditValues;
   /** The column the editor is on; Enter walks the columns holding a value. */
   columnIndex: number;
+  /**
+   * The connection and table the row was started for. Its values are column
+   * names and its insert names a table, so the page it was typed on does not
+   * matter — but another table's columns are not its columns.
+   */
+  key: string;
 }
 
 export interface RowEditingState {
@@ -315,6 +321,27 @@ export function writeSucceeded(state: RowEditingState): {
   };
 }
 
+/**
+ * A page the engine served, on top of the state it was asked with.
+ *
+ * A stored cell's editor and a ticked row name rows by their index on the page
+ * that just arrived, so both are dropped. A pending new row is not one of them:
+ * its values are column names and its insert names a table, so no page can
+ * invalidate it — a re-sort, a filter, a page-size change or a plain refresh
+ * leaves it exactly as sendable as it was, caret included. Only a page of another
+ * connection or table does, and there its column names would be a different
+ * table's column names.
+ */
+export function pageServed(state: RowEditingState, servedKey: string): RowEditingState {
+  const newRow = state.newRow;
+  return {
+    ...state,
+    edit: createEditState(),
+    selected: [],
+    newRow: newRow !== null && newRow.key === servedKey ? newRow : null,
+  };
+}
+
 /** Whether a cell currently holds the editor. */
 export function isEditing(state: RowEditingState, target: EditTarget): boolean {
   const open = state.edit.target;
@@ -359,13 +386,16 @@ export function buildUpdateRequest(
  * that opens a new row is not allowed to be destructive: the pending row is
  * already on screen waiting to be filled or confirmed, and the caller can bring
  * the caret back to it instead.
+ *
+ * `key` is the connection and table the row is being typed for, which is what
+ * decides whether it survives the page reads `pageServed` lets through.
  */
-export function startNewRow(state: RowEditingState): RowEditingState {
+export function startNewRow(state: RowEditingState, key: string): RowEditingState {
   if (state.newRow !== null) return state;
   return {
     ...state,
     edit: createEditState(),
-    newRow: { values: {}, columnIndex: 0 },
+    newRow: { values: {}, columnIndex: 0, key },
   };
 }
 

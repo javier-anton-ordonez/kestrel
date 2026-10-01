@@ -67,6 +67,7 @@
     newRowText,
     nextFilledColumn,
     openCell,
+    pageServed,
     startNewRow,
     toggleRow,
     toggleSelectAll,
@@ -237,8 +238,12 @@
   // always is.
   let loadedKey: string | null = null;
 
+  function keyOfServed() {
+    return `${connection.id}/${table.name}`;
+  }
+
   $effect(() => {
-    const key = `${connection.id}/${table.name}`;
+    const key = keyOfServed();
     untrack(() => {
       if (key === loadedKey) return;
       loadedKey = key;
@@ -313,7 +318,7 @@
       if (destroyed || version !== requestVersion) return;
       // Commits the controls, the page and the clamped page number together.
       view = requestSucceeded(view, result);
-      editing = clearEdit();
+      editing = pageServed(editing, keyOfServed());
       clearDeleteDialog();
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
@@ -548,7 +553,7 @@
    */
   function beginInsert() {
     if (editing.busy || !writable) return;
-    editing = startNewRow(editing);
+    editing = startNewRow(editing, keyOfServed());
     viewport?.scrollTo({ top: bodyHeight });
     focusNewRow = true;
   }
@@ -650,16 +655,6 @@
       // control in the grid stays disabled for good.
       editing = writeSettled(editing);
     }
-  }
-
-  /**
-   * A draft and a selection describe rows the incoming page is about to replace:
-   * an anchor built from a row that is no longer on screen names nothing, or names
-   * a different row. Both are dropped here, which is also why no control has to
-   * remember to do it.
-   */
-  function clearEdit() {
-    return { ...cancelEdit(editing), newRow: null, selected: [] };
   }
 </script>
 

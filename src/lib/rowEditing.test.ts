@@ -27,6 +27,7 @@ import {
   nextFilledColumn,
   newRowText,
   openCell,
+  pageServed,
   startNewRow,
   toggleRow,
   toggleSelectAll,
@@ -87,6 +88,14 @@ const HUGE: TableCell[] = [
 ];
 
 const ROWS: TableCell[][] = [ADA, GRACE];
+
+/** The connection and table the grid serves in these tests. */
+const KEY = "conn-1/people";
+const OTHER_KEY = "conn-2/people";
+
+function startNewRowFor(key = KEY) {
+  return startNewRow(createRowEditingState(), key);
+}
 
 function editing(cell: TableCell, rowIndex = 0, columnIndex = 0) {
   return openCell(
@@ -262,12 +271,11 @@ test("a write that landed closes the editor, drops the selection and reloads", (
   assert.equal(done.state.edit.target, null);
   assert.deepEqual(done.state.selected, []);
   assert.equal(done.state.busy, false);
-  assert.equal(done.state.newRow, null);
 });
 
 test("a new row starts empty and only carries what was typed", () => {
-  const started = startNewRow(createRowEditingState());
-  assert.deepEqual(started.newRow, { values: {}, columnIndex: 0 });
+  const started = startNewRowFor();
+  assert.deepEqual(started.newRow, { values: {}, columnIndex: 0, key: KEY });
   assert.equal(
     buildInsertRequest(started, TABLE),
     null,
@@ -283,7 +291,7 @@ test("a new row starts empty and only carries what was typed", () => {
 });
 
 test("a new row's cell shows what was typed, and a cleared cell reads back empty", () => {
-  const started = startNewRow(createRowEditingState());
+  const started = startNewRowFor();
   assert.equal(newRowText(started, TABLE, 0), "");
   // Typing lands on the column the editor is on, and reads back from that same
   // column: the row has one editor, so the text has exactly one home.
@@ -298,7 +306,7 @@ test("a new row's cell shows what was typed, and a cleared cell reads back empty
 });
 
 test("Enter walks the filled columns of a new row and inserts when none is left", () => {
-  let state = startNewRow(createRowEditingState());
+  let state = startNewRowFor();
   state = withNewRowText(state, TABLE, "3");
   state = { ...state, newRow: { ...state.newRow!, columnIndex: 1 } };
   assert.equal(
@@ -321,7 +329,7 @@ test("Enter walks the filled columns of a new row and inserts when none is left"
   });
 
   // A value further right than the current column is where Enter goes next.
-  const typedId = withNewRowText(startNewRow(createRowEditingState()), TABLE, "3");
+  const typedId = withNewRowText(startNewRowFor(), TABLE, "3");
   const typedScore = withNewRowText(
     { ...typedId, newRow: { ...typedId.newRow!, columnIndex: 2 } },
     TABLE,
@@ -336,7 +344,7 @@ test("Enter walks the filled columns of a new row and inserts when none is left"
 });
 
 test("opening a stored cell abandons a half-typed new row", () => {
-  const state = withNewRowText(startNewRow(createRowEditingState()), TABLE, "half");
+  const state = withNewRowText(startNewRowFor(), TABLE, "half");
   const opened = openCell(state, { rowIndex: 0, columnIndex: 1 }, ADA[1]);
   assert.equal(opened.newRow, null);
   assert.equal(opened.edit.draft, "Ada");
@@ -344,16 +352,16 @@ test("opening a stored cell abandons a half-typed new row", () => {
 });
 
 test("cancelling a new row discards what was typed into it", () => {
-  const state = withNewRowText(startNewRow(createRowEditingState()), TABLE, "half");
+  const state = withNewRowText(startNewRowFor(), TABLE, "half");
   const cancelled = cancelNewRow(state);
   assert.equal(cancelled.newRow, null);
   assert.equal(buildInsertRequest(cancelled, TABLE), null);
 });
 
 test("opening a new row again does not restart the one already being filled", () => {
-  let state = withNewRowText(startNewRow(createRowEditingState()), TABLE, "half");
+  let state = withNewRowText(startNewRowFor(), TABLE, "half");
   state = { ...state, newRow: { ...state.newRow!, columnIndex: 1 } };
-  const again = startNewRow(state);
+  const again = startNewRow(state, OTHER_KEY);
   assert.equal(newRowText(again, TABLE, 0), "half", "the typing is still there");
   assert.equal(again.newRow?.columnIndex, 1, "the editor stays on the column it was on");
   assert.deepEqual(buildInsertRequest(again, TABLE), {
@@ -362,14 +370,48 @@ test("opening a new row again does not restart the one already being filled", ()
   });
 });
 
+test("a served page keeps the row being filled, whatever page it is", () => {
+  let state = withNewRowText(startNewRowFor(), TABLE, "half");
+  state = { ...state, newRow: { ...state.newRow!, columnIndex: 1 } };
+  state = toggleRow(state, 0);
+
+  // A refresh, a re-sort, a filter or a page-size change all arrive here as the
+  // same connection and table, and none of them is about the rows the draft and
+  // the selection were opened on: those are page-relative and go.
+  const reloaded = pageServed(state, KEY);
+  assert.equal(newRowText(reloaded, TABLE, 0), "half", "the typing survives a reload");
+  assert.equal(reloaded.newRow?.columnIndex, 1, "and so does the column it was on");
+  assert.deepEqual(buildInsertRequest(reloaded, TABLE), {
+    table: "people",
+    values: { id: { type: "text", value: "half" } },
+  });
+  assert.deepEqual(reloaded.selected, [], "a ticked row index means nothing here");
+  assert.equal(reloaded.edit.target, null, "nor does an editor on a row of that page");
+  // Repeating it is idempotent, so a second reload cannot lose the row either.
+  assert.deepEqual(pageServed(reloaded, KEY).newRow, reloaded.newRow);
+
+  const edited = pageServed(withEditText(editing(ADA[1]), "changed"), KEY);
+  assert.equal(edited.edit.draft, "", "a stored cell's draft describes a row of the old page");
+});
+
+test("a page of another connection or table drops the row being filled", () => {
+  const typed = withNewRowText(startNewRowFor(), TABLE, "half");
+  assert.equal(pageServed(typed, OTHER_KEY).newRow, null);
+  assert.equal(pageServed(typed, "conn-1/others").newRow, null);
+  assert.equal(buildInsertRequest(pageServed(typed, OTHER_KEY), TABLE), null);
+
+  // Nothing pending means nothing to lose, whichever page arrives.
+  assert.deepEqual(pageServed(createRowEditingState(), OTHER_KEY).newRow, null);
+});
+
 test("a new row opens again once the pending one is confirmed or abandoned", () => {
-  const typed = withNewRowText(startNewRow(createRowEditingState()), TABLE, "3");
+  const typed = withNewRowText(startNewRowFor(), TABLE, "3");
   const confirmed = writeSucceeded(writeStarted(typed)).state;
-  assert.deepEqual(startNewRow(confirmed).newRow, { values: {}, columnIndex: 0 });
+  assert.deepEqual(startNewRow(confirmed, KEY).newRow, { values: {}, columnIndex: 0, key: KEY });
 
   const abandoned = cancelNewRow(typed);
-  assert.deepEqual(startNewRow(abandoned).newRow, { values: {}, columnIndex: 0 });
-  assert.equal(buildInsertRequest(startNewRow(abandoned), TABLE), null, "it starts empty");
+  assert.deepEqual(startNewRow(abandoned, KEY).newRow, { values: {}, columnIndex: 0, key: KEY });
+  assert.equal(buildInsertRequest(startNewRow(abandoned, KEY), TABLE), null, "it starts empty");
 });
 
 test("selection is a sorted set of row indices the header can describe", () => {
