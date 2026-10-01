@@ -323,8 +323,15 @@
       if (destroyed || version !== requestVersion) return;
       // Commits the controls, the page and the clamped page number together.
       view = requestSucceeded(view, result);
-      editing = pageServed(editing, keyOfServed());
-      clearDeleteDialog();
+      // A read that lands mid-write must not reset what that write is about: the
+      // delete dialog is the only place a refusal is rendered, so closing it here
+      // would leave a confirmed delete ending in silence with the rows still
+      // there. Every write's own reload runs after it settled, so nothing owed
+      // here is skipped.
+      if (!editing.busy) {
+        editing = pageServed(editing, keyOfServed());
+        clearDeleteDialog();
+      }
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
       // Keep the last successful page and its rows together, drop the pending
