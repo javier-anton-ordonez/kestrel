@@ -15,16 +15,19 @@
   // back the order the rows are really in through `onSortApplied`, so the tree
   // never claims a column is sorted when a failed request rolled it back.
   //
-  // Row editing is the same split: `../rowEditing` owns the edit cycle, the
+  // Row editing is the same split: `../rowEditing` owns the row draft, the
   // selection and the payloads, and this file owns the DOM, the focus and the
-  // three `invoke` calls. Writes are pessimistic — the page is re-read after a
-  // successful one, never patched in place, because a DEFAULT, a trigger or a
-  // cascade can change rows the grid never asked about.
+  // three `invoke` calls. One draft is one row being filled in — a new row or an
+  // existing one — and one input walks its columns: Tab and Shift+Tab move it,
+  // Enter sends the whole row, Esc throws it away. Writes are pessimistic — the
+  // page is re-read after a successful one, never patched in place, because a
+  // DEFAULT, a trigger or a cascade can change rows the grid never asked about.
   import { onDestroy, tick, untrack } from "svelte";
   import { deleteRows, describeInvokeError, getTablePage, insertRow, updateRow } from "../api";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import LineIcon from "./LineIcon.svelte";
   import { rowNumberColumnWidth } from "../gridLayout";
+  import { planBody } from "../gridBody";
   import {
     appliedSort,
     applyFilterInput,
@@ -50,35 +53,40 @@
     allSelected,
     askDeleteAllowed,
     buildDeleteRequest,
-    buildInsertRequest,
-    buildUpdateRequest,
     canEditCell,
     canSelectAll,
-    cancelEdit,
-    cancelNewRow,
+    cancelDraft,
     cellText as editCellText,
+    confirmDraft,
     createRowEditingState,
     deleteConfirmation,
+    dismissError,
+    draftDroppedNotice,
+    draftIsAt,
+    draftOriginalCell,
+    draftRowIndex,
+    draftSwitchConfirmation,
+    draftText,
     editorPlaceholder,
     hasPendingChange,
-    isEditing,
+    isDraftColumnEditable,
     isSelected,
     isWritable,
-    newRowText,
-    nextFilledColumn,
-    openCell,
+    nextDraftColumn,
+    openDraft,
     pageServed,
     startNewRow,
     toggleRow,
     toggleSelectAll,
     unnamedRowMessage,
-    withEditText,
-    withNewRowText,
+    withDraftColumn,
+    withDraftText,
     writeFailed,
     writeNotSent,
     writeSettled,
     writeStarted,
     writeSucceeded,
+    type DraftKind,
   } from "../rowEditing";
   import {
     NO_SORT,
@@ -133,7 +141,13 @@
   let confirmingDelete = $state(false);
   let deleteError = $state<string | null>(null);
   let deleteRequestRefused = $state(false);
-  let focusNewRow = $state(false);
+  // Whether the next focus lands with the text selected — a draft opening on a
+  // cell is typed over, while a walk to the next column is typed at the end of.
+  let selectEditor = $state(false);
+  // The switch that would lose what is typed, held until the user answers it.
+  let pendingSwitch = $state<{ to: DraftKind; rowIndex: number; columnIndex: number } | null>(
+    null,
+  );
 
   let requestVersion = 0;
   let destroyed = false;
@@ -168,12 +182,25 @@
   // Page count of the *loaded* result: the divisor is the limit that produced
   // the rows, never a page size that has not been loaded.
   const pageCount = $derived(pageCountFor(page, view.draft.pageSize));
-  // The body is a virtual window, so an editor outside it would be unmounted
-  // mid-edit: the input loses focus and the draft is gone. The range is widened
-  // to hold the row being edited and the pending new row, at the end of the page.
-  const newRowIndex = $derived(editing.newRow === null ? -1 : rows.length);
-  const bodyRowCount = $derived(rows.length + (newRowIndex >= 0 ? 1 : 0));
-  const bodyHeight = $derived(bodyRowCount * ROW_HEIGHT);
+  // The row being filled in, as a page row index: over the row it is about, or
+  // past the last row when that row is not on the page (and always, for a new row).
+  const draftAt = $derived(draftRowIndex(editing, table, rows));
+  // Which rows are mounted and how tall the body is. `../gridBody` answers it, and
+  // the draft row is planned apart from the window instead of widening it: the
+  // window is the page, the draft is not one of its rows, and no scroll can reach
+  // a row the window is not showing.
+  const bodyPlan = $derived(
+    planBody({
+      storedRowCount: rows.length,
+      scrollTop,
+      viewportHeight,
+      headerHeight: HEADER_HEIGHT,
+      rowHeight: ROW_HEIGHT,
+      overscan: OVERSCAN,
+      draftIndex: draftAt,
+    }),
+  );
+  const bodyHeight = $derived(bodyPlan.count * ROW_HEIGHT);
   const writable = $derived(isWritable(table));
   // A view has no write to make, so the row number column keeps no checkbox.
   const rowNumberWidth = $derived(
@@ -188,41 +215,36 @@
   const firstVisibleNumber = $derived(page && rows.length > 0 ? page.offset + 1 : 0);
   const lastVisibleNumber = $derived(page ? page.offset + rows.length : 0);
 
-  const visibleRange = $derived.by(() => {
-    const bodyScrollTop = Math.max(0, scrollTop - HEADER_HEIGHT);
-    const bodyViewportHeight = Math.max(0, viewportHeight - HEADER_HEIGHT);
-    const first = Math.max(0, Math.floor(bodyScrollTop / ROW_HEIGHT) - OVERSCAN);
-    const visibleCount = Math.ceil(bodyViewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
-    const last = Math.min(bodyRowCount, first + visibleCount);
-    const keep = editing.edit.target?.rowIndex ?? -1;
-    return {
-      first: Math.min(first, keep < 0 ? first : keep),
-      last: Math.max(last, keep < 0 ? last : keep + 1),
-    };
-  });
-
-  const visibleRows = $derived.by(() => {
-    const kept = visibleRange.first;
-    const mounted = rows.slice(kept, visibleRange.last).map((cells, index) => {
-      const rowIndex = kept + index;
-      return {
+  const mountedRows = $derived.by(() => {
+    const mounted: {
+      key: string;
+      cells: TableCell[];
+      rowIndex: number;
+      rowNumber: number;
+    }[] = [];
+    for (let rowIndex = bodyPlan.first; rowIndex < bodyPlan.last; rowIndex += 1) {
+      // The row the draft is about is drawn by the draft row itself, so it is
+      // never mounted twice.
+      if (rowIndex === bodyPlan.draft) continue;
+      mounted.push({
         key: `${page?.offset ?? 0}:${rowIndex}`,
-        cells,
+        cells: rows[rowIndex],
         rowIndex,
         rowNumber: (page?.offset ?? 0) + rowIndex + 1,
-      };
-    });
-    // The pending new row is not a row yet, so it is appended rather than
-    // sliced in: it lives at the end of the body and is mounted whenever the
-    // range reaches it.
-    if (newRowIndex < 0 || newRowIndex < kept || newRowIndex >= visibleRange.last) {
-      return mounted;
+      });
     }
-    return [
-      ...mounted,
-      { key: "new-row", cells: [] as TableCell[], rowIndex: newRowIndex, rowNumber: 0 },
-    ];
+    return mounted;
   });
+
+  const draftRow = $derived(
+    bodyPlan.draft < 0
+      ? null
+      : {
+          rowIndex: bodyPlan.draft,
+          rowNumber: editing.draft?.kind === "new" ? 0 : (page?.offset ?? 0) + bodyPlan.draft + 1,
+        },
+  );
+  const mountedCount = $derived(mountedRows.length + (draftRow === null ? 0 : 1));
 
   onDestroy(() => {
     destroyed = true;
@@ -250,8 +272,10 @@
       // Dropped here and not on the page that is about to arrive: a request that
       // fails leaves the grid showing another table with no rows, and a draft
       // still holding the previous table's column names could then be inserted
-      // into this one, wherever the two share a column name.
-      editing = pageServed(editing, key);
+      // into this one, wherever the two share a column name. What it held is said
+      // before it goes, because afterwards nothing left could say it.
+      const dropped = draftDroppedNotice(editing, key);
+      editing = dropped === null ? pageServed(editing, key) : writeNotSent(pageServed(editing, key), dropped);
       view = switchTable(
         view,
         table.name,
@@ -294,15 +318,26 @@
     });
   });
 
-  // The pending new row lives at the end of the body, so its editor mounts only
-  // once the scroll above brings the row into the virtual window — which is a
-  // later frame than the click. Waiting on the mount is what makes "Insert row"
-  // actually land on the first editable cell instead of nowhere.
+  // The one editor follows the draft: every place the input can be remounted —
+  // a draft opening, a Tab walking to another column, a click on another cell of
+  // the row — lands on this, and so does a write the engine refused, whose
+  // controls were disabled while it ran and whose typing is still wanted.
+  // Selecting the text is what a fresh cell asks for, so typing replaces the
+  // value; a walk wants the caret at the end of it, so typing appends.
   $effect(() => {
-    if (!focusNewRow || editorBox === null) return;
+    const box = editorBox;
+    // Read so a write that ends runs the effect again: its input was disabled
+    // meanwhile, and being disabled took the caret with it.
+    const inFlight = editing.busy;
+    if (box === null || inFlight) return;
     untrack(() => {
-      focusNewRow = false;
-      editorBox?.focus();
+      if (selectEditor) {
+        selectEditor = false;
+        box.select();
+        return;
+      }
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
     });
   });
 
@@ -456,20 +491,13 @@
     return new Intl.NumberFormat().format(value);
   }
 
-  function isNewRow(rowIndex: number): boolean {
-    return rowIndex === newRowIndex;
+  /** The cell a draft column draws, so a NULL keeps its styling off the page. */
+  function draftCell(columnIndex: number): TableCell | undefined {
+    return draftOriginalCell(editing, table, columnIndex);
   }
 
-  function isEditingCell(rowIndex: number, columnIndex: number): boolean {
-    return isEditing(editing, { rowIndex, columnIndex });
-  }
-
-  function isNewRowCell(rowIndex: number, columnIndex: number): boolean {
-    return rowIndex === newRowIndex && editing.newRow?.columnIndex === columnIndex;
-  }
-
-  function newRowTextFor(columnIndex: number): string {
-    return newRowText(editing, table, columnIndex);
+  function draftCellText(columnIndex: number): string {
+    return draftText(editing, table, columnIndex);
   }
 
   function editorPlaceholderFor(cell: TableCell | undefined): string {
@@ -480,94 +508,111 @@
     if (editing.busy || !writable) return;
     const cells = rows[rowIndex];
     if (cells === undefined || !canEditCell(table, cells, columnIndex)) return;
-    editing = openCell(editing, { rowIndex, columnIndex }, cells[columnIndex]);
-    void tick().then(() => editorBox?.select());
+    // The same row is not a switch at all: the draft already holds this row, so
+    // clicking another cell of it just moves the one editor.
+    if (editing.draft?.kind === "stored" && draftIsAt(editing, table, cells)) {
+      draftColumnFocused(columnIndex);
+      return;
+    }
+    if (editing.draft !== null && hasPendingChange(editing, table)) {
+      pendingSwitch = { to: "stored", rowIndex, columnIndex };
+      return;
+    }
+    editing = openDraft(editing, {
+      kind: "stored",
+      key: keyOfServed(),
+      object: table,
+      cells,
+      columnIndex,
+    });
+    selectEditor = true;
   }
 
   function editTyped(event: Event) {
-    const value = (event.currentTarget as HTMLInputElement).value;
-    if (editing.newRow !== null) {
-      editing = withNewRowText(editing, table, value);
-      return;
-    }
-    if (editing.edit.target === null) return;
-    editing = withEditText(editing, value);
+    editing = withDraftText(editing, table, (event.currentTarget as HTMLInputElement).value);
   }
 
-  /** Enter in a new row walks the filled columns and inserts past the last one. */
-  function editKeydown(event: KeyboardEvent) {
+  function draftKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       event.preventDefault();
-      abandonEdit();
+      editing = cancelDraft(editing);
       return;
     }
-    if (event.key !== "Enter") return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void sendDraft();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    // The walk is this row's, so the browser must not move focus out of it.
     event.preventDefault();
+    const next = nextDraftColumn(editing, table, event.shiftKey ? "previous" : "next");
+    if (next !== null) editing = withDraftColumn(editing, next);
+  }
+
+  /** Clicking any cell of the draft row moves the editor to that column. */
+  function draftColumnFocused(columnIndex: number) {
+    if (editing.busy || editing.draft === null || !isDraftColumnEditable(editing, table, columnIndex)) {
+      return;
+    }
+    if (editing.draft.columnIndex === columnIndex) return;
+    editing = withDraftColumn(editing, columnIndex);
+  }
+
+  /** Enter on the draft: the whole row, from whichever column the editor is on. */
+  async function sendDraft() {
     if (editing.busy) return;
-    if (editing.newRow !== null) {
-      const next = nextFilledColumn(editing, table);
-      if (next !== null) {
-        editing = { ...editing, newRow: { ...editing.newRow!, columnIndex: next } };
-        void tick().then(() => editorBox?.focus());
-        return;
-      }
-      // Enter past the last value inserts. An all-empty row builds no request,
-      // so it inserts nothing and reports no error.
-      const request = buildInsertRequest(editing, table);
-      if (request === null) {
-        editing = cancelNewRow(editing);
-        return;
-      }
-      void runInsert(request);
+    const confirmed = confirmDraft(editing, table);
+    if (confirmed === null) return;
+    if ("write" in confirmed) {
+      if (confirmed.write === "insert") await runInsert(confirmed.request);
+      else await runUpdate(confirmed.request);
       return;
     }
-    void saveEdit();
-  }
-
-  /** Clicking away from a stored cell drops its draft; a new row survives. */
-  function editorBlurred() {
-    if (editing.edit.target !== null) editing = cancelEdit(editing);
-  }
-
-  /** Clicking any cell of the pending new row moves the editor to that column. */
-  function newRowCellFocused(columnIndex: number) {
-    if (editing.busy || editing.newRow === null) return;
-    editing = { ...editing, newRow: { ...editing.newRow, columnIndex } };
-    void tick().then(() => editorBox?.focus());
-  }
-
-  function abandonEdit() {
-    editing = editing.newRow === null ? cancelEdit(editing) : cancelNewRow(editing);
-  }
-
-  async function saveEdit() {
-    const target = editing.edit.target;
-    if (target === null) return;
-    const request = buildUpdateRequest(
-      editing,
-      table,
-      rows[target.rowIndex] ?? [],
-      target.rowIndex,
-    );
-    if (request === null) {
-      editing = hasPendingChange(editing)
-        ? writeNotSent(editing, unnamedRowMessage("update"))
-        : cancelEdit(editing);
-      return;
-    }
-    await runUpdate(request);
+    editing =
+      confirmed.end === "closed" ? cancelDraft(editing) : writeNotSent(editing, confirmed.message);
   }
 
   /**
-   * Start a new row, or return to the one already being filled: `startNewRow`
-   * leaves a pending row alone, so the scroll and the focus below are all a
-   * second click does.
+   * Start a new row, or bring the caret back to the one already being filled: a
+   * pending new row is left alone, so the scroll and the focus below are all a
+   * second click does. Only the other kind of switch loses something, and it asks
+   * first.
    */
   function beginInsert() {
     if (editing.busy || !writable) return;
-    editing = startNewRow(editing, keyOfServed());
-    viewport?.scrollTo({ top: bodyHeight });
-    focusNewRow = true;
+    if (editing.draft?.kind === "new") {
+      scrollToDraft();
+      return;
+    }
+    if (editing.draft !== null && hasPendingChange(editing, table)) {
+      pendingSwitch = { to: "new", rowIndex: -1, columnIndex: -1 };
+      return;
+    }
+    editing = startNewRow(editing, keyOfServed(), table);
+    selectEditor = true;
+    scrollToDraft();
+  }
+
+  /** The draft row sits at the end of the body, which the page may have to grow into. */
+  function scrollToDraft() {
+    void tick().then(() => viewport?.scrollTo({ top: bodyHeight }));
+  }
+
+  function applySwitch() {
+    const request = pendingSwitch;
+    pendingSwitch = null;
+    if (request === null) return;
+    editing = cancelDraft(editing);
+    if (request.to === "new") {
+      editing = startNewRow(editing, keyOfServed(), table);
+      selectEditor = true;
+      scrollToDraft();
+      return;
+    }
+    // The draft is gone, so this opens the row without asking again — or refuses
+    // it, exactly as a click would have.
+    openEditor(request.rowIndex, request.columnIndex);
   }
 
   async function runInsert(request: InsertRowRequest) {
@@ -591,14 +636,13 @@
     try {
       await updateRow(connection, request);
       if (destroyed) return;
-      const done = writeSucceeded(editing, "stored-row");
+      const done = writeSucceeded(editing, "update");
       editing = done.state;
       await load(loadedPage);
     } catch (err) {
       if (destroyed) return;
-      // The editor stays open on the same cell with the same draft: the user
-      // still wants to store it, and the engine's own message says why it did
-      // not land.
+      // The draft stays open on the same row with the same typing: the user still
+      // wants to store it, and the engine's own message says why it did not land.
       editing = writeFailed(editing, describeInvokeError(err));
     }
   }
@@ -656,7 +700,7 @@
       await deleteRows(connection, request);
       if (destroyed) return;
       clearDeleteDialog();
-      const done = writeSucceeded(editing, "stored-row");
+      const done = writeSucceeded(editing, "delete", request.anchors);
       editing = done.state;
       await load(loadedPage);
     } catch (err) {
@@ -769,7 +813,7 @@
     {#if writable}
       <div class="write-actions">
         <button class="btn btn-secondary" type="button" onclick={beginInsert}
-          disabled={editing.busy} title="Add a row with the engine's default values">
+          disabled={editing.busy} title="Fill in a new row and insert it">
           <LineIcon name="plus" size={14} />
           Insert row
         </button>
@@ -784,13 +828,14 @@
       </div>
     {/if}
     <span class="virtual-note">
-      Virtualized · {visibleRows.length} rows mounted
+      Virtualized · {mountedCount} rows mounted
     </span>
   </div>
 
   {#if writable}
     <p class="grid-hint">
-      Double-click or press Enter on a cell to edit it · Enter saves, Esc cancels
+      Double-click or press Enter on a cell to edit it · Tab walks the row, Enter saves it, Esc
+      cancels it
     </p>
   {/if}
 
@@ -801,10 +846,12 @@
     </div>
   {/if}
 
-  {#if editing.edit.error !== null}
+  {#if editing.error !== null}
     <div class="grid-error" role="alert">
-      <span>{editing.edit.error}</span>
-      <button class="btn btn-ghost" type="button" onclick={() => (editing.edit = { ...editing.edit, error: null })}>Dismiss</button>
+      <span>{editing.error}</span>
+      <button class="btn btn-ghost" type="button" onclick={() => (editing = dismissError(editing))}
+        >Dismiss</button
+      >
     </div>
   {/if}
 
@@ -858,11 +905,10 @@
         </div>
 
         <div class="grid-body" style:height={`${bodyHeight}px`}>
-          {#each visibleRows as row (row.key)}
+          {#each mountedRows as row (row.key)}
             <div
               class="grid-row"
               class:grid-row--selected={writable && isSelected(editing, row.rowIndex)}
-              class:grid-row--new={isNewRow(row.rowIndex)}
               style:grid-template-columns={gridTemplate}
               style:transform={`translateY(${row.rowIndex * ROW_HEIGHT}px)`}
               role="row"
@@ -870,38 +916,83 @@
             >
               <div class="row-number" role="rowheader">
                 {#if writable}
-                  {#if isNewRow(row.rowIndex)}
+                  <input
+                    class="row-check"
+                    type="checkbox"
+                    checked={isSelected(editing, row.rowIndex)}
+                    disabled={editing.busy}
+                    onchange={() => rowToggled(row.rowIndex)}
+                    aria-label={`Select row ${row.rowNumber}`}
+                  />
+                {/if}
+                <span class="row-number-label">{formatNumber(row.rowNumber)}</span>
+              </div>
+              {#each columns as column, columnIndex (column)}
+                <div
+                  class="data-cell"
+                  class:data-cell--null={cellIsNull(row.cells[columnIndex])}
+                  class:data-cell--nonfinite={cellIsNonFinite(row.cells[columnIndex])}
+                  class:data-cell--editable={writable && canEditCell(table, row.cells, columnIndex)}
+                  role="gridcell"
+                  title={cellText(row.cells[columnIndex])}
+                  tabindex={writable ? 0 : undefined}
+                  ondblclick={() => openEditor(row.rowIndex, columnIndex)}
+                  onkeydown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      openEditor(row.rowIndex, columnIndex);
+                    }
+                  }}
+                >
+                  {cellText(row.cells[columnIndex])}
+                </div>
+              {/each}
+            </div>
+          {/each}
+
+          {#if draftRow !== null}
+            {@const newRow = editing.draft?.kind === "new"}
+            <div
+              class="grid-row"
+              class:grid-row--new={newRow}
+              class:grid-row--draft={!newRow}
+              class:grid-row--selected={!newRow && writable && isSelected(editing, draftRow.rowIndex)}
+              style:grid-template-columns={gridTemplate}
+              style:transform={`translateY(${draftRow.rowIndex * ROW_HEIGHT}px)`}
+              role="row"
+              aria-rowindex={draftRow.rowNumber}
+            >
+              <div class="row-number" role="rowheader">
+                {#if writable}
+                  {#if newRow}
                     <span class="new-row-mark" title="New row">✦</span>
                   {:else}
                     <input
                       class="row-check"
                       type="checkbox"
-                      checked={isSelected(editing, row.rowIndex)}
+                      checked={isSelected(editing, draftRow.rowIndex)}
                       disabled={editing.busy}
-                      onchange={() => rowToggled(row.rowIndex)}
-                      aria-label={`Select row ${row.rowNumber}`}
+                      onchange={() => rowToggled(draftRow.rowIndex)}
+                      aria-label={`Select row ${draftRow.rowNumber}`}
                     />
                   {/if}
                 {/if}
-                {#if !isNewRow(row.rowIndex)}
-                  <span class="row-number-label">{formatNumber(row.rowNumber)}</span>
+                {#if !newRow}
+                  <span class="row-number-label">{formatNumber(draftRow.rowNumber)}</span>
                 {/if}
               </div>
               {#each columns as column, columnIndex (column)}
-                {@const open = isEditingCell(row.rowIndex, columnIndex)}
-                {@const newRowCell = isNewRowCell(row.rowIndex, columnIndex)}
-                {#if open || newRowCell}
+                {@const open = editing.draft?.columnIndex === columnIndex}
+                {@const cell = draftCell(columnIndex)}
+                {#if open}
                   <div class="data-cell data-cell--editing" role="gridcell">
                     <input
                       class="cell-editor"
                       bind:this={editorBox}
-                      value={newRowCell
-                        ? newRowTextFor(columnIndex)
-                        : editing.edit.draft}
+                      value={draftCellText(columnIndex)}
                       oninput={editTyped}
-                      onkeydown={editKeydown}
-                      onblur={editorBlurred}
-                      placeholder={newRowCell ? "" : editorPlaceholderFor(row.cells[columnIndex])}
+                      onkeydown={draftKeydown}
+                      placeholder={editorPlaceholderFor(cell)}
                       aria-label={`Edit ${column}`}
                       disabled={editing.busy}
                       autocomplete="off"
@@ -911,33 +1002,29 @@
                 {:else}
                   <div
                     class="data-cell"
-                    class:data-cell--null={cellIsNull(row.cells[columnIndex])}
-                    class:data-cell--nonfinite={cellIsNonFinite(row.cells[columnIndex])}
-                    class:data-cell--editable={writable && canEditCell(table, row.cells, columnIndex)}
+                    class:data-cell--null={!newRow && cellIsNull(cell)}
+                    class:data-cell--nonfinite={cellIsNonFinite(cell)}
+                    class:data-cell--editable={isDraftColumnEditable(editing, table, columnIndex)}
                     role="gridcell"
-                    title={cellText(row.cells[columnIndex])}
-                    tabindex={writable ? 0 : undefined}
-                    ondblclick={() => openEditor(row.rowIndex, columnIndex)}
-                    onclick={() => {
-                      if (isNewRow(row.rowIndex)) newRowCellFocused(columnIndex);
-                    }}
+                    title={draftCellText(columnIndex)}
+                    tabindex="0"
+                    onclick={() => draftColumnFocused(columnIndex)}
                     onkeydown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        openEditor(row.rowIndex, columnIndex);
-                      }
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      draftColumnFocused(columnIndex);
                     }}
                   >
-                    {#if isNewRow(row.rowIndex)}
-                      <span class="new-row-value">{newRowTextFor(columnIndex)}</span>
+                    {#if newRow}
+                      <span class="new-row-value">{draftCellText(columnIndex)}</span>
                     {:else}
-                      {cellText(row.cells[columnIndex])}
+                      {draftCellText(columnIndex)}
                     {/if}
                   </div>
                 {/if}
               {/each}
             </div>
-          {/each}
+          {/if}
         </div>
       </div>
     </div>
@@ -966,6 +1053,19 @@
       confirmDisabled={deleteRequestRefused}
       onCancel={cancelDelete}
       onConfirm={() => void confirmDelete()}
+    />
+  {/if}
+
+  {#if pendingSwitch !== null}
+    {@const switchPrompt = draftSwitchConfirmation(pendingSwitch.to)}
+    <ConfirmDialog
+      title={switchPrompt.title}
+      body={switchPrompt.body}
+      confirmLabel={switchPrompt.confirmLabel}
+      busyLabel="Discarding…"
+      busy={false}
+      onCancel={() => (pendingSwitch = null)}
+      onConfirm={applySwitch}
     />
   {/if}
 
@@ -1421,6 +1521,17 @@
   .grid-row--new {
     background: rgba(37, 201, 138, 0.08);
     border-bottom: 1px dashed rgba(37, 201, 138, 0.4);
+  }
+
+  /* An edit draws the row it is about, so it is marked as the row being filled in
+     without hiding the values it already holds. */
+  .grid-row--draft {
+    background: rgba(40, 104, 246, 0.07);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .grid-row--draft:hover {
+    background: rgba(40, 104, 246, 0.1);
   }
 
   .new-row-mark {
