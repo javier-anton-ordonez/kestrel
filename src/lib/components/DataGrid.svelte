@@ -314,6 +314,7 @@
       // Commits the controls, the page and the clamped page number together.
       view = requestSucceeded(view, result);
       editing = clearEdit();
+      clearDeleteDialog();
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
       // Keep the last successful page and its rows together, drop the pending
@@ -593,9 +594,14 @@
   /** A DELETE has no undo, so it is confirmed with the exact row count. */
   function askDelete() {
     if (editing.busy || !askDeleteAllowed(editing.selected.length)) return;
+    clearDeleteDialog();
+    confirmingDelete = true;
+  }
+
+  function clearDeleteDialog() {
+    confirmingDelete = false;
     deleteError = null;
     deleteRequestRefused = false;
-    confirmingDelete = true;
   }
 
   async function confirmDelete() {
@@ -612,7 +618,7 @@
     try {
       await deleteRows(connection, request);
       if (destroyed) return;
-      confirmingDelete = false;
+      clearDeleteDialog();
       const done = writeSucceeded(editing);
       editing = done.state;
       await load(loadedPage);
@@ -931,11 +937,7 @@
       error={deleteError}
       busy={editing.busy}
       confirmDisabled={deleteRequestRefused}
-      onCancel={() => {
-        confirmingDelete = false;
-        deleteError = null;
-        deleteRequestRefused = false;
-      }}
+      onCancel={clearDeleteDialog}
       onConfirm={() => void confirmDelete()}
     />
   {/if}
