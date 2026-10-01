@@ -604,6 +604,21 @@
     deleteRequestRefused = false;
   }
 
+  /**
+   * A delete in flight cannot be dismissed. The dialog is the only place
+   * `deleteError` is rendered, so closing it while the engine still has the
+   * request leaves a refused delete with nowhere to say so: the outcome arrives,
+   * nothing shows it, and the rows the dialog promised are simply still there.
+   *
+   * The guard belongs here rather than on Cancel because Cancel is not the only
+   * way out — the modal also closes on its X, on Escape and on a backdrop click,
+   * and only the button already honours `busy`.
+   */
+  function cancelDelete() {
+    if (editing.busy) return;
+    clearDeleteDialog();
+  }
+
   async function confirmDelete() {
     const request = buildDeleteRequest(editing, table, rows);
     if (request === null) {
@@ -937,7 +952,7 @@
       error={deleteError}
       busy={editing.busy}
       confirmDisabled={deleteRequestRefused}
-      onCancel={clearDeleteDialog}
+      onCancel={cancelDelete}
       onConfirm={() => void confirmDelete()}
     />
   {/if}
