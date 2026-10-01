@@ -247,6 +247,11 @@
     untrack(() => {
       if (key === loadedKey) return;
       loadedKey = key;
+      // Dropped here and not on the page that is about to arrive: a request that
+      // fails leaves the grid showing another table with no rows, and a draft
+      // still holding the previous table's column names could then be inserted
+      // into this one, wherever the two share a column name.
+      editing = pageServed(editing, key);
       view = switchTable(
         view,
         table.name,
