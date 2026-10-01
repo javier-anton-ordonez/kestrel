@@ -362,6 +362,7 @@ test("opening a new row again does not restart the one already being filled", ()
   let state = withNewRowText(startNewRowFor(), TABLE, "half");
   state = { ...state, newRow: { ...state.newRow!, columnIndex: 1 } };
   const again = startNewRow(state, OTHER_KEY);
+  assert.equal(again.newRow?.key, KEY, "another click is not a re-stamp of a live row's identity");
   assert.equal(newRowText(again, TABLE, 0), "half", "the typing is still there");
   assert.equal(again.newRow?.columnIndex, 1, "the editor stays on the column it was on");
   assert.deepEqual(buildInsertRequest(again, TABLE), {
@@ -402,6 +403,26 @@ test("a page of another connection or table drops the row being filled", () => {
 
   // Nothing pending means nothing to lose, whichever page arrives.
   assert.deepEqual(pageServed(createRowEditingState(), OTHER_KEY).newRow, null);
+});
+
+test("a served page does not claim the in-flight write is over", () => {
+  // The grid gates its page-served reset on `busy`, so `pageServed` has to leave
+  // `busy` alone — otherwise a read landing mid-write would end the write and
+  // re-enable controls the engine is still busy with. Only a write's own
+  // transition ends it.
+  const inFlight = writeStarted(toggleRow(createRowEditingState(), 1));
+  assert.equal(inFlight.busy, true);
+
+  assert.equal(pageServed(inFlight, KEY).busy, true, "a reload is not the end of a write");
+  assert.equal(pageServed(inFlight, OTHER_KEY).busy, true, "nor is a table switch");
+  assert.deepEqual(
+    pageServed(inFlight, KEY).selected,
+    [],
+    "the rest of the reset still applies once the caller lets it",
+  );
+
+  assert.equal(writeSucceeded(inFlight, "stored-row").state.busy, false);
+  assert.equal(writeSettled(inFlight).busy, false);
 });
 
 test("a write about stored rows leaves the row being filled alone", () => {
