@@ -565,7 +565,7 @@
       if (destroyed) return;
       // Pessimistic: the engine may have filled a default, fired a trigger or
       // cascaded into other rows, so the page is re-read rather than patched.
-      const done = writeSucceeded(editing);
+      const done = writeSucceeded(editing, "insert");
       editing = done.state;
       await load(loadedPage);
     } catch (err) {
@@ -579,7 +579,7 @@
     try {
       await updateRow(connection, request);
       if (destroyed) return;
-      const done = writeSucceeded(editing);
+      const done = writeSucceeded(editing, "stored-row");
       editing = done.state;
       await load(loadedPage);
     } catch (err) {
@@ -644,7 +644,7 @@
       await deleteRows(connection, request);
       if (destroyed) return;
       clearDeleteDialog();
-      const done = writeSucceeded(editing);
+      const done = writeSucceeded(editing, "stored-row");
       editing = done.state;
       await load(loadedPage);
     } catch (err) {

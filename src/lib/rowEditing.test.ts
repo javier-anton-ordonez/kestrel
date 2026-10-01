@@ -266,7 +266,7 @@ test("a write that never started does not claim the grid was busy", () => {
 
 test("a write that landed closes the editor, drops the selection and reloads", () => {
   const state = toggleRow(withEditText(editing(ADA[1]), "changed"), 1);
-  const done = writeSucceeded(writeStarted(state));
+  const done = writeSucceeded(writeStarted(state), "stored-row");
   assert.equal(done.reload, true);
   assert.equal(done.state.edit.target, null);
   assert.deepEqual(done.state.selected, []);
@@ -404,9 +404,33 @@ test("a page of another connection or table drops the row being filled", () => {
   assert.deepEqual(pageServed(createRowEditingState(), OTHER_KEY).newRow, null);
 });
 
+test("a write about stored rows leaves the row being filled alone", () => {
+  let pending = withNewRowText(startNewRowFor(), TABLE, "half");
+  pending = { ...pending, newRow: { ...pending.newRow!, columnIndex: 1 } };
+  const state = toggleRow(pending, 1);
+
+  // Deleting a row the draft never named: the reload the delete asks for is the
+  // page those deleted rows were on, and it still serves the draft's own table.
+  const deleted = writeSucceeded(writeStarted(state), "stored-row");
+  assert.deepEqual(deleted.state.selected, [], "the deleted rows are gone from the page");
+  assert.equal(newRowText(deleted.state, TABLE, 0), "half", "the typing the user wants stays");
+  assert.equal(deleted.state.newRow?.columnIndex, 1, "and the column it was on");
+  assert.deepEqual(buildInsertRequest(pageServed(deleted.state, KEY), TABLE), {
+    table: "people",
+    values: { id: { type: "text", value: "half" } },
+  });
+
+  // An update of a stored row is the same case: the write was not about the draft.
+  const updated = writeSucceeded(writeStarted(state), "stored-row");
+  assert.equal(newRowText(updated.state, TABLE, 0), "half");
+
+  // Only the insert consumes it — those values became the row they were about.
+  assert.equal(writeSucceeded(writeStarted(state), "insert").state.newRow, null);
+});
+
 test("a new row opens again once the pending one is confirmed or abandoned", () => {
   const typed = withNewRowText(startNewRowFor(), TABLE, "3");
-  const confirmed = writeSucceeded(writeStarted(typed)).state;
+  const confirmed = writeSucceeded(writeStarted(typed), "insert").state;
   assert.deepEqual(startNewRow(confirmed, KEY).newRow, { values: {}, columnIndex: 0, key: KEY });
 
   const abandoned = cancelNewRow(typed);

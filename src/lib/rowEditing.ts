@@ -304,18 +304,24 @@ export function hasPendingChange(state: RowEditingState): boolean {
  * `reload` is set so the caller re-reads the page instead of patching the row in
  * place — the engine may have applied a default, a trigger or a cascade that the
  * grid cannot know about.
+ *
+ * `wrote` is which row the write was about, and only an insert consumes the
+ * pending new row: those values are now the row they became. An update or a
+ * delete touched stored rows the pending row never named, so it goes on being
+ * filled — and the reload `reload` asks for keeps it, being the same table it was
+ * started for.
  */
-export function writeSucceeded(state: RowEditingState): {
-  state: RowEditingState;
-  reload: true;
-} {
+export function writeSucceeded(
+  state: RowEditingState,
+  wrote: "insert" | "stored-row",
+): { state: RowEditingState; reload: true } {
   return {
     state: {
       ...state,
       busy: false,
       selected: [],
       edit: createEditState(),
-      newRow: null,
+      newRow: wrote === "insert" ? null : state.newRow,
     },
     reload: true,
   };
