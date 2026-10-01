@@ -350,6 +350,28 @@ test("cancelling a new row discards what was typed into it", () => {
   assert.equal(buildInsertRequest(cancelled, TABLE), null);
 });
 
+test("opening a new row again does not restart the one already being filled", () => {
+  let state = withNewRowText(startNewRow(createRowEditingState()), TABLE, "half");
+  state = { ...state, newRow: { ...state.newRow!, columnIndex: 1 } };
+  const again = startNewRow(state);
+  assert.equal(newRowText(again, TABLE, 0), "half", "the typing is still there");
+  assert.equal(again.newRow?.columnIndex, 1, "the editor stays on the column it was on");
+  assert.deepEqual(buildInsertRequest(again, TABLE), {
+    table: "people",
+    values: { id: { type: "text", value: "half" } },
+  });
+});
+
+test("a new row opens again once the pending one is confirmed or abandoned", () => {
+  const typed = withNewRowText(startNewRow(createRowEditingState()), TABLE, "3");
+  const confirmed = writeSucceeded(writeStarted(typed)).state;
+  assert.deepEqual(startNewRow(confirmed).newRow, { values: {}, columnIndex: 0 });
+
+  const abandoned = cancelNewRow(typed);
+  assert.deepEqual(startNewRow(abandoned).newRow, { values: {}, columnIndex: 0 });
+  assert.equal(buildInsertRequest(startNewRow(abandoned), TABLE), null, "it starts empty");
+});
+
 test("selection is a sorted set of row indices the header can describe", () => {
   let state = createRowEditingState();
   state = toggleRow(state, 1);

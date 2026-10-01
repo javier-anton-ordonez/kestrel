@@ -351,8 +351,17 @@ export function buildUpdateRequest(
   };
 }
 
-/** Open a new row, focused on its first column. */
+/**
+ * Open a new row, focused on its first column.
+ *
+ * A row already pending is left exactly as it is. Restarting it would throw away
+ * what the user has typed and nothing in the grid would say so, so the control
+ * that opens a new row is not allowed to be destructive: the pending row is
+ * already on screen waiting to be filled or confirmed, and the caller can bring
+ * the caret back to it instead.
+ */
 export function startNewRow(state: RowEditingState): RowEditingState {
+  if (state.newRow !== null) return state;
   return {
     ...state,
     edit: createEditState(),

@@ -541,6 +541,11 @@
     await runUpdate(request);
   }
 
+  /**
+   * Start a new row, or return to the one already being filled: `startNewRow`
+   * leaves a pending row alone, so the scroll and the focus below are all a
+   * second click does.
+   */
   function beginInsert() {
     if (editing.busy || !writable) return;
     editing = startNewRow(editing);
