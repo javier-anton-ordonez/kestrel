@@ -328,15 +328,17 @@ export function writeSucceeded(
 }
 
 /**
- * A page the engine served, on top of the state it was asked with.
+ * The page in front of the user changed: the engine served one, or the grid moved
+ * to another table and is waiting for its first.
  *
  * A stored cell's editor and a ticked row name rows by their index on the page
- * that just arrived, so both are dropped. A pending new row is not one of them:
- * its values are column names and its insert names a table, so no page can
- * invalidate it — a re-sort, a filter, a page-size change or a plain refresh
- * leaves it exactly as sendable as it was, caret included. Only a page of another
- * connection or table does, and there its column names would be a different
- * table's column names.
+ * in front of the user, so both are dropped. A pending new row is not one of
+ * them: its values are column names and its insert names a table, so no page read
+ * can invalidate it — a re-sort, a filter, a page-size change or a plain refresh
+ * leaves it exactly as sendable as it was, caret included. Only a change of
+ * connection or table does, and there its column names are a different table's
+ * column names — which is why the caller also runs this at the switch, whose page
+ * may never arrive.
  */
 export function pageServed(state: RowEditingState, servedKey: string): RowEditingState {
   const newRow = state.newRow;
