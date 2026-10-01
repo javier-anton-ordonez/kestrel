@@ -14,8 +14,16 @@
   // table, an order and a filter column through the `*Request` props, and reads
   // back the order the rows are really in through `onSortApplied`, so the tree
   // never claims a column is sorted when a failed request rolled it back.
+  //
+  // Row editing is the same split: `../rowEditing` owns the edit cycle, the
+  // selection and the payloads, and this file owns the DOM, the focus and the
+  // three `invoke` calls. Writes are pessimistic — the page is re-read after a
+  // successful one, never patched in place, because a DEFAULT, a trigger or a
+  // cascade can change rows the grid never asked about.
   import { onDestroy, tick, untrack } from "svelte";
-  import { describeInvokeError, getTablePage } from "../api";
+  import { deleteRows, describeInvokeError, getTablePage, insertRow, updateRow } from "../api";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import LineIcon from "./LineIcon.svelte";
   import { rowNumberColumnWidth } from "../gridLayout";
   import {
     appliedSort,
@@ -39,6 +47,40 @@
     type GridSortRequest,
   } from "../gridState";
   import {
+    allSelected,
+    askDeleteAllowed,
+    buildDeleteRequest,
+    buildInsertRequest,
+    buildUpdateRequest,
+    canEditCell,
+    canSelectAll,
+    cancelEdit,
+    cancelNewRow,
+    cellText as editCellText,
+    createRowEditingState,
+    deleteConfirmation,
+    editorPlaceholder,
+    hasPendingChange,
+    isEditing,
+    isSelected,
+    isWritable,
+    newRowText,
+    nextFilledColumn,
+    openCell,
+    pageServed,
+    startNewRow,
+    toggleRow,
+    toggleSelectAll,
+    unnamedRowMessage,
+    withEditText,
+    withNewRowText,
+    writeFailed,
+    writeNotSent,
+    writeSettled,
+    writeStarted,
+    writeSucceeded,
+  } from "../rowEditing";
+  import {
     NO_SORT,
     nextSort,
     sortDirectionOf,
@@ -48,15 +90,18 @@
   } from "../schemaTree";
   import type {
     ConnectionEntry,
+    InsertRowRequest,
     SchemaObject,
     TableCell,
     TableSort,
+    UpdateRowRequest,
   } from "../types";
 
   const ROW_HEIGHT = 30;
   const HEADER_HEIGHT = 34;
   const OVERSCAN = 8;
   const FILTER_DEBOUNCE_MS = 300;
+  const CHECKBOX_GUTTER_PX = 22;
 
   let {
     connection,
@@ -79,10 +124,16 @@
   } = $props();
 
   let view = $state(createGridState());
+  let editing = $state(createRowEditingState());
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewport = $state<HTMLDivElement | null>(null);
   let filterBox = $state<HTMLInputElement | null>(null);
+  let editorBox = $state<HTMLInputElement | null>(null);
+  let confirmingDelete = $state(false);
+  let deleteError = $state<string | null>(null);
+  let deleteRequestRefused = $state(false);
+  let focusNewRow = $state(false);
 
   let requestVersion = 0;
   let destroyed = false;
@@ -117,8 +168,19 @@
   // Page count of the *loaded* result: the divisor is the limit that produced
   // the rows, never a page size that has not been loaded.
   const pageCount = $derived(pageCountFor(page, view.draft.pageSize));
-  const bodyHeight = $derived(rows.length * ROW_HEIGHT);
-  const rowNumberWidth = $derived(rowNumberColumnWidth(formatNumber(totalRows)));
+  // The body is a virtual window, so an editor outside it would be unmounted
+  // mid-edit: the input loses focus and the draft is gone. The range is widened
+  // to hold the row being edited and the pending new row, at the end of the page.
+  const newRowIndex = $derived(editing.newRow === null ? -1 : rows.length);
+  const bodyRowCount = $derived(rows.length + (newRowIndex >= 0 ? 1 : 0));
+  const bodyHeight = $derived(bodyRowCount * ROW_HEIGHT);
+  const writable = $derived(isWritable(table));
+  // A view has no write to make, so the row number column keeps no checkbox.
+  const rowNumberWidth = $derived(
+    writable
+      ? rowNumberColumnWidth(formatNumber(totalRows)) + CHECKBOX_GUTTER_PX
+      : rowNumberColumnWidth(formatNumber(totalRows)),
+  );
   const gridTemplate = $derived(
     `${rowNumberWidth}px repeat(${Math.max(columns.length, 1)}, minmax(160px, 1fr))`,
   );
@@ -129,27 +191,38 @@
   const visibleRange = $derived.by(() => {
     const bodyScrollTop = Math.max(0, scrollTop - HEADER_HEIGHT);
     const bodyViewportHeight = Math.max(0, viewportHeight - HEADER_HEIGHT);
-    const first = Math.max(
-      0,
-      Math.floor(bodyScrollTop / ROW_HEIGHT) - OVERSCAN,
-    );
-    const visibleCount =
-      Math.ceil(bodyViewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
-    const last = Math.min(rows.length, first + visibleCount);
-    return { first, last };
+    const first = Math.max(0, Math.floor(bodyScrollTop / ROW_HEIGHT) - OVERSCAN);
+    const visibleCount = Math.ceil(bodyViewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+    const last = Math.min(bodyRowCount, first + visibleCount);
+    const keep = editing.edit.target?.rowIndex ?? -1;
+    return {
+      first: Math.min(first, keep < 0 ? first : keep),
+      last: Math.max(last, keep < 0 ? last : keep + 1),
+    };
   });
 
-  const visibleRows = $derived.by(() =>
-    rows.slice(visibleRange.first, visibleRange.last).map((cells, index) => {
-      const rowIndex = visibleRange.first + index;
+  const visibleRows = $derived.by(() => {
+    const kept = visibleRange.first;
+    const mounted = rows.slice(kept, visibleRange.last).map((cells, index) => {
+      const rowIndex = kept + index;
       return {
         key: `${page?.offset ?? 0}:${rowIndex}`,
         cells,
         rowIndex,
         rowNumber: (page?.offset ?? 0) + rowIndex + 1,
       };
-    }),
-  );
+    });
+    // The pending new row is not a row yet, so it is appended rather than
+    // sliced in: it lives at the end of the body and is mounted whenever the
+    // range reaches it.
+    if (newRowIndex < 0 || newRowIndex < kept || newRowIndex >= visibleRange.last) {
+      return mounted;
+    }
+    return [
+      ...mounted,
+      { key: "new-row", cells: [] as TableCell[], rowIndex: newRowIndex, rowNumber: 0 },
+    ];
+  });
 
   onDestroy(() => {
     destroyed = true;
@@ -165,11 +238,20 @@
   // always is.
   let loadedKey: string | null = null;
 
+  function keyOfServed() {
+    return `${connection.id}/${table.name}`;
+  }
+
   $effect(() => {
-    const key = `${connection.id}/${table.name}`;
+    const key = keyOfServed();
     untrack(() => {
       if (key === loadedKey) return;
       loadedKey = key;
+      // Dropped here and not on the page that is about to arrive: a request that
+      // fails leaves the grid showing another table with no rows, and a draft
+      // still holding the previous table's column names could then be inserted
+      // into this one, wherever the two share a column name.
+      editing = pageServed(editing, key);
       view = switchTable(
         view,
         table.name,
@@ -212,6 +294,18 @@
     });
   });
 
+  // The pending new row lives at the end of the body, so its editor mounts only
+  // once the scroll above brings the row into the virtual window — which is a
+  // later frame than the click. Waiting on the mount is what makes "Insert row"
+  // actually land on the first editable cell instead of nowhere.
+  $effect(() => {
+    if (!focusNewRow || editorBox === null) return;
+    untrack(() => {
+      focusNewRow = false;
+      editorBox?.focus();
+    });
+  });
+
   async function load(targetPage: number = loadedPage) {
     const version = ++requestVersion;
     // Keep the loaded rows/page visible while a new page is pending. The
@@ -229,6 +323,15 @@
       if (destroyed || version !== requestVersion) return;
       // Commits the controls, the page and the clamped page number together.
       view = requestSucceeded(view, result);
+      // A read that lands mid-write must not reset what that write is about: the
+      // delete dialog is the only place a refusal is rendered, so closing it here
+      // would leave a confirmed delete ending in silence with the rows still
+      // there. Every write's own reload runs after it settled, so nothing owed
+      // here is skipped.
+      if (!editing.busy) {
+        editing = pageServed(editing, keyOfServed());
+        clearDeleteDialog();
+      }
     } catch (err) {
       if (destroyed || version !== requestVersion) return;
       // Keep the last successful page and its rows together, drop the pending
@@ -334,20 +437,7 @@
   }
 
   function cellText(cell: TableCell | undefined): string {
-    if (cell === undefined) return "";
-    switch (cell.type) {
-      case "null":
-        return "NULL";
-      case "integer":
-      case "real":
-        // Rust sends the exact decimal string, so a large i64 keeps every digit
-        // and a non-finite real stays visible. Never re-parse it as a double.
-        return cell.value;
-      case "text":
-        return cell.value;
-      case "blob":
-        return `<blob: ${cell.value.byteLength} bytes>`;
-    }
+    return editCellText(cell);
   }
 
   function cellIsNull(cell: TableCell | undefined): boolean {
@@ -364,6 +454,219 @@
 
   function formatNumber(value: number): string {
     return new Intl.NumberFormat().format(value);
+  }
+
+  function isNewRow(rowIndex: number): boolean {
+    return rowIndex === newRowIndex;
+  }
+
+  function isEditingCell(rowIndex: number, columnIndex: number): boolean {
+    return isEditing(editing, { rowIndex, columnIndex });
+  }
+
+  function isNewRowCell(rowIndex: number, columnIndex: number): boolean {
+    return rowIndex === newRowIndex && editing.newRow?.columnIndex === columnIndex;
+  }
+
+  function newRowTextFor(columnIndex: number): string {
+    return newRowText(editing, table, columnIndex);
+  }
+
+  function editorPlaceholderFor(cell: TableCell | undefined): string {
+    return editorPlaceholder(cell);
+  }
+
+  function openEditor(rowIndex: number, columnIndex: number) {
+    if (editing.busy || !writable) return;
+    const cells = rows[rowIndex];
+    if (cells === undefined || !canEditCell(table, cells, columnIndex)) return;
+    editing = openCell(editing, { rowIndex, columnIndex }, cells[columnIndex]);
+    void tick().then(() => editorBox?.select());
+  }
+
+  function editTyped(event: Event) {
+    const value = (event.currentTarget as HTMLInputElement).value;
+    if (editing.newRow !== null) {
+      editing = withNewRowText(editing, table, value);
+      return;
+    }
+    if (editing.edit.target === null) return;
+    editing = withEditText(editing, value);
+  }
+
+  /** Enter in a new row walks the filled columns and inserts past the last one. */
+  function editKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      abandonEdit();
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (editing.busy) return;
+    if (editing.newRow !== null) {
+      const next = nextFilledColumn(editing, table);
+      if (next !== null) {
+        editing = { ...editing, newRow: { ...editing.newRow!, columnIndex: next } };
+        void tick().then(() => editorBox?.focus());
+        return;
+      }
+      // Enter past the last value inserts. An all-empty row builds no request,
+      // so it inserts nothing and reports no error.
+      const request = buildInsertRequest(editing, table);
+      if (request === null) {
+        editing = cancelNewRow(editing);
+        return;
+      }
+      void runInsert(request);
+      return;
+    }
+    void saveEdit();
+  }
+
+  /** Clicking away from a stored cell drops its draft; a new row survives. */
+  function editorBlurred() {
+    if (editing.edit.target !== null) editing = cancelEdit(editing);
+  }
+
+  /** Clicking any cell of the pending new row moves the editor to that column. */
+  function newRowCellFocused(columnIndex: number) {
+    if (editing.busy || editing.newRow === null) return;
+    editing = { ...editing, newRow: { ...editing.newRow, columnIndex } };
+    void tick().then(() => editorBox?.focus());
+  }
+
+  function abandonEdit() {
+    editing = editing.newRow === null ? cancelEdit(editing) : cancelNewRow(editing);
+  }
+
+  async function saveEdit() {
+    const target = editing.edit.target;
+    if (target === null) return;
+    const request = buildUpdateRequest(
+      editing,
+      table,
+      rows[target.rowIndex] ?? [],
+      target.rowIndex,
+    );
+    if (request === null) {
+      editing = hasPendingChange(editing)
+        ? writeNotSent(editing, unnamedRowMessage("update"))
+        : cancelEdit(editing);
+      return;
+    }
+    await runUpdate(request);
+  }
+
+  /**
+   * Start a new row, or return to the one already being filled: `startNewRow`
+   * leaves a pending row alone, so the scroll and the focus below are all a
+   * second click does.
+   */
+  function beginInsert() {
+    if (editing.busy || !writable) return;
+    editing = startNewRow(editing, keyOfServed());
+    viewport?.scrollTo({ top: bodyHeight });
+    focusNewRow = true;
+  }
+
+  async function runInsert(request: InsertRowRequest) {
+    editing = writeStarted(editing);
+    try {
+      await insertRow(connection, request);
+      if (destroyed) return;
+      // Pessimistic: the engine may have filled a default, fired a trigger or
+      // cascaded into other rows, so the page is re-read rather than patched.
+      const done = writeSucceeded(editing, "insert");
+      editing = done.state;
+      await load(loadedPage);
+    } catch (err) {
+      if (destroyed) return;
+      editing = writeFailed(editing, describeInvokeError(err));
+    }
+  }
+
+  async function runUpdate(request: UpdateRowRequest) {
+    editing = writeStarted(editing);
+    try {
+      await updateRow(connection, request);
+      if (destroyed) return;
+      const done = writeSucceeded(editing, "stored-row");
+      editing = done.state;
+      await load(loadedPage);
+    } catch (err) {
+      if (destroyed) return;
+      // The editor stays open on the same cell with the same draft: the user
+      // still wants to store it, and the engine's own message says why it did
+      // not land.
+      editing = writeFailed(editing, describeInvokeError(err));
+    }
+  }
+
+  function rowToggled(rowIndex: number) {
+    if (editing.busy) return;
+    editing = toggleRow(editing, rowIndex);
+  }
+
+  function selectAllToggled() {
+    if (editing.busy) return;
+    editing = toggleSelectAll(editing, rows.length);
+  }
+
+  /** A DELETE has no undo, so it is confirmed with the exact row count. */
+  function askDelete() {
+    if (editing.busy || !askDeleteAllowed(editing.selected.length)) return;
+    clearDeleteDialog();
+    confirmingDelete = true;
+  }
+
+  function clearDeleteDialog() {
+    confirmingDelete = false;
+    deleteError = null;
+    deleteRequestRefused = false;
+  }
+
+  /**
+   * A delete in flight cannot be dismissed. The dialog is the only place
+   * `deleteError` is rendered, so closing it while the engine still has the
+   * request leaves a refused delete with nowhere to say so: the outcome arrives,
+   * nothing shows it, and the rows the dialog promised are simply still there.
+   *
+   * The guard belongs here rather than on Cancel because Cancel is not the only
+   * way out — the modal also closes on its X, on Escape and on a backdrop click,
+   * and only the button already honours `busy`.
+   */
+  function cancelDelete() {
+    if (editing.busy) return;
+    clearDeleteDialog();
+  }
+
+  async function confirmDelete() {
+    const request = buildDeleteRequest(editing, table, rows);
+    if (request === null) {
+      // The dialog stays open on purpose: it is the only place deleteError is
+      // rendered, so closing it here would throw the reason away. Confirming
+      // again would build the same absent request, so the button goes instead.
+      deleteError = unnamedRowMessage("delete");
+      deleteRequestRefused = true;
+      return;
+    }
+    editing = writeStarted(editing);
+    try {
+      await deleteRows(connection, request);
+      if (destroyed) return;
+      clearDeleteDialog();
+      const done = writeSucceeded(editing, "stored-row");
+      editing = done.state;
+      await load(loadedPage);
+    } catch (err) {
+      if (destroyed) return;
+      deleteError = describeInvokeError(err);
+      // The dialog has no editor of its own, so the message lands here — but the
+      // write did start, and only `writeSettled` ends one. Without it every
+      // control in the grid stays disabled for good.
+      editing = writeSettled(editing);
+    }
   }
 </script>
 
@@ -463,15 +766,45 @@
     {#if sortColumn !== null}
       <button class="clear-sort" type="button" onclick={clearSort}>Clear sort</button>
     {/if}
+    {#if writable}
+      <div class="write-actions">
+        <button class="btn btn-secondary" type="button" onclick={beginInsert}
+          disabled={editing.busy} title="Add a row with the engine's default values">
+          <LineIcon name="plus" size={14} />
+          Insert row
+        </button>
+        <button class="btn btn-danger" type="button" onclick={askDelete}
+          disabled={editing.busy || editing.selected.length === 0}>
+          <LineIcon name="trash" size={14} />
+          Delete
+          {#if editing.selected.length > 0}
+            <span class="selected-count">({editing.selected.length})</span>
+          {/if}
+        </button>
+      </div>
+    {/if}
     <span class="virtual-note">
       Virtualized · {visibleRows.length} rows mounted
     </span>
   </div>
 
+  {#if writable}
+    <p class="grid-hint">
+      Double-click or press Enter on a cell to edit it · Enter saves, Esc cancels
+    </p>
+  {/if}
+
   {#if error !== null}
     <div class="grid-error" role="alert">
       <span>{error}</span>
       <button class="btn btn-ghost" type="button" onclick={() => void load()}>Retry</button>
+    </div>
+  {/if}
+
+  {#if editing.edit.error !== null}
+    <div class="grid-error" role="alert">
+      <span>{editing.edit.error}</span>
+      <button class="btn btn-ghost" type="button" onclick={() => (editing.edit = { ...editing.edit, error: null })}>Dismiss</button>
     </div>
   {/if}
 
@@ -488,7 +821,20 @@
     >
       <div class="grid-canvas" style:min-width={`${gridMinWidth}px`}>
         <div class="grid-header" style:grid-template-columns={gridTemplate} role="row">
-          <div class="header-number" role="columnheader">#</div>
+          <div class="header-number" role="columnheader">
+            {#if writable}
+              <input
+                class="row-check"
+                type="checkbox"
+                checked={allSelected(editing, rows.length) === true}
+                disabled={!canSelectAll(rows.length) || editing.busy}
+                onchange={selectAllToggled}
+                aria-label="Select every loaded row"
+                title="Select every loaded row"
+              />
+            {/if}
+            <span class="row-number-label">#</span>
+          </div>
           {#each columns as column (column)}
             <div
               class="header-cell"
@@ -515,22 +861,80 @@
           {#each visibleRows as row (row.key)}
             <div
               class="grid-row"
+              class:grid-row--selected={writable && isSelected(editing, row.rowIndex)}
+              class:grid-row--new={isNewRow(row.rowIndex)}
               style:grid-template-columns={gridTemplate}
               style:transform={`translateY(${row.rowIndex * ROW_HEIGHT}px)`}
               role="row"
               aria-rowindex={row.rowNumber}
             >
-              <div class="row-number" role="rowheader">{formatNumber(row.rowNumber)}</div>
+              <div class="row-number" role="rowheader">
+                {#if writable}
+                  {#if isNewRow(row.rowIndex)}
+                    <span class="new-row-mark" title="New row">✦</span>
+                  {:else}
+                    <input
+                      class="row-check"
+                      type="checkbox"
+                      checked={isSelected(editing, row.rowIndex)}
+                      disabled={editing.busy}
+                      onchange={() => rowToggled(row.rowIndex)}
+                      aria-label={`Select row ${row.rowNumber}`}
+                    />
+                  {/if}
+                {/if}
+                {#if !isNewRow(row.rowIndex)}
+                  <span class="row-number-label">{formatNumber(row.rowNumber)}</span>
+                {/if}
+              </div>
               {#each columns as column, columnIndex (column)}
-                <div
-                  class="data-cell"
-                  class:data-cell--null={cellIsNull(row.cells[columnIndex])}
-                  class:data-cell--nonfinite={cellIsNonFinite(row.cells[columnIndex])}
-                  role="gridcell"
-                  title={cellText(row.cells[columnIndex])}
-                >
-                  {cellText(row.cells[columnIndex])}
-                </div>
+                {@const open = isEditingCell(row.rowIndex, columnIndex)}
+                {@const newRowCell = isNewRowCell(row.rowIndex, columnIndex)}
+                {#if open || newRowCell}
+                  <div class="data-cell data-cell--editing" role="gridcell">
+                    <input
+                      class="cell-editor"
+                      bind:this={editorBox}
+                      value={newRowCell
+                        ? newRowTextFor(columnIndex)
+                        : editing.edit.draft}
+                      oninput={editTyped}
+                      onkeydown={editKeydown}
+                      onblur={editorBlurred}
+                      placeholder={newRowCell ? "" : editorPlaceholderFor(row.cells[columnIndex])}
+                      aria-label={`Edit ${column}`}
+                      disabled={editing.busy}
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </div>
+                {:else}
+                  <div
+                    class="data-cell"
+                    class:data-cell--null={cellIsNull(row.cells[columnIndex])}
+                    class:data-cell--nonfinite={cellIsNonFinite(row.cells[columnIndex])}
+                    class:data-cell--editable={writable && canEditCell(table, row.cells, columnIndex)}
+                    role="gridcell"
+                    title={cellText(row.cells[columnIndex])}
+                    tabindex={writable ? 0 : undefined}
+                    ondblclick={() => openEditor(row.rowIndex, columnIndex)}
+                    onclick={() => {
+                      if (isNewRow(row.rowIndex)) newRowCellFocused(columnIndex);
+                    }}
+                    onkeydown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        openEditor(row.rowIndex, columnIndex);
+                      }
+                    }}
+                  >
+                    {#if isNewRow(row.rowIndex)}
+                      <span class="new-row-value">{newRowTextFor(columnIndex)}</span>
+                    {:else}
+                      {cellText(row.cells[columnIndex])}
+                    {/if}
+                  </div>
+                {/if}
               {/each}
             </div>
           {/each}
@@ -549,6 +953,21 @@
       <div class="grid-empty">No rows match this filter.</div>
     {/if}
   </div>
+
+  {#if confirmingDelete && editing.selected.length > 0}
+    {@const confirmation = deleteConfirmation(editing.selected.length)}
+    <ConfirmDialog
+      title={confirmation.title}
+      body={confirmation.body}
+      confirmLabel={confirmation.confirmLabel}
+      busyLabel="Deleting…"
+      error={deleteError}
+      busy={editing.busy}
+      confirmDisabled={deleteRequestRefused}
+      onCancel={cancelDelete}
+      onConfirm={() => void confirmDelete()}
+    />
+  {/if}
 
   <footer class="pagination-bar">
     <span class="row-range">
@@ -704,6 +1123,35 @@
     border-bottom: 1px solid var(--divider);
   }
 
+  .write-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 8px;
+    border-left: 1px solid var(--divider);
+  }
+
+  .write-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+  }
+
+  .selected-count {
+    font-family: var(--font-code);
+    opacity: 0.8;
+  }
+
+  .grid-hint {
+    margin: 0;
+    padding: 5px 12px;
+    color: var(--text-disabled);
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--divider);
+    font-size: var(--font-size-body);
+  }
+
   .filter-group {
     display: flex;
     align-items: center;
@@ -844,14 +1292,34 @@
     position: sticky;
     left: 0;
     z-index: 12;
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: var(--text-disabled);
     background: #18191d;
     border-right-color: var(--border-strong);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
     user-select: none;
+  }
+
+  .row-check {
+    flex-shrink: 0;
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .row-check:disabled {
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  .row-number-label {
+    flex: 1;
+    text-align: right;
   }
 
   .header-cell button {
@@ -940,13 +1408,33 @@
     background: #17191d;
   }
 
+  .grid-row--selected {
+    background: rgba(40, 104, 246, 0.1);
+  }
+
+  .grid-row--selected:hover {
+    background: rgba(40, 104, 246, 0.16);
+  }
+
+  /* The new row is not stored yet, so it is tinted and marked rather than
+     numbered: it reads as a pending write, not as data. */
+  .grid-row--new {
+    background: rgba(37, 201, 138, 0.08);
+    border-bottom: 1px dashed rgba(37, 201, 138, 0.4);
+  }
+
+  .new-row-mark {
+    color: var(--green);
+    font-size: var(--font-size-body);
+  }
+
   .row-number {
     position: sticky;
     left: 0;
     z-index: 2;
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    gap: 6px;
     min-width: 0;
     padding: 0 8px;
     overflow: hidden;
@@ -982,6 +1470,42 @@
      number, to keep it distinct from both NULL and a finite value. */
   .data-cell--nonfinite {
     color: var(--accent);
+  }
+
+  .data-cell--editable {
+    cursor: text;
+  }
+
+  .data-cell--editable:focus-visible,
+  .data-cell--editable:hover {
+    background: var(--surface-hover);
+    outline: 1px solid rgba(40, 104, 246, 0.45);
+    outline-offset: -1px;
+  }
+
+  /* The editor fills the cell exactly, so opening one does not reflow the row. */
+  .data-cell--editing {
+    padding: 0;
+    overflow: visible;
+  }
+
+  .cell-editor {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    padding: 0 8px;
+    color: var(--text-primary);
+    background: var(--bg-input);
+    border: 1px solid var(--accent);
+    border-radius: 0;
+    outline: none;
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
+  }
+
+  .new-row-value {
+    color: var(--text-disabled);
+    font-style: italic;
   }
 
   .loading-indicator {

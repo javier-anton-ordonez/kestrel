@@ -114,12 +114,12 @@
     {
       "id": "KES-6",
       "nombre": "Edicion de datos (insert/update/delete) en el grid",
-      "descripcion": "Edicion de datos en el grid del workspace Data (peticion del jefe 2026-09-26, CosasParaLaIA.md: 'quiero insert data, delete row y edit data de forma simple'). Edicion en linea de celda con raton y teclado (doble clic o Enter para editar, Enter guarda, Esc cancela), boton 'Insert row' para anadir una fila nueva, y borrado de la(s) fila(s) seleccionada(s) con dialogo de confirmacion. UPDATE/INSERT/DELETE se ejecutan en el backend Rust sobre la conexion activa, con valores parametrizados e identificadores con quoting por motor; los errores del motor (violacion de PK/FK, tipo, NOT NULL) se muestran en la UI sin perder lo que el usuario habia escrito. Depende de KES-5 (grid) y se integra en KES-23 (workspace Data). Decisiones del pm (2026-09-29): (a) Tres comandos nuevos en el trait Connector - insert_row, update_row y delete_rows - con implementacion en sqlite y mysql; redis no aplica porque su workspace sigue siendo el placeholder de KES-11. Cada uno devuelve las filas afectadas y propaga el error del motor con su mensaje. (b) Integridad ante todo: UPDATE y DELETE se anclan a la primary key de la fila, que el arbol ya conoce (SchemaObject.primaryKey). Si la tabla no tiene PK se ancla a todas sus columnas y solo se acepta si identifican una unica fila; si no, error explicito. Una escritura sin WHERE se rechaza EN EL BACKEND, no solo escondiendo el boton en la UI. (c) DELETE pide confirmacion siempre (el ConfirmDialog que ya existe) y dice cuantas filas; UPDATE no la pide porque es reversible con Ctrl+Z del usuario. (d) Las vistas son de solo lectura: el arbol ya marca kind === 'view', y sobre una vista la UI no muestra insertar/editar/borrar. No dejamos que el usuario descubra por error del motor que no se puede. (e) Escritura pesimista: tras un INSERT o un DELETE se recarga la pagina afectada, sin UPDATE optimista del estado del grid, porque el total y la paginacion cambian y KES-5 ya tiene la maquina para recargar. El borrador de edicion sobrevive si la escritura falla (criterio 4) y se descarta si tiene exito. (f) Una sola fuente de verdad para el parseo de valores: los valores viajan codificados igual que los devuelve el grid (los enteros y reales como string, por exactitud de i64 y por NaN/Infinity) y se parsean en el backend. El parseo se testea en Rust; el frontend no reimplementa la regla. (g) Fuera de alcance: edicion de varias celdas a la vez, pegado masivo, deshacer, exportar (KES-10) y auditoria (KES-8). INSERT deja la fila nueva con sus valores por defecto y el foco en la primera celda editable.",
-      "estado": "Todo",
+      "descripcion": "Edicion de datos en el grid del workspace Data (peticion del jefe 2026-09-26, CosasParaLaIA.md: 'quiero insert data, delete row y edit data de forma simple'). Edicion en linea de celda con raton y teclado (doble clic o Enter para editar, Enter guarda, Esc cancela), boton 'Insert row' para anadir una fila nueva, y borrado de la(s) fila(s) seleccionada(s) con dialogo de confirmacion. UPDATE/INSERT/DELETE se ejecutan en el backend Rust sobre la conexion activa, con valores parametrizados e identificadores con quoting por motor; los errores del motor (violacion de PK/FK, tipo, NOT NULL) se muestran en la UI sin perder lo que el usuario habia escrito. Depende de KES-5 (grid) y se integra en KES-23 (workspace Data). Decisiones del pm (2026-09-29): (a) Tres comandos nuevos en el trait Connector - insert_row, update_row y delete_rows - con implementacion en sqlite y mysql; redis no aplica porque su workspace sigue siendo el placeholder de KES-11. Cada uno devuelve las filas afectadas y propaga el error del motor con su mensaje. (b) Integridad ante todo: UPDATE y DELETE se anclan a la primary key de la fila, que el arbol ya conoce (SchemaObject.primaryKey). Si la tabla no tiene PK se ancla a todas sus columnas y solo se acepta si identifican una unica fila; si no, error explicito. Una escritura sin WHERE se rechaza EN EL BACKEND, no solo escondiendo el boton en la UI. (c) DELETE pide confirmacion siempre (el ConfirmDialog que ya existe) y dice cuantas filas; UPDATE no la pide porque es reversible con Ctrl+Z del usuario. (d) Las vistas son de solo lectura: el arbol ya marca kind === 'view', y sobre una vista la UI no muestra insertar/editar/borrar. No dejamos que el usuario descubra por error del motor que no se puede. (e) Escritura pesimista: tras un INSERT o un DELETE se recarga la pagina afectada, sin UPDATE optimista del estado del grid, porque el total y la paginacion cambian y KES-5 ya tiene la maquina para recargar. El borrador de edicion sobrevive si la escritura falla (criterio 4) y se descarta si tiene exito. (f) Una sola fuente de verdad para el parseo de valores: los valores viajan codificados igual que los devuelve el grid (los enteros y reales como string, por exactitud de i64 y por NaN/Infinity) y se parsean en el backend. El parseo se testea en Rust; el frontend no reimplementa la regla. (g) Fuera de alcance: edicion de varias celdas a la vez, pegado masivo, deshacer, exportar (KES-10) y auditoria (KES-8). INSERT deja la fila nueva con sus valores por defecto y el foco en la primera celda editable. NOTAS DE CIERRE (pm). Rulings tomados durante las rondas de review y QA, que no caben en los criterios: (1) Tras un INSERT correcto el grid vuelve a leer la pagina en la que esta el usuario y el foco en la fila nueva es condicional a que esa fila siga en la pagina re-leida; se descarto saltar de pagina tras insertar porque es peor que no ver la fila. El criterio de 'refrescar la pagina afectada' manda sobre el de 'foco en la primera celda editable'. (2) El borrado multi-fila no se hizo atomico en este ticket y va a KES-29, con el motivo corregido por el revisor: no es la semantica de MyISAM, es el perfil de bloqueo de SQLite y el hecho de que una transaccion deja obsoleto el contrato de delete_stopped_here ademas de cerrar el check-then-act de la unicidad. (3) Verificacion live el 2026-10-01: se levanto un MySQL 8.4.11 en docker (127.0.0.1:3307, STRICT_TRANS_TABLES) y se ejecutaron de verdad las cinco suites live del repo (14 tests), que hasta entonces nunca se habian ejecutado. Eso destapo que dos tests live de este ticket no podian pasar (una primary key INT sin AUTO_INCREMENT rechazaba el propio INSERT del grid con ERROR 1364) y que el 'IS' de la clausula WHERE era invalido en MySQL. La nota de que la ruta de escritura en MySQL estaba sin verificar queda cerrada. (4) Lo que este ticket deja como deuda esta en KES-26 a KES-31, no aqui.",
+      "estado": "Review",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-09-29",
       "fecha_fin": null,
-      "commit": null,
+      "commit": "a07d571",
       "criterios_aceptacion": [
         "Doble clic o Enter en una celda abre la edicion en linea; Enter guarda (UPDATE) y Esc cancela sin escribir en la BD",
         "Boton para insertar fila nueva con los valores introducidos -> INSERT",
@@ -486,6 +486,125 @@
         "El doc de src/lib/icons.ts describe el estado real y su invariante es cierto: toda fuente de icono funcional pasa por el vocabulario",
         "El estado activo del rail y los estados hover y focus de los botones con icono siguen funcionando tras la migracion",
         "Tests: icons.test.ts falla ante un icono funcional dibujado como <svg> crudo fuera de App.svelte y ante un tamano fuera de la escala; el escaneo cubre tambien App.svelte",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-26",
+      "nombre": "Rellenar una fila con el teclado: Tab recorre las columnas",
+      "descripcion": "Peticion del jefe 2026-10-01 (CosasParaLaIA.md): 'cuando inserte filas nuevas, que con el boton Tab pase a la siguiente columna para meter valores, y en general poder moverse mas con el teclado'. Decision del jefe 2026-10-01: el borrador por fila existe tanto al insertar una nueva como al editar una existente, con el mismo mecanismo. Hoy el grid solo edita una celda por vez y envia la escritura al confirmar, de modo que recorrer columnas obliga a confirmar celda a celda. Este ticket introduce un borrador de fila: los valores se acumulan en memoria keyed por nombre de columna (no por indice, que es lo que ya hace withNewRowText) y se envian juntos en un unico INSERT o UPDATE. El backend no cambia: insert_row y update_row ya aceptan varias columnas de una vez. Depende de KES-6.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Al insertar una fila nueva el foco arranca en la primera columna editable y Tab guarda el valor del input actual y mueve el editor a la siguiente columna editable sin enviar nada; Shift+Tab vuelve a la anterior",
+        "Al editar una fila existente el recorrido es el mismo: Tab acumula valores en el borrador y Enter los envia juntos en un unico UPDATE anclado a la primary key de esa fila",
+        "Enter confirma la fila entera desde cualquier columna; Esc descarta el borrador completo sin escribir nada, en alta y en edicion",
+        "Tab en la ultima columna no hace nada ni envuelve a la primera: no hay siguiente fila a la que ir",
+        "Las celdas no editables (columna binaria, vista) se saltan en el recorrido en lugar de atrapar al usuario en un input que no puede aceptar lo que escribe",
+        "El borrador sobrevive a una recarga de pagina, un cambio de orden, un cambio de filtro y un cambio de filas por pagina; solo se descarta cuando cambia la tabla o la conexion, y en ese caso el usuario recibe un aviso explicito",
+        "La fila pendiente permanece montada mientras se rellena: desplazarse por el grid no puede desmontar su input ni dejar las pulsaciones sin destino",
+        "Un borrador de edicion sigue anclado a la fila que se edito aunque la recarga la haya movido de pagina, y nunca puede aplicarse a otra fila",
+        "Con un borrador en curso el boton Insert row no lo descarta (regla ya establecida en KES-6) y abrir una celda almacenada desde un borrador en curso avisa antes de perder lo escrito",
+        "Tests en src/lib/rowEditing.test.ts para el recorrido Tab/Shift+Tab/Enter/Esc, para el salto de columnas no editables y para la supervivencia del borrador a una recarga",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-27",
+      "nombre": "Navegacion por teclado del grid: una sola parada y flechas",
+      "descripcion": "El grid se declara role='grid' y KES-6 le puso tabindex='0' a cada celda editable, de modo que una pagina de 500 filas expone del orden de 400 paradas de tabulacion. El patron ARIA de grid promete una sola parada y navegacion con flechas, de modo que hoy el marcado miente sobre su propio contrato. Decision del jefe 2026-10-01: una sola parada y flechas (roving tabindex). Esto no es solo adorno de accesibilidad: es lo que hace que dozens de teclas para recorrer una tabla deja de ser un fastidio. Depende de KES-5 (grid virtualizado) y de KES-6 (celdas editables).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El grid tiene una unica parada de tabulacion: dentro de el, solo la celda enfocada lleva tabindex='0' y todas las demas -1",
+        "Las flechas mueven la celda enfocada una fila (arriba/abajo) o una columna (izquierda/derecha), sobre todas las celdas, no solo las editables",
+        "Inicio y Fin van al principio y al final de la fila; Re Pag y Av Pag saltan una pantalla; Ctrl+Inicio y Ctrl+Fin van al principio y al final de la pagina",
+        "Tab sale del grid en lugar de recorrer celdas, y Shift+Tab vuelve a entrar por la celda enfocada",
+        "Entrar en una celda que no admite edicion no abre el editor; entrar en una que si lo abre, igual que hoy el doble clic o Enter",
+        "Navegar con flechas a una fila fuera de la ventana virtual la monta y la enfoca, y no monta la pagina entera: el criterio de rendimiento de ADR-006 sigue valido",
+        "El marcado cumple de verdad la jerarquia que role='grid' promete (fila y celda); si hoy no la cumple, se corrige en vez de declarar la excepcion",
+        "El foco se conserva al recargar la pagina y al cambiar de tabla, y no se pierde al volver de un dialogo o de una escritura fallida",
+        "El estado de foco vive en un modulo puro con tests propios en src/lib; el comportamiento que solo se puede ver en el webview queda enumerado en el informe de revision como verificacion manual pendiente",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-28",
+      "nombre": "Escribir NULL, columnas que el grid no expresa y escrituras que no cambian nada",
+      "descripcion": "Tres huecos que las rondas de revision y QA de KES-6 dejaron escritos y que no se arreglaron ahi. (a) No hay forma de escribir NULL: una celda vacia significa 'no tocar', y el cable ya lleva null en los dos lenguajes, asi que el hueco es de frontend. (b) Columnas que el grid no representa: una clave binaria hace la fila innombrable, una columna binaria no es editable, y sobre MySQL un VARBINARY con UTF-8 valido es indistinguible de un VARCHAR, de modo que se presenta como texto editable y una escritura guardaria texto dentro; POINT, ENUM, SET y JSON caen en el mismo holes por el mismo motivo. (c) Una escritura que no cambia el valor no debe llegar al motor: hoy la supresion es textual y solo en el cliente, y falla cuando la forma almacenada difiere de la reportada. Depende de KES-6.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Existe una forma explicita de escribir NULL, distinta de 'dejar la celda intacta', tanto en el editor de celda como en el borrador de fila de KES-26",
+        "Una columna que el grid no puede representar no se ofrece como editable, o se edita con una representacion fiel (hex/base64, WKT, JSON): ninguna columna binaria o espacial se presenta como si fuera texto",
+        "Una fila con clave binaria sigue sin poder nombrarse para UPDATE o DELETE, y el motivo que ve el usuario es exacto y accionable, no una frase generica",
+        "Una escritura que no cambia el valor no llega al motor: la comparacion se hace en el backend (la clausula WHERE incluye el valor anterior) y 0 filas afectadas se distingue de un fallo real, que es imposible hoy porque el frontend descarta el recuento",
+        "Sobre MySQL en modo estricto, un tipo que no puede recibir el valor enviado falla con el mensaje del motor y no se convierte en silencio en NULL ni en texto",
+        "Tests Rust para cada uno de los tres puntos, incluidos los casos de MySQL en la suite live",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-29",
+      "nombre": "El borrado de varias filas debe ser todo o nada",
+      "descripcion": "delete_rows confirma fila a fila: si la tercera de cinco viola una clave foranea, dos ya estan borradas y el usuario solo ve el error del motor. KES-6 hizo visible el problema (el mensaje dice cuantas filas quedaron atras) pero no lo arreglo, y el revisor decidio que la transaccion se quedaba fuera del ticket. El motivo correcto, corregido por el revisor, no es la semantica de MyISAM (alli una transaccion degrada al comportamiento actual, que ya es el de hoy), sino el perfil de bloqueo de SQLite (BEGIN IMMEDIATE contra el test que espera el bloqueo de la base), que el contrato de delete_stopped_here quedaria obsoleto, y sobre todo que una transaccion cierra ademas el hueco de check-then-act de la comprobacion de unicidad de las tablas sin primary key. Depende de KES-6.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El borrado de varias filas es atomico: o se borran todas o no se borra ninguna, y el mensaje de error lo dice sin ambiguedad",
+        "Si se decide mantener el borrado fila a fila, hay una razon escrita en el modulo y el error informa de cuantas filas se quedaron y cuales",
+        "La comprobacion de unicidad de una tabla sin primary key deja de ser un check-then-act: la condicion va dentro de la propia escritura, de modo que 'unica' no pueda dejar de significar 'una fila' entre la comprobacion y el borrado",
+        "Tests que cubren el fallo en la primera fila, en la ultima y en una intermedia, y que el estado de la tabla se lee de vuelta en vez de confiar en el recuento",
+        "La suite live de MySQL (docker mysql:8, KESTREL_TEST_MYSQL_URL) pasa con el cambio, incluida la tabla sin primary key",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-30",
+      "nombre": "Las suites live de MySQL tienen que verse omitidas, no pasar",
+      "descripcion": "Los cinco ficheros de tests live hacen return cuando KESTREL_TEST_MYSQL_URL no esta definida, imprimen SKIPPED por stderr y cuentan como PASSED: un cargo test verde no distingue 'no hay servidor' de 'la cobertura live paso'. La convencion es de todo el repo (grep de #[ignore] devuelve 0 en los cinco), mientras connections_e2e.rs ya lo hace bien con 6 ignored. El coste de esa ambiguedad esta pagado: dos tests live de KES-6 llevaban tiempo sin ejecutarse y no podian pasar (una primary key sin default que rechazaba el propio INSERT del grid), y su verde no lo delato. Desde 2026-10-01 hay un MySQL 8.4.11 disponible en docker para ejecutar la suite de verdad (ver KES-29 y el informe de KES-6).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Los tests live se marcan con el atributo #[ignore] y se ejecutan con --ignored; sin servidor, la corrida normal los cuenta como ignored y no como passed",
+        "El diagnostico SKIP por stderr desaparece: si no hay servidor y alguien pide explicitamente correr la suite live, eso si es un fallo",
+        "Hay un comando documentado que levanta el contenedor (docker mysql:8 en 127.0.0.1:3307, receta de ADR-002) y ejecuta las cinco suites live, y su salida se puede pegar en un informe",
+        "ADR-002 seccion 4 y el README documentan el comando exacto, incluido el MariaDB de 3308",
+        "Baseline verde sin servidor, y las cinco suites live en verde con el servidor levantado",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-31",
+      "nombre": "Un arnes de pruebas para los componentes .svelte",
+      "descripcion": "Todo el cableado de los componentes esta fuera de toda prueba automatica: node --test no puede importar un .svelte y el repo no tiene arnes de componentes. Las tres rondas de review y QA de KES-6 encontraron cinco defectos que ninguna prueba podia ver (un load() que resucitaba el dialogo de borrado con un rechazo rancio, un DELETE rechazado que dejaba el grid entero inescribible hasta reiniciar la app, un dialogo que se podia cerrar por debajo de su propio error, un boton Insert row que descartaba lo escrito, y el editor de celda que se cerraba solo al fallar una escritura). El tester localizo que con svelte/compiler + svelte/server se puede renderizar en servidor, pero no alcanza los handlers sin DOM, y no lo aprobo porque compila los .mjs dentro de src/ en tiempo de test. Sin esto, cada arreglo de .svelte vuelve a depender de que alguien lea el componente entero. Depende de KES-5 y KES-6.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Existe una forma de probar dentro de npm test, como minimo el render y el cableado de eventos, de un componente .svelte, sin dejar ficheros generados en src/ (los .mjs van a un directorio temporal o de build)",
+        "Los cinco defectos de KES-6 citados en la descripcion tienen ahora una prueba que falla si se vuelven a introducir, en lugar de depender de que alguien lea el componente",
+        "node --test sigue siendo el runner y el glob sigue siendo node --test 'src/**/*.test.ts'; el recuento de pruebas sube de forma verificable al añadir el arnes",
+        "Las pruebas de componente no dependen de un navegador ni de un display: si hacen falta, se dice que quedan para verificacion manual y se listan, no se simulan",
+        "Ningun fichero generado por el arnes aparece en git status tras correr la suite",
+        "Queda escrito donde documentar el patron de prueba de componente (AGENTS.md lo edita meta, no este ticket)",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     }

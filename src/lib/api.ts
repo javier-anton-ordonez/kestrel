@@ -1,13 +1,16 @@
 // Typed wrappers around the Tauri commands: connection management
-// (src-tauri/src/config.rs), the schema command and the bounded data-grid page
-// command.
+// (src-tauri/src/config.rs), the schema command, the bounded data-grid page
+// command and the three row-writing commands.
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ConnectionEntry,
   ConnectionTestInfo,
+  DeleteRowsRequest,
+  InsertRowRequest,
   SchemaTree,
   TablePage,
   TablePageRequest,
+  UpdateRowRequest,
 } from "./types";
 
 /** List all saved connections (in file order). */
@@ -43,6 +46,30 @@ export function getTablePage(
   request: TablePageRequest,
 ): Promise<TablePage> {
   return invoke("get_table_page", { config, request });
+}
+
+/** Insert one row, resolving with the rows the engine says it inserted. */
+export function insertRow(
+  config: ConnectionEntry,
+  request: InsertRowRequest,
+): Promise<number> {
+  return invoke("insert_row", { config, request });
+}
+
+/** Update the row the request anchors to, resolving with the rows affected. */
+export function updateRow(
+  config: ConnectionEntry,
+  request: UpdateRowRequest,
+): Promise<number> {
+  return invoke("update_row", { config, request });
+}
+
+/** Delete the named rows, resolving with the rows the engine really removed. */
+export function deleteRows(
+  config: ConnectionEntry,
+  request: DeleteRowsRequest,
+): Promise<number> {
+  return invoke("delete_rows", { config, request });
 }
 
 /** Normalize a rejected invoke into a readable message. */

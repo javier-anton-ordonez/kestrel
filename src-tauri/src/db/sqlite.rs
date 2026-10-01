@@ -3,9 +3,10 @@
 //!
 //! See `docs/adr-002-connectors.md` for the crate decision.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{Connection, OptionalExtension, types::ValueRef};
 
 use super::connector::{
     Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
@@ -14,6 +15,10 @@ use super::connector::{
 };
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
+};
+use super::write::{
+    BindValue, DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, WritePlan,
+    WriteTarget, delete_stopped_here, plan_delete, plan_insert, plan_update, writable_target,
 };
 
 /// A live connection to a SQLite database file (or `:memory:`).
@@ -26,6 +31,11 @@ impl SqliteConnector {
     pub fn connect(path: impl AsRef<Path>) -> Result<Self, ConnectorError> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
+        // Per connection and off unless asked for, so a write that violates a
+        // foreign key is refused by the engine instead of silently orphaning the
+        // row that points at it. Whether that is enforced is the difference
+        // between a DELETE the user can undo and one they cannot.
+        conn.execute_batch("PRAGMA foreign_keys = ON")?;
         Ok(Self {
             conn,
             path: path.to_path_buf(),
@@ -181,9 +191,116 @@ impl Connector for SqliteConnector {
             objects,
         })
     }
+
+    fn insert_row(&mut self, request: &InsertRowRequest) -> Result<u64, ConnectorError> {
+        let target = self.writable_target(&request.table)?;
+        let plan = plan_insert(SqlDialect::Sqlite, &request.table, &target, &request.values)?;
+        self.run_write(&plan)
+    }
+
+    fn update_row(&mut self, request: &UpdateRowRequest) -> Result<u64, ConnectorError> {
+        let target = self.writable_target(&request.table)?;
+        let plan = plan_update(SqlDialect::Sqlite, &request.table, &target, request)?;
+        self.require_unique_row(&plan)?;
+        self.run_write(&plan)
+    }
+
+    fn delete_rows(&mut self, request: &DeleteRowsRequest) -> Result<u64, ConnectorError> {
+        let target = self.writable_target(&request.table)?;
+        if request.anchors.is_empty() {
+            return Err(ConnectorError::Other(
+                "no row was named for deletion".to_string(),
+            ));
+        }
+        let mut affected = 0;
+        for anchor in &request.anchors {
+            let deleted_before = affected;
+            affected += self
+                .delete_one(&request.table, &target, anchor)
+                .map_err(|err| delete_stopped_here(deleted_before, &err))?;
+        }
+        Ok(affected)
+    }
 }
 
 impl SqliteConnector {
+    /// Delete exactly one named row: plan, prove the anchor, run. The count is
+    /// what the engine really removed, so a row that is already gone contributes
+    /// nothing instead of widening the delete.
+    fn delete_one(
+        &self,
+        table: &str,
+        target: &WriteTarget,
+        anchor: &BTreeMap<String, EditValue>,
+    ) -> Result<u64, ConnectorError> {
+        let plan = plan_delete(SqlDialect::Sqlite, table, target, anchor)?;
+        self.require_unique_row(&plan)?;
+        self.run_write(&plan)
+    }
+
+    /// Resolve what a write may target. A view never gets this far: the caller is
+    /// refused before any statement is built.
+    fn writable_target(&self, table: &str) -> Result<WriteTarget, ConnectorError> {
+        let kind = self.object_kind(table)?;
+        let columns = self.introspect_columns(table)?;
+        let primary_key = self.introspect_primary_key(table)?;
+        writable_target(table, kind, columns, primary_key)
+    }
+
+    /// `sqlite_master.type` for one name. The name is bound, not interpolated.
+    fn object_kind(&self, table: &str) -> Result<Option<SchemaObjectKind>, ConnectorError> {
+        // `optional` rather than a bare `query_row`: a name that is not in the
+        // catalog is an answer ("no such object"), not a driver error.
+        let kind: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT type FROM sqlite_master WHERE name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match kind.as_deref() {
+            Some("table") => Some(SchemaObjectKind::Table),
+            Some("view") => Some(SchemaObjectKind::View),
+            _ => None,
+        })
+    }
+
+    /// Refuse a keyless anchor that names more than one row. Two rows with the
+    /// same values are indistinguishable in the grid, so a write anchored on them
+    /// would hit both.
+    fn require_unique_row(&self, plan: &WritePlan) -> Result<(), ConnectorError> {
+        let Some(check) = &plan.unique_row_check else {
+            return Ok(());
+        };
+        let mut stmt = self.conn.prepare(&check.sql)?;
+        let mut matches = stmt.query(rusqlite::params_from_iter(bound_values(&check.values)))?;
+        let mut seen = 0;
+        while matches.next()?.is_some() {
+            seen += 1;
+            if seen > 1 {
+                break;
+            }
+        }
+        if seen > 1 {
+            return Err(ConnectorError::Other(
+                "those column values match more than one row, so the write is not anchored \
+                 to a single row"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Bind and run one planned write, propagating the engine's own message.
+    fn run_write(&self, plan: &WritePlan) -> Result<u64, ConnectorError> {
+        let affected = self.conn.execute(
+            &plan.sql,
+            rusqlite::params_from_iter(bound_values(&plan.values)),
+        )?;
+        Ok(affected as u64)
+    }
+
     /// Execute one table-grid SELECT with an optional bound LIKE pattern.
     /// Only the requested page is materialized in memory.
     fn execute_page_query(
@@ -409,6 +526,19 @@ fn quoted(name: &str) -> String {
     SqlDialect::Sqlite.quote(name)
 }
 
+/// Bind values in the order the statement's `?` placeholders expect them.
+fn bound_values(values: &[BindValue]) -> Vec<rusqlite::types::Value> {
+    values
+        .iter()
+        .map(|value| match value {
+            BindValue::Null => rusqlite::types::Value::Null,
+            BindValue::Integer(value) => rusqlite::types::Value::Integer(*value),
+            BindValue::Real(value) => rusqlite::types::Value::Real(*value),
+            BindValue::Text(value) => rusqlite::types::Value::Text(value.clone()),
+        })
+        .collect()
+}
+
 fn cell_from_value_ref(value: ValueRef<'_>) -> Cell {
     match value {
         ValueRef::Null => Cell::Null,
@@ -499,9 +629,8 @@ mod tests {
         assert_eq!(result.rows[0], vec![Cell::Integer(10)]);
     }
 
-    /// KES-4 acceptance #1/#2/#4 (SQLite side): the schema tree exposes
-    /// tables AND views with columns (name/type/nullable), primary keys,
-    /// foreign keys and indexes.
+    /// The schema tree exposes tables AND views with columns (name/type/nullable),
+    /// primary keys, foreign keys and indexes.
     #[test]
     fn schema_introspection_lists_tables_views_columns_pk_fk_indexes() {
         let conn = Connection::open_in_memory().expect("open memory");

@@ -4,6 +4,8 @@
 //! `mysql_async`: v1 is blocking by design; the tokio-based client adds a
 //! runtime dependency we do not need yet).
 
+use std::collections::BTreeMap;
+
 use mysql::params;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
@@ -15,6 +17,10 @@ use super::connector::{
 };
 use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
+};
+use super::write::{
+    BindValue, DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, WritePlan,
+    WriteTarget, delete_stopped_here, plan_delete, plan_insert, plan_update, writable_target,
 };
 
 /// A live MySQL/MariaDB connection to one database/schema.
@@ -124,7 +130,7 @@ impl Connector for MySqlConnector {
         // the query result — its columns and rows are kept. Every set after
         // that is drained only for side effects (and, when it has no columns,
         // for the DML affected-rows count); multi-set fan-out is a later
-        // concern (KES-7).
+        // concern.
         //
         // An ERR packet from a LATER statement of the batch arrives as a result
         // set with no columns whose row stream yields `Some(Err(..))` (the
@@ -133,8 +139,7 @@ impl Connector for MySqlConnector {
         // `ResultSet`'s `Drop`, whose `while self.next().is_some() {}` consumes
         // and discards that final `Some(Err)`, turning a failed batch into a
         // silent `Ok`. The affected count is read BEFORE the drain (while the
-        // state is still the OK packet) so a later error cannot zero it
-        // (KES-15).
+        // state is still the OK packet) so a later error cannot zero it.
         let mut first_set_taken = false;
         while let Some(result_set) = result.iter() {
             if result_set.columns().as_ref().is_empty() {
@@ -261,9 +266,104 @@ impl Connector for MySqlConnector {
             objects,
         })
     }
+
+    fn insert_row(&mut self, request: &InsertRowRequest) -> Result<u64, ConnectorError> {
+        let target = self.writable_target(&request.table)?;
+        let plan = plan_insert(SqlDialect::MySql, &request.table, &target, &request.values)?;
+        self.run_write(&plan)
+    }
+
+    fn update_row(&mut self, request: &UpdateRowRequest) -> Result<u64, ConnectorError> {
+        let target = self.writable_target(&request.table)?;
+        let plan = plan_update(SqlDialect::MySql, &request.table, &target, request)?;
+        self.require_unique_row(&plan)?;
+        self.run_write(&plan)
+    }
+
+    fn delete_rows(&mut self, request: &DeleteRowsRequest) -> Result<u64, ConnectorError> {
+        let target = self.writable_target(&request.table)?;
+        if request.anchors.is_empty() {
+            return Err(ConnectorError::Other(
+                "no row was named for deletion".to_string(),
+            ));
+        }
+        let mut affected = 0;
+        for anchor in &request.anchors {
+            let deleted_before = affected;
+            affected += self
+                .delete_one(&request.table, &target, anchor)
+                .map_err(|err| delete_stopped_here(deleted_before, &err))?;
+        }
+        Ok(affected)
+    }
 }
 
 impl MySqlConnector {
+    /// Delete exactly one named row: plan, prove the anchor, run. The count is
+    /// what the server really removed, so a row that is already gone contributes
+    /// nothing instead of widening the delete.
+    fn delete_one(
+        &mut self,
+        table: &str,
+        target: &WriteTarget,
+        anchor: &BTreeMap<String, EditValue>,
+    ) -> Result<u64, ConnectorError> {
+        let plan = plan_delete(SqlDialect::MySql, table, target, anchor)?;
+        self.require_unique_row(&plan)?;
+        self.run_write(&plan)
+    }
+
+    /// Resolve what a write may target. A view is refused before any statement is
+    /// built, so the caller never gets an engine error for a read-only object.
+    fn writable_target(&mut self, table: &str) -> Result<WriteTarget, ConnectorError> {
+        let kind = self.object_kind(table)?;
+        let columns = self.introspect_columns(table)?;
+        let primary_key = self.introspect_primary_key(table)?;
+        writable_target(table, kind, columns, primary_key)
+    }
+
+    /// `information_schema.TABLES.TABLE_TYPE` for one name, bound as a parameter.
+    fn object_kind(&mut self, table: &str) -> Result<Option<SchemaObjectKind>, ConnectorError> {
+        let table_type: Option<String> = self.conn.exec_first(
+            "SELECT TABLE_TYPE FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table",
+            params! { "schema" => self.database.as_str(), "table" => table },
+        )?;
+        Ok(match table_type.as_deref() {
+            Some(value) if value.eq_ignore_ascii_case("VIEW") => Some(SchemaObjectKind::View),
+            Some(_) => Some(SchemaObjectKind::Table),
+            None => None,
+        })
+    }
+
+    /// Refuse a keyless anchor that names more than one row.
+    fn require_unique_row(&mut self, plan: &WritePlan) -> Result<(), ConnectorError> {
+        let Some(check) = &plan.unique_row_check else {
+            return Ok(());
+        };
+        let rows: Vec<u8> = self
+            .conn
+            .exec(check.sql.as_str(), bound_values(&check.values))?;
+        if rows.len() > 1 {
+            return Err(ConnectorError::Other(
+                "those column values match more than one row, so the write is not anchored \
+                 to a single row"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Bind and run one planned write, propagating the engine's own message.
+    fn run_write(&mut self, plan: &WritePlan) -> Result<u64, ConnectorError> {
+        // The OK packet is read into the result's metadata before it is returned,
+        // so the affected count survives without iterating the empty result set.
+        let result = self
+            .conn
+            .exec_iter(plan.sql.as_str(), bound_values(&plan.values))?;
+        Ok(result.affected_rows())
+    }
+
     /// All tables/views (of the connected schema) plus their per-object
     /// detail. `TABLE_TYPE` is 'BASE TABLE' or 'VIEW'.
     fn introspect_objects(&mut self) -> Result<Vec<SchemaObject>, ConnectorError> {
@@ -384,6 +484,23 @@ impl MySqlConnector {
             })
             .collect())
     }
+}
+
+/// Bind values in the order the statement's `?` placeholders expect them.
+///
+/// `Value::Double` rather than the `Float` the column may declare: the binding
+/// type is what the wire protocol sends, and a double carries every `f64` the
+/// grid can have reported, `NaN` included.
+fn bound_values(values: &[BindValue]) -> Vec<Value> {
+    values
+        .iter()
+        .map(|value| match value {
+            BindValue::Null => Value::NULL,
+            BindValue::Integer(value) => Value::Int(*value),
+            BindValue::Real(value) => Value::Double(*value),
+            BindValue::Text(value) => Value::Bytes(value.clone().into_bytes()),
+        })
+        .collect()
 }
 
 fn cell_from_value(value: Value) -> Cell {

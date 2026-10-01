@@ -230,7 +230,10 @@
 
 {#if deleting}
   <ConfirmDialog
-    connection={deleting}
+    title="Delete connection"
+    body={`Delete ${deleting.name}? This only removes the saved connection — the database itself is not touched.`}
+    confirmLabel="Delete"
+    busyLabel="Deleting…"
     error={deleteError}
     busy={deletingBusy}
     onCancel={cancelDelete}

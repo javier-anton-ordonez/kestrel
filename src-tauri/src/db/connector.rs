@@ -20,6 +20,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::db::schema::{SchemaTree, unsupported_schema};
+use crate::db::write::{DeleteRowsRequest, InsertRowRequest, UpdateRowRequest};
 use crate::db::{mysql::MySqlConnector, redis::RedisConnector, sqlite::SqliteConnector};
 
 /// A single cell value, engine-agnostic and explicitly typed.
@@ -151,8 +152,9 @@ impl SqlDialect {
 /// projection is stringified, and deserialization still accepts the previous
 /// numeric form so an older webview can be upgraded without a cache flush.
 /// BLOBs expose their byte length rather than copying arbitrary binary data
-/// through the Tauri IPC bridge. The frontend renders a compact placeholder;
-/// KES-6 can extend this value contract when inline editing is introduced.
+/// through the Tauri IPC bridge. The frontend renders a compact placeholder and
+/// never sends one back, so a write refuses such a value instead of storing the
+/// length it reported (`EditValue`, `db/write.rs`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum TableCell {
@@ -194,7 +196,7 @@ impl From<Cell> for TableCell {
 /// `f64::from_str`, which is exactly what `Number(text)` does in the webview.
 /// Non-finite values never reach `serde_json`'s float path (it would error), so
 /// they get explicit spellings that `f64::from_str` also accepts.
-fn real_cell_text(value: f64) -> String {
+pub(crate) fn real_cell_text(value: f64) -> String {
     if value.is_nan() {
         "NaN".to_string()
     } else if value == f64::INFINITY {
@@ -206,19 +208,29 @@ fn real_cell_text(value: f64) -> String {
     }
 }
 
-fn serialize_integer_cell<S: Serializer>(value: &i64, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_integer_cell<S: Serializer>(
+    value: &i64,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&value.to_string())
 }
 
-fn serialize_real_cell<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_real_cell<S: Serializer>(
+    value: &f64,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&real_cell_text(*value))
 }
 
-fn deserialize_integer_cell<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+pub(crate) fn deserialize_integer_cell<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<i64, D::Error> {
     deserializer.deserialize_any(IntegerCellVisitor)
 }
 
-fn deserialize_real_cell<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+pub(crate) fn deserialize_real_cell<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<f64, D::Error> {
     deserializer.deserialize_any(RealCellVisitor)
 }
 
@@ -360,6 +372,45 @@ pub trait Connector: Send {
     fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
         Err(unsupported_schema(self.engine_name()))
     }
+
+    /// Insert one row into a table, returning the rows affected.
+    ///
+    /// SQL connectors override this. Redis inherits the default, which fails with
+    /// a clear "not supported" message.
+    ///
+    /// The contract is in `db/write.rs`: values arrive in the grid's own
+    /// encoding, are parsed against the column's declared type, and identifiers
+    /// are quoted with the engine's rules. A view is refused before a statement
+    /// is built.
+    fn insert_row(&mut self, _request: &InsertRowRequest) -> Result<u64, ConnectorError> {
+        Err(ConnectorError::Other(format!(
+            "row writing is not supported for the {} engine",
+            self.engine_name()
+        )))
+    }
+
+    /// Update exactly one row, anchored to its primary key (or to the whole row,
+    /// and only when that row is unique, for a table without one).
+    ///
+    /// Returns the rows affected, so a caller can tell a write that landed from
+    /// one whose anchor named nothing.
+    fn update_row(&mut self, _request: &UpdateRowRequest) -> Result<u64, ConnectorError> {
+        Err(ConnectorError::Other(format!(
+            "row writing is not supported for the {} engine",
+            self.engine_name()
+        )))
+    }
+
+    /// Delete the named rows, returning the rows affected.
+    ///
+    /// Each row is addressed by its own key, so a row that no longer exists
+    /// contributes nothing instead of widening the delete.
+    fn delete_rows(&mut self, _request: &DeleteRowsRequest) -> Result<u64, ConnectorError> {
+        Err(ConnectorError::Other(format!(
+            "row writing is not supported for the {} engine",
+            self.engine_name()
+        )))
+    }
 }
 
 /// Validate the parts of a page request that are common to every SQL engine.
@@ -395,7 +446,7 @@ pub(crate) fn validate_table_page_request(
     Ok((request.limit, request.offset))
 }
 
-fn validate_table_identifier(label: &str, value: &str) -> Result<(), ConnectorError> {
+pub(crate) fn validate_table_identifier(label: &str, value: &str) -> Result<(), ConnectorError> {
     if value.trim().is_empty() {
         return Err(ConnectorError::Other(format!("{label} is required")));
     }
