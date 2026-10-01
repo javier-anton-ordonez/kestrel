@@ -69,10 +69,22 @@ fn text(value: &str) -> EditValue {
     EditValue::Text(value.to_string())
 }
 
+/// `COUNT(*)` reaches the client as a string-typed protocol value, so the display
+/// form is the only one that names the count for every engine.
 fn count(connector: &mut dyn Connector, sql: &str) -> i64 {
-    match connector.execute(sql).expect("count rows").rows[0][0].clone() {
-        kestrel_lib::db::Cell::Integer(value) => value,
-        other => panic!("a COUNT(*) comes back as an integer, got {other:?}"),
+    connector.execute(sql).expect("count rows").rows[0][0]
+        .display()
+        .parse()
+        .expect("a COUNT(*) is a number")
+}
+
+fn display(cell: &TableCell) -> String {
+    match cell {
+        TableCell::Null => "NULL".to_string(),
+        TableCell::Integer(value) => value.to_string(),
+        TableCell::Real(value) => value.to_string(),
+        TableCell::Text(value) => value.clone(),
+        TableCell::Blob { byte_length } => format!("<blob: {byte_length} bytes>"),
     }
 }
 
@@ -202,7 +214,7 @@ fn mysql_reports_its_own_constraint_message_and_refuses_views() {
     connector
         .execute(&format!(
             "CREATE TABLE {table} (
-                 id INT PRIMARY KEY,
+                 id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                  name VARCHAR(255) NOT NULL,
                  UNIQUE KEY name_uq (name)
              )"
@@ -383,6 +395,10 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     };
     let table = "kes6_write_t_types";
     let odd = "kes6_write_odd\"table";
+    // The odd table and column names carry MySQL's own quote character: a name
+    // that ends the identifier it is written into unless the quote is doubled.
+    let odd_id = "odd`\"id";
+    let odd_name = "odd`\"name";
     connector
         .execute(&format!("DROP TABLE IF EXISTS `{odd}`"))
         .expect("drop old odd table");
@@ -392,7 +408,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     connector
         .execute(&format!(
             "CREATE TABLE {table} (
-                 id INT PRIMARY KEY,
+                 id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                  label VARCHAR(255) NOT NULL,
                  point POINT,
                  ratio DECIMAL(10,3),
@@ -402,7 +418,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         .expect("create table");
     connector
         .execute(&format!(
-            "CREATE TABLE `{odd}` (`odd``\"id` INT PRIMARY KEY, `odd``\"name` VARCHAR(255) NOT NULL)"
+            "CREATE TABLE `{odd}` (`odd``\"id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY, `odd``\"name` VARCHAR(255) NOT NULL)"
         ))
         .expect("create odd table");
 
@@ -474,7 +490,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         connector
             .insert_row(&InsertRowRequest {
                 table: odd.to_string(),
-                values: values(&[("odd\"name", text("quoted value"))]),
+                values: values(&[(odd_name, text("quoted value"))]),
             })
             .expect("insert through embedded quotes"),
         1
@@ -483,8 +499,8 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         connector
             .update_row(&UpdateRowRequest {
                 table: odd.to_string(),
-                values: values(&[("odd\"name", text("renamed"))]),
-                anchor: values(&[("odd\"id", EditValue::Integer(1))]),
+                values: values(&[(odd_name, text("renamed"))]),
+                anchor: values(&[(odd_id, EditValue::Integer(1))]),
             })
             .expect("update through embedded quotes"),
         1
@@ -493,7 +509,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         connector
             .delete_rows(&DeleteRowsRequest {
                 table: odd.to_string(),
-                anchors: vec![values(&[("odd\"id", EditValue::Integer(1))])],
+                anchors: vec![values(&[(odd_id, EditValue::Integer(1))])],
             })
             .expect("delete through embedded quotes"),
         1
@@ -507,7 +523,9 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     );
 
     // The grid's own view of the table, to prove the stored values are what the
-    // grid will report back.
+    // grid will report back. Compared by display form: the page read goes through
+    // the text protocol, which decodes every column to bytes, so MySQL hands an
+    // `INT` back as text where SQLite hands back a typed cell.
     let page = connector
         .table_page(&kestrel_lib::db::TablePageRequest {
             table: table.to_string(),
@@ -518,8 +536,8 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
         })
         .expect("page after the writes");
     assert_eq!(page.total_rows, 1);
-    assert_eq!(page.rows[0][0], TableCell::Integer(1));
-    assert_eq!(page.rows[0][1], TableCell::Text("7".to_string()));
+    assert_eq!(display(&page.rows[0][0]), "1");
+    assert_eq!(display(&page.rows[0][1]), "7");
 
     connector
         .execute(&format!("DROP TABLE `{odd}`"))
