@@ -1,31 +1,45 @@
-// Row-editing state — pure, so it can be unit tested without a webview.
+// Row editing — the row draft the keyboard fills, pure, so it can be unit tested
+// without a webview.
 //
-// `DataGrid.svelte` owns the DOM (which cell shows the input, which checkbox is
-// ticked); everything that decides *what an edit is* lives here:
+// `DataGrid.svelte` owns the DOM (which row shows the editor, where the caret is);
+// everything that decides *what a write is* lives here:
 //
-// - `EditState` is the cycle of one cell: which cell holds the draft, what the
-//   draft says, and whether a write is in flight. Opening, typing, saving and
-//   cancelling are transitions on it, not imperative calls in a template.
-// - Row selection is its own state, because "delete 3 rows" is a request about a
-//   set of rows and the header checkbox has to be able to describe that set
-//   (all loaded, some, none).
+// - `RowDraft` is **one row being filled in**, whether it exists yet or not: a
+//   single editor walks its columns (Tab forwards, Shift+Tab back, and the walk
+//   stops at the last editable column because there is no next row), and what the
+//   user typed accumulates in the draft keyed by column name. Enter sends the whole
+//   row as one write and Esc throws it away — in an insert and in an edit alike,
+//   because it is the same draft. Opening, typing, walking, sending and cancelling
+//   are transitions on it, not imperative calls in a template.
+// - `RowEditingState` is what the grid is doing: the draft it holds, the rows it
+//   holds selected, the message it owes the user, and whether a write is in
+//   flight.
 // - `buildInsertRequest` / `buildUpdateRequest` / `buildDeleteRequest` translate
-//   the state into exactly the payloads the backend takes.
+//   that into exactly the payloads the backend takes.
 //
-// Three rules hold the module together:
+// Rules that hold the module together:
 //
-// - A **value travels as the grid reports it**. `cellEditValue` repeats the cell's
+// - **A value travels as the grid reports it.** `cellEditValue` repeats the cell's
 //   tag, so an `i64` above 2^53 and a `NaN` reach Rust intact, and typed text
 //   travels as text. Which engine type a value becomes is decided by the column's
 //   declared type in Rust (`db/write.rs`), not here: the frontend repeats what it
 //   was given and nothing else, so the parse rule has one home.
-// - **An unchanged cell is not sent**. An empty editor leaves the column out of
-//   the request, which means "keep the engine's DEFAULT" for a new row and "do
-//   not touch it" for an existing one, and a draft equal to the text the cell
-//   opened with is not a write at all: the engine would run its triggers and
-//   bump a `rowversion` to store what it already held. This is also why no NULL
-//   can be written from the grid: a NULL cell opens as an empty box whose
-//   placeholder says `NULL`, and saving it empty leaves the value alone.
+// - **A draft is keyed by column name, never by index.** An index belongs to a page
+//   that a reload, a re-sort, a filter or a page-size change replaces; a column
+//   name belongs to the table. That is why a draft survives all of them, and why
+//   the pending row it accumulates is still sendable afterwards.
+// - **An untouched column is not sent.** An emptied cell means "leave alone", and a
+//   draft equal to the text the cell opened with is a value the row already holds
+//   — an `UPDATE` for it would fire triggers and bump a `rowversion` to store what
+//   it already had. This is also why no NULL can be written from the grid: a NULL
+//   cell opens as an empty box whose placeholder says `NULL`, and saving it empty
+//   leaves the value alone. The rule has this one home, so an explicit NULL
+//   (a later ticket) is a change here and nowhere else.
+// - **A write is anchored to the row the user was looking at.** The anchor is
+//   captured from the row's own cells when the draft opens, and `draftIsAt` then
+//   recognises that same row by comparing anchors rather than by index — so a
+//   reload that moves the row moves where it is *shown*, never where it is
+//   *written*.
 // - **A view is read-only**. `isWritable` is false for a view, and the backend
 //   refuses the same writes, so hiding the controls is a convenience and not the
 //   guarantee.
@@ -46,56 +60,70 @@ export type EditValue =
 
 export type EditValues = Record<string, EditValue>;
 
-/** A cell being written, by page row index (not by the absolute row number). */
-export interface EditTarget {
-  rowIndex: number;
-  columnIndex: number;
-}
+/** What the user typed, by column name. A column absent from it holds nothing. */
+export type DraftValues = Record<string, string>;
 
-/** The cell holding a draft, what the draft says, and the write's own state. */
-export interface EditState {
-  target: EditTarget | null;
-  /** What the user has typed; the editor's own text, not the cell's. */
-  draft: string;
-  /**
-   * The draft as the editor opened it — the cell's own text. A NULL opens as
-   * `""` like the draft does, because a NULL and an untouched empty editor are
-   * the same "leave this column alone".
-   */
-  original: string;
-  saving: boolean;
-  error: string | null;
-}
+/**
+ * The cells a draft opened on, by column name. Empty for a row that does not exist
+ * yet, which is why "what the row holds" is a question the draft can answer on its
+ * own — it never has to go back to the page it was opened on.
+ */
+export type DraftOriginals = Record<string, TableCell>;
 
-/** A new row the user is filling in, before it exists in the table. */
-export interface NewRowState {
-  /** The values typed so far, by column name. */
-  values: EditValues;
-  /** The column the editor is on; Enter walks the columns holding a value. */
+/** Which row the draft is about: one that exists, or one that does not yet. */
+export type DraftKind = "new" | "stored";
+
+/** Which way the walk goes: Tab, or Shift+Tab. */
+export type DraftStep = "next" | "previous";
+
+/** One row being filled in, with a single editor that walks its columns. */
+export interface RowDraft {
+  kind: DraftKind;
+  /** What the user typed, by column name. */
+  values: DraftValues;
+  /** The cells the row held when the draft opened, by column name. */
+  originals: DraftOriginals;
+  /** The column the one editor is on. */
   columnIndex: number;
   /**
-   * The connection and table the row was started for. Its values are column
-   * names and its insert names a table, so the page it was typed on does not
-   * matter — but another table's columns are not its columns.
+   * The connection and table the draft belongs to. Its values are column names and
+   * its insert names a table, so the page it was typed on does not matter — but
+   * another table's columns are not its columns, which is what `key` decides.
    */
   key: string;
+  /**
+   * The values that name the stored row, captured when the draft opened. `null` for
+   * a row that does not exist yet, and for a row that cannot be named at all (a
+   * binary cell in its key, which the backend would refuse as an anchor).
+   */
+  anchor: EditValues | null;
 }
 
+/** What the grid is doing with the row it is editing. */
 export interface RowEditingState {
-  edit: EditState;
-  newRow: NewRowState | null;
+  draft: RowDraft | null;
   /** Page row indices the user ticked, ascending. */
   selected: number[];
   /** A write is in flight; the controls that would race it are disabled. */
   busy: boolean;
+  /** What a write the user is waiting on has to say. */
+  error: string | null;
 }
 
-export function createEditState(): EditState {
-  return { target: null, draft: "", original: "", saving: false, error: null };
+/** The row a draft is opened on, and where its editor starts. */
+export interface DraftTarget {
+  kind: DraftKind;
+  /** The connection and table the draft belongs to. */
+  key: string;
+  object: Pick<SchemaObject, "kind" | "columns" | "primaryKey">;
+  /** The row's cells, in table column order. Empty for a row that does not exist yet. */
+  cells: TableCell[];
+  /** The column the editor opens on. */
+  columnIndex: number;
 }
 
 export function createRowEditingState(): RowEditingState {
-  return { edit: createEditState(), newRow: null, selected: [], busy: false };
+  return { draft: null, selected: [], busy: false, error: null };
 }
 
 /**
@@ -106,7 +134,7 @@ export function isWritable(object: Pick<SchemaObject, "kind">): boolean {
   return object.kind !== "view";
 }
 
-/** The text a cell shows, and the text its editor opens with. */
+/** The text a cell shows. */
 export function cellText(cell: TableCell | undefined): string {
   if (cell === undefined) return "";
   switch (cell.type) {
@@ -122,6 +150,15 @@ export function cellText(cell: TableCell | undefined): string {
     case "blob":
       return `<blob: ${cell.value.byteLength} bytes>`;
   }
+}
+
+/**
+ * The text an editor for a cell opens with. A NULL opens empty rather than as the
+ * literal text `NULL`, which would store the string: an untouched NULL and an
+ * untouched empty editor are the same "leave this column alone".
+ */
+export function editorText(cell: TableCell | undefined): string {
+  return cell?.type === "null" ? "" : cellText(cell);
 }
 
 /**
@@ -146,6 +183,32 @@ export function cellEditValue(cell: TableCell | undefined): EditValue | null {
 /** Typed text is a value of the column's own type, decided by the backend. */
 export function textEditValue(text: string): EditValue {
   return { type: "text", value: text };
+}
+
+/**
+ * Whether two sets of wire values name the same thing, compared exactly: the tag
+ * is part of the value, so the integer `1` and the text `'1'` are not the same row.
+ */
+export function sameValues(left: EditValues, right: EditValues): boolean {
+  const names = Object.keys(left);
+  if (names.length !== Object.keys(right).length) return false;
+  return names.every((name) => sameValue(left[name], right[name]));
+}
+
+function sameValue(left: EditValue | undefined, right: EditValue | undefined): boolean {
+  if (left === undefined || right === undefined || left.type !== right.type) return false;
+  switch (left.type) {
+    case "null":
+      return true;
+    case "blob":
+      return right.type === "blob" && left.value.byteLength === right.value.byteLength;
+    case "integer":
+      return right.type === "integer" && left.value === right.value;
+    case "real":
+      return right.type === "real" && left.value === right.value;
+    case "text":
+      return right.type === "text" && left.value === right.value;
+  }
 }
 
 /**
@@ -192,47 +255,342 @@ export function canEditCell(
   return isWritable(object) && isEditableCell(cells[columnIndex]);
 }
 
-/** Open the editor on one cell of an existing row. */
-export function openCell(
-  state: RowEditingState,
-  target: EditTarget,
-  cell: TableCell | undefined,
-): RowEditingState {
-  // A pending new row is a different edit: opening a stored cell abandons the
-  // half-typed row rather than merging the two.
-  //
-  // NULL opens empty: sending the literal text "NULL" would store a string.
-  const opened = cell?.type === "null" ? "" : cellText(cell);
+/**
+ * Open a draft on one row, with its editor on `columnIndex`.
+ *
+ * The row's cells are copied into the draft as its originals, and its anchor is
+ * captured from them, so from here on the draft describes that row and no page
+ * read can change where the write goes.
+ *
+ * A target that names no column, or a stored row's binary cell, opens nothing: an
+ * editor on a cell the write would refuse is worse than no editor.
+ */
+export function openDraft(state: RowEditingState, target: DraftTarget): RowEditingState {
+  const { object, cells, columnIndex } = target;
+  if (object.columns[columnIndex] === undefined) return state;
+  if (target.kind === "stored" && !canEditCell(object, cells, columnIndex)) return state;
+  const originals: DraftOriginals = {};
+  object.columns.forEach((column, index) => {
+    const cell = cells[index];
+    if (cell !== undefined) originals[column.name] = cell;
+  });
   return {
     ...state,
-    newRow: null,
-    edit: {
-      target,
-      draft: opened,
-      original: opened,
-      saving: false,
-      error: null,
+    error: null,
+    draft: {
+      kind: target.kind,
+      values: {},
+      originals,
+      columnIndex,
+      key: target.key,
+      anchor: target.kind === "new" ? null : anchorFor(object, cells),
     },
   };
 }
 
-/** Record a keystroke in the open editor. */
-export function withEditText(state: RowEditingState, draft: string): RowEditingState {
-  return { ...state, edit: { ...state.edit, draft } };
+/**
+ * Open a new row, with the editor on its first column.
+ *
+ * A new row already pending is left exactly as it is. Restarting it would throw away
+ * what the user has typed and nothing in the grid would say so, so the control that
+ * opens a new row is not allowed to be destructive: the pending row is already on
+ * screen waiting to be filled or confirmed, and the caller can bring the caret back
+ * to it instead.
+ */
+export function startNewRow(
+  state: RowEditingState,
+  key: string,
+  object: Pick<SchemaObject, "kind" | "columns" | "primaryKey">,
+): RowEditingState {
+  if (state.draft !== null && state.draft.kind === "new") return state;
+  return openDraft(state, {
+    kind: "new",
+    key,
+    object,
+    cells: [],
+    columnIndex: 0,
+  });
 }
 
-/** Close the editor, keeping the rows and the selection as they were. */
-export function cancelEdit(state: RowEditingState): RowEditingState {
-  return { ...state, edit: createEditState() };
+/** Drop the draft, discarding what was typed into it. */
+export function cancelDraft(state: RowEditingState): RowEditingState {
+  return { ...state, draft: null };
 }
 
-/** Mark a write as in flight and drop the previous failure. */
-export function writeStarted(state: RowEditingState): RowEditingState {
+/** Record a keystroke in the draft's current column. */
+export function withDraftText(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+  text: string,
+): RowEditingState {
+  const draft = state.draft;
+  if (draft === null) return state;
+  const column = object.columns[draft.columnIndex];
+  if (column === undefined) return state;
+  const values = { ...draft.values };
+  if (text === "") {
+    delete values[column.name];
+  } else {
+    values[column.name] = text;
+  }
+  return { ...state, draft: { ...draft, values } };
+}
+
+/** Put the editor on another column of the same draft row. */
+export function withDraftColumn(state: RowEditingState, columnIndex: number): RowEditingState {
+  const draft = state.draft;
+  if (draft === null) return state;
+  return { ...state, draft: { ...draft, columnIndex } };
+}
+
+/**
+ * Whether the editor may sit on this column of the draft row.
+ *
+ * A row that exists has said so itself: a binary cell cannot take what is typed
+ * (the backend refuses it) and an editor there would be a trap. A row that does not
+ * exist yet has reported no cell at all, so nothing is known to refuse the text and
+ * every column is walked — the alternative is a frontend list of type names that
+ * decides what a column accepts, and the engine is already the only one that
+ * answers that.
+ */
+export function isDraftColumnEditable(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+  columnIndex: number,
+): boolean {
+  const draft = state.draft;
+  const column = object.columns[columnIndex];
+  if (draft === null || column === undefined) return false;
+  if (draft.kind === "new") return true;
+  return isEditableCell(draft.originals[column.name]);
+}
+
+/** The columns the walk visits, in table order. */
+export function walkableColumnIndexes(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+): number[] {
+  if (state.draft === null) return [];
+  const walkable: number[] = [];
+  object.columns.forEach((_, index) => {
+    if (isDraftColumnEditable(state, object, index)) walkable.push(index);
+  });
+  return walkable;
+}
+
+/**
+ * Where the walk goes: the next editable column in that direction, or `null` when
+ * there is none. There is no row below the draft row to carry on into, so the walk
+ * ends at the last editable column instead of wrapping to the first.
+ */
+export function nextDraftColumn(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+  step: DraftStep,
+): number | null {
+  const from = state.draft?.columnIndex ?? -1;
+  const walkable = walkableColumnIndexes(state, object);
+  const backwards = walkable.slice().reverse();
+  const next =
+    step === "next"
+      ? walkable.find((index) => index > from)
+      : backwards.find((index) => index < from);
+  return next ?? null;
+}
+
+/** What a column of the draft row shows: what was typed, else what the row holds. */
+export function draftText(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+  columnIndex: number,
+): string {
+  const draft = state.draft;
+  const column = object.columns[columnIndex];
+  if (draft === null || column === undefined) return "";
+  const typed = draft.values[column.name];
+  return typed ?? editorText(draft.originals[column.name]);
+}
+
+/**
+ * The cell a draft column would show untouched. The draft row draws itself from
+ * its own originals, so a NULL or a binary placeholder keeps the styling it has in
+ * the grid without the row reaching back to the page it was opened on.
+ */
+export function draftOriginalCell(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+  columnIndex: number,
+): TableCell | undefined {
+  const draft = state.draft;
+  const column = object.columns[columnIndex];
+  if (draft === null || column === undefined) return undefined;
+  return draft.originals[column.name];
+}
+
+/**
+ * Whether the draft is about this row of the page: the same row by its key, never
+ * by its index. It is what lets a draft recognise its row after a reload moved it,
+ * and what keeps a write from being aimed at whatever happens to sit at that index.
+ */
+export function draftIsAt(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns" | "primaryKey">,
+  cells: TableCell[] | undefined,
+): boolean {
+  const draft = state.draft;
+  if (draft === null || draft.kind !== "stored" || cells === undefined) return false;
+  if (draft.anchor === null) return false;
+  const anchor = anchorFor(object, cells);
+  return anchor !== null && sameValues(anchor, draft.anchor);
+}
+
+/**
+ * Where the draft row sits in the body: over the row it is about, wherever a
+ * reload, a re-sort or a filter left that row, and past the last row when the page
+ * does not hold it at all.
+ *
+ * The row is looked for by its key rather than remembered where it was, because the
+ * editor must not be drawn over whichever row took the old index: the write goes to
+ * the anchored row, and an editor sitting on a different one would show the user
+ * editing something the save would not touch.
+ */
+export function draftRowIndex(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns" | "primaryKey">,
+  rows: TableCell[][],
+): number {
+  if (state.draft === null) return -1;
+  const at = rows.findIndex((cells) => draftIsAt(state, object, cells));
+  return at < 0 ? rows.length : at;
+}
+
+/**
+ * The columns the draft would send, or `null` when it sends nothing: every column
+ * that was emptied back to nothing (leave it alone), every column whose text is what
+ * the row already holds (an `UPDATE` for it would fire triggers and bump a
+ * `rowversion` to store what it had), and every column the table no longer has (a
+ * schema change while the draft was open — there is nothing to name it with).
+ *
+ * The comparison is textual because that is all the frontend knows: a draft spelling
+ * a number differently ("1.50" for 1.5) is a change here, and only the backend's
+ * parse knows it is not.
+ */
+export function draftValues(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+): EditValues | null {
+  const draft = state.draft;
+  if (draft === null) return null;
+  const values: EditValues = {};
+  for (const [name, text] of Object.entries(draft.values)) {
+    if (text === "" || !object.columns.some((column) => column.name === name)) continue;
+    const original = draft.originals[name];
+    if (original !== undefined && editorText(original) === text) continue;
+    values[name] = textEditValue(text);
+  }
+  return Object.keys(values).length > 0 ? values : null;
+}
+
+/**
+ * Whether the draft holds something worth sending — and therefore whether throwing
+ * it away is worth warning about.
+ */
+export function hasPendingChange(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+): boolean {
+  return draftValues(state, object) !== null;
+}
+
+/**
+ * The insert request for a pending new row, or `null` when there is nothing to
+ * insert: an all-empty row is not a row, and sending it would insert a row of
+ * defaults the user never asked for. A draft on a stored row never inserts.
+ */
+export function buildInsertRequest(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "name" | "columns">,
+): { table: string; values: EditValues } | null {
+  if (state.draft?.kind !== "new") return null;
+  const values = draftValues(state, object);
+  if (values === null) return null;
+  return { table: object.name, values };
+}
+
+/**
+ * The update request for the draft: every changed column in one write, anchored to
+ * the values that named the row when the draft opened. `null` when there is nothing
+ * to send, or when the row cannot be named at all — a binary cell in its key, which
+ * `unnamedRowMessage("update")` tells the user about.
+ */
+export function buildUpdateRequest(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "name" | "columns">,
+): { table: string; values: EditValues; anchor: EditValues } | null {
+  const draft = state.draft;
+  if (draft === null || draft.kind !== "stored" || draft.anchor === null) return null;
+  const values = draftValues(state, object);
+  if (values === null) return null;
+  return { table: object.name, values, anchor: draft.anchor };
+}
+
+/** What Enter on a draft does: the write it sends, or how it ends without one. */
+export type DraftConfirmation =
+  | { write: "insert"; request: { table: string; values: EditValues } }
+  | { write: "update"; request: { table: string; values: EditValues; anchor: EditValues } }
+  /** Nothing to send, so the row is simply not there: the editor closes. */
+  | { end: "closed" }
+  /** Something to send that cannot be sent, with what the user has to be told. */
+  | { end: "refused"; message: string };
+
+/**
+ * What Enter does from any column of the draft: the whole row, as one write.
+ *
+ * A draft with nothing to send closes instead — the user asked to be done with it
+ * and there is no row to write. A draft that *would* send something it cannot name
+ * is refused with a reason instead, because closing silently over a row the user
+ * filled in would leave them believing it was stored.
+ */
+export function confirmDraft(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "name" | "columns" | "primaryKey">,
+): DraftConfirmation | null {
+  const draft = state.draft;
+  if (draft === null) return null;
+  if (draft.kind === "new") {
+    const request = buildInsertRequest(state, object);
+    return request === null ? { end: "closed" } : { write: "insert", request };
+  }
+  const request = buildUpdateRequest(state, object);
+  if (request !== null) return { write: "update", request };
+  return hasPendingChange(state, object)
+    ? { end: "refused", message: unnamedRowMessage("update") }
+    : { end: "closed" };
+}
+
+/**
+ * The page in front of the user changed: the engine served one, or the grid moved
+ * to another table and is waiting for its first.
+ *
+ * A ticked row names a row by its index on the page in front of the user, so it is
+ * dropped. A draft is not: its values are column names, its anchor was captured from
+ * its own row's cells, and its insert names a table — so no page read can invalidate
+ * it, and a re-sort, a filter, a page-size change or a plain refresh leaves it
+ * exactly as sendable as it was, editor column included. Only a change of connection
+ * or table does, and there its column names are a different table's column names.
+ */
+export function pageServed(state: RowEditingState, servedKey: string): RowEditingState {
+  const draft = state.draft;
   return {
     ...state,
-    busy: true,
-    edit: { ...state.edit, saving: true, error: null },
+    selected: [],
+    draft: draft !== null && draft.key === servedKey ? draft : null,
   };
+}
+
+/** Mark a write as in flight and drop the previous message. */
+export function writeStarted(state: RowEditingState): RowEditingState {
+  return { ...state, busy: true, error: null };
 }
 
 /**
@@ -242,7 +600,7 @@ export function writeStarted(state: RowEditingState): RowEditingState {
  * `writeSucceeded`, or the controls stay disabled with nothing left running.
  */
 export function writeSettled(state: RowEditingState): RowEditingState {
-  return { ...state, busy: false, edit: { ...state.edit, saving: false } };
+  return { ...state, busy: false };
 }
 
 /**
@@ -251,244 +609,68 @@ export function writeSettled(state: RowEditingState): RowEditingState {
  * shown, verbatim.
  */
 export function writeFailed(state: RowEditingState, message: string): RowEditingState {
-  const settled = writeSettled(state);
-  return { ...settled, edit: { ...settled.edit, error: message } };
+  return { ...writeSettled(state), error: message };
 }
 
 /**
- * A write that never reached the engine: the request could not be built, so
- * nothing was sent and nothing changed. The draft stays for the same reason it
- * survives a rejected write — the user typed it and may still want it — and the
- * message has to say that nothing was written, because nothing was attempted.
+ * A write that never reached the engine: the request could not be built, so nothing
+ * was sent and nothing changed. The draft stays for the same reason it survives a
+ * rejected write — the user typed it and may still want it — and the message has to
+ * say that nothing was written, because nothing was attempted.
  *
- * `busy` is deliberately left alone: nothing was started, so there is no
- * in-flight write to end. `writeSettled` is the transition that ends one.
+ * `busy` is deliberately left alone: nothing was started, so there is no in-flight
+ * write to end. `writeSettled` is the transition that ends one.
  */
 export function writeNotSent(state: RowEditingState, message: string): RowEditingState {
-  return { ...state, edit: { ...state.edit, error: message } };
+  return { ...state, error: message };
+}
+
+/** Drop a message the user has read. */
+export function dismissError(state: RowEditingState): RowEditingState {
+  return { ...state, error: null };
 }
 
 /**
- * Whether the delete confirmation may be opened. A confirmation promises a row
- * count, so a dialog with nothing named would ask "Delete 0 rows?" and its
- * confirm button would do nothing at all.
- */
-export function askDeleteAllowed(rowCount: number): boolean {
-  return rowCount > 0;
-}
-
-/**
- * Whether an open editor holds a change worth sending.
- *
- * Two drafts are not a change. An emptied editor is "leave this column alone"
- * rather than "store an empty string", and a draft equal to the text the cell
- * opened with is a value the row already holds — an `UPDATE` for it would fire
- * triggers and bump a `rowversion` or a timestamp without changing anything. In
- * both cases the cell visibly keeps its stored value and the editor closes, so
- * there is no refusal to report.
- *
- * The comparison is textual because that is all the frontend knows: a draft
- * spelling a number differently ("1.50" for 1.5) is a change here, and only the
- * backend's parse knows it is not.
- */
-export function hasPendingChange(state: RowEditingState): boolean {
-  const { draft, original } = state.edit;
-  return draft !== "" && draft !== original;
-}
-
-/**
- * A write that landed. The editor closes and the selection is dropped: both
- * describe rows the reloaded page is about to replace, and a selected row that no
- * longer exists would be a delete request for a row the user cannot see.
+ * A write that landed. The editor closes and the selection is dropped: both describe
+ * rows the reloaded page is about to replace, and a selected row that no longer exists
+ * would be a delete request for a row the user cannot see.
  *
  * `reload` is set so the caller re-reads the page instead of patching the row in
  * place — the engine may have applied a default, a trigger or a cascade that the
  * grid cannot know about.
  *
- * `wrote` is which row the write was about, and only an insert consumes the
- * pending new row: those values are now the row they became. An update or a
- * delete touched stored rows the pending row never named, so it goes on being
- * filled — and the reload `reload` asks for keeps it, being the same table it was
- * started for.
+ * `wrote` is what the write was about, and a draft is only consumed by the write it
+ * describes: the insert turned those values into the row they became, and the update
+ * stored them. A delete is about other rows, so the draft goes on being filled —
+ * unless the delete named the draft's own row, which leaves the draft describing a
+ * row that no longer exists.
  */
 export function writeSucceeded(
   state: RowEditingState,
-  wrote: "insert" | "stored-row",
+  wrote: "insert" | "update" | "delete",
+  deleted: EditValues[] = [],
 ): { state: RowEditingState; reload: true } {
+  const draft = state.draft;
+  const consumed = wrote !== "delete" || deletedRowMatches(draft, deleted);
   return {
-    state: {
-      ...state,
-      busy: false,
-      selected: [],
-      edit: createEditState(),
-      newRow: wrote === "insert" ? null : state.newRow,
-    },
+    state: { ...state, busy: false, selected: [], error: null, draft: consumed ? null : draft },
     reload: true,
   };
 }
 
-/**
- * The page in front of the user changed: the engine served one, or the grid moved
- * to another table and is waiting for its first.
- *
- * A stored cell's editor and a ticked row name rows by their index on the page
- * in front of the user, so both are dropped. A pending new row is not one of
- * them: its values are column names and its insert names a table, so no page read
- * can invalidate it — a re-sort, a filter, a page-size change or a plain refresh
- * leaves it exactly as sendable as it was, caret included. Only a change of
- * connection or table does, and there its column names are a different table's
- * column names — which is why the caller also runs this at the switch, whose page
- * may never arrive.
- */
-export function pageServed(state: RowEditingState, servedKey: string): RowEditingState {
-  const newRow = state.newRow;
-  return {
-    ...state,
-    edit: createEditState(),
-    selected: [],
-    newRow: newRow !== null && newRow.key === servedKey ? newRow : null,
-  };
-}
-
-/** Whether a cell currently holds the editor. */
-export function isEditing(state: RowEditingState, target: EditTarget): boolean {
-  const open = state.edit.target;
-  return (
-    open !== null && open.rowIndex === target.rowIndex && open.columnIndex === target.columnIndex
-  );
+function deletedRowMatches(draft: RowDraft | null, deleted: EditValues[]): boolean {
+  if (draft === null || draft.kind !== "stored") return false;
+  const anchor = draft.anchor;
+  return anchor !== null && deleted.some((row) => sameValues(row, anchor));
 }
 
 /**
- * The update request for the open editor, or `null` when there is nothing to
- * send: no editor on this row, a draft that is empty or exactly what the cell
- * holds (both mean "leave this column alone" rather than "store an empty
- * string"), a row whose anchor cannot be named, or a column that is no longer at
- * the editor's index. `unnamedRowMessage` is what the caller shows for the last
- * two, and the first two close the editor without a word.
+ * Whether the delete confirmation may be opened. A confirmation promises a row
+ * count, so a dialog with nothing named would ask "Delete 0 rows?" and its confirm
+ * button would do nothing at all.
  */
-export function buildUpdateRequest(
-  state: RowEditingState,
-  object: Pick<SchemaObject, "name" | "columns" | "primaryKey">,
-  cells: TableCell[],
-  rowIndex: number,
-): { table: string; values: EditValues; anchor: EditValues } | null {
-  const edit = state.edit;
-  if (edit.target === null || edit.target.rowIndex !== rowIndex) return null;
-  if (!hasPendingChange(state)) return null;
-  const column = object.columns[edit.target.columnIndex];
-  if (column === undefined) return null;
-  const anchor = anchorFor(object, cells);
-  if (anchor === null) return null;
-  return {
-    table: object.name,
-    values: { [column.name]: textEditValue(edit.draft) },
-    anchor,
-  };
-}
-
-/**
- * Open a new row, focused on its first column.
- *
- * A row already pending is left exactly as it is. Restarting it would throw away
- * what the user has typed and nothing in the grid would say so, so the control
- * that opens a new row is not allowed to be destructive: the pending row is
- * already on screen waiting to be filled or confirmed, and the caller can bring
- * the caret back to it instead.
- *
- * `key` is the connection and table the row is being typed for, which is what
- * decides whether it survives the page reads `pageServed` lets through.
- */
-export function startNewRow(state: RowEditingState, key: string): RowEditingState {
-  if (state.newRow !== null) return state;
-  return {
-    ...state,
-    edit: createEditState(),
-    newRow: { values: {}, columnIndex: 0, key },
-  };
-}
-
-/** Cancel the pending new row, discarding what was typed into it. */
-export function cancelNewRow(state: RowEditingState): RowEditingState {
-  return { ...state, newRow: null };
-}
-
-/** Record a keystroke in the pending new row's current column. */
-export function withNewRowText(
-  state: RowEditingState,
-  object: Pick<SchemaObject, "columns">,
-  text: string,
-): RowEditingState {
-  const newRow = state.newRow;
-  if (newRow === null) return state;
-  const column = object.columns[newRow.columnIndex];
-  if (column === undefined) return state;
-  const values = { ...newRow.values };
-  if (text === "") {
-    delete values[column.name];
-  } else {
-    values[column.name] = textEditValue(text);
-  }
-  return { ...state, newRow: { ...newRow, values } };
-}
-
-/**
- * The text one column of a pending new row shows: what was typed, or empty. An
- * emptied cell leaves the value out of the request, so it reads back as empty
- * rather than as the placeholder.
- */
-export function newRowText(
-  state: RowEditingState,
-  object: Pick<SchemaObject, "columns">,
-  columnIndex: number,
-): string {
-  const column = object.columns[columnIndex];
-  if (column === undefined) return "";
-  const value = state.newRow?.values[column.name];
-  return value !== undefined && value.type === "text" ? value.value : "";
-}
-
-/**
- * The columns of a pending new row that hold a value, in table order — the
- * columns Enter walks through.
- */
-export function filledColumnIndexes(
-  state: RowEditingState,
-  object: Pick<SchemaObject, "columns">,
-): number[] {
-  const newRow = state.newRow;
-  if (newRow === null) return [];
-  return object.columns
-    .map((column, index) => (newRow.values[column.name] !== undefined ? index : -1))
-    .filter((index) => index >= 0);
-}
-
-/**
- * Where Enter goes in a pending new row: the next column *after* the current one
- * that holds a value, or `null` when there is none — which is the signal to
- * insert. Empty columns in between are skipped, so Enter does not walk the
- * blank tail of a wide table, and it never walks backwards.
- */
-export function nextFilledColumn(
-  state: RowEditingState,
-  object: Pick<SchemaObject, "columns">,
-): number | null {
-  const current = state.newRow?.columnIndex ?? 0;
-  return filledColumnIndexes(state, object).find((index) => index > current) ?? null;
-}
-
-/**
- * The insert request for the pending new row, or `null` when every cell is
- * empty: an all-empty row is not a row, and sending it would insert a row of
- * defaults the user never asked for.
- */
-export function buildInsertRequest(
-  state: RowEditingState,
-  object: Pick<SchemaObject, "name">,
-): { table: string; values: EditValues } | null {
-  const newRow = state.newRow;
-  if (newRow === null) return null;
-  if (Object.keys(newRow.values).length === 0) return null;
-  return { table: object.name, values: { ...newRow.values } };
+export function askDeleteAllowed(rowCount: number): boolean {
+  return rowCount > 0;
 }
 
 /** Whether the header checkbox offers "select every loaded row". */
@@ -505,9 +687,9 @@ export function toggleRow(state: RowEditingState, rowIndex: number): RowEditingS
 }
 
 /**
- * Select every loaded row, or clear the selection when it already is all of
- * them. One control, one meaning: clicking it twice returns to where it started
- * instead of stranding the user with 500 ticked rows.
+ * Select every loaded row, or clear the selection when it already is all of them.
+ * One control, one meaning: clicking it twice returns to where it started instead of
+ * stranding the user with 500 ticked rows.
  */
 export function toggleSelectAll(state: RowEditingState, rowCount: number): RowEditingState {
   if (state.selected.length === rowCount) return { ...state, selected: [] };
@@ -563,13 +745,65 @@ export function buildDeleteRequest(
  * deciding whether their rows are gone. The cause is a row the anchor cannot
  * name — a binary column the grid only reports the length of. The delete path
  * can also be refused because the loaded page no longer holds a ticked row, but
- * the update path is anchored to the row the editor is open on, so its only
- * other cause is a column index that went stale while the editor was open.
+ * the update path is anchored to the row its draft was opened on, so its only
+ * other cause is a column the table no longer has.
  */
 export function unnamedRowMessage(action: "delete" | "update"): string {
   return action === "delete"
     ? "Nothing was deleted. A selected row cannot be named: binary column, or no longer on this page."
-    : "Nothing was saved. The row or the column cannot be named: a binary cell, or the table changed while it was open.";
+    : "Nothing was saved. The row cannot be named: it holds a binary cell in its key.";
+}
+
+/**
+ * What a switch that would throw a draft away says before it throws it away. A
+ * draft that sends nothing is not worth a dialog — nothing would be lost — so the
+ * caller only asks when `hasPendingChange` is true.
+ */
+export function draftSwitchConfirmation(to: DraftKind): {
+  title: string;
+  body: string;
+  confirmLabel: string;
+} {
+  return to === "new"
+    ? {
+        title: "Discard the row you are editing?",
+        body: "It has changes that are not saved yet. Insert row throws them away.",
+        confirmLabel: "Discard and insert",
+      }
+    : {
+        title: "Discard the new row?",
+        body: "It has values that are not inserted yet. Editing this cell throws them away.",
+        confirmLabel: "Discard and edit",
+      };
+}
+
+/**
+ * What a change of connection or table says about a draft it could not keep.
+ *
+ * The draft has to go there: its column names are another table's column names, and
+ * a draft kept across the switch would be written into whatever shares those names.
+ *
+ * The notice is asked before the drop, because afterwards the draft is gone and
+ * nothing left could say it had anything. Whether it held something is read from the
+ * draft alone — typed text is text whatever the table now showing calls those
+ * columns — and a draft that was opened and never typed into says nothing, because
+ * nothing is lost.
+ */
+export function draftDroppedNotice(state: RowEditingState, servedKey: string): string | null {
+  const draft = state.draft;
+  if (draft === null || draft.key === servedKey) return null;
+  if (!hasTypedText(state)) return null;
+  return draft.kind === "new"
+    ? "Nothing was inserted. Another table or connection is shown now, so the new row was discarded."
+    : "Nothing was saved. Another table or connection is shown now, so the row you were editing was discarded.";
+}
+
+/**
+ * Whether anything at all was typed into the draft — which is what deciding to throw
+ * it away is about, and is asked of a draft whose table the grid no longer has.
+ */
+export function hasTypedText(state: RowEditingState): boolean {
+  return Object.keys(state.draft?.values ?? {}).length > 0;
 }
 
 /**
