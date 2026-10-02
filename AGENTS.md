@@ -6,15 +6,13 @@
 
 ## Code style — comments
 
-**A comment is only worth writing when the code alone would be misread.** If the code already says it better, the comment is noise the next reader has to read past.
+**The default is no comment.** A comment is not how you explain code — it is how you record a fact the code cannot state. Write one only when something is true that the code, the types, the tests and the history all fail to carry, and prefer to carry it *structurally* instead: a name, a type, a test, a doc comment. A comment is paid for by every future reader, including the ones who skip it.
 
 - **Do not restate the code.** `// increment the counter`, `// returns Ok on success`, `// loop over rows` — the next line says it better. Never explain code that is not complicated.
-- **No change narration, ticket banners or decorative rules.** No `// KES-5: ...` headers, no `/* ---- section ---- */` dividers. That style is already pervasive here (28 `KES-N` comments across `src/`, `src-tauri/src/`, `src-tauri/tests/`, plus 6 `// ----` rules in `python.rs`, `config.rs`, `src/lib/types.ts`) and the owner considers it noise: **do not add more, and remove it opportunistically in code you touch.** Ticket traceability belongs in the **commit message** and `backlog.json`, never in the source.
+- **No change narration, ticket banners or decorative rules.** No `// KES-5: ...` headers, no `/* ---- section ---- */` dividers. The owner considers that style noise: **do not add more, and remove it in code you touch.** It is a small, bounded debt, not a sweep — measured at `main` (`f124bfb`), **8** inline `// KES-N` banners (of the 61 lines under `src/`, `src-tauri/src/` and `src-tauri/tests/` that mention a ticket id — the rest are `//!`/`///` docs, string data and UI copy) and **4** `// ----` divider pairs, in `python.rs` and `config.rs`. Ticket traceability belongs in the **commit message** and `backlog.json`, never in the source.
 - **No commented-out code.** Delete it — `git log` remembers it. A parked dead block hides the behaviour that is actually live.
 - **Explain WHY, not WHAT** — only when the reason is not recoverable from the code, the types, the tests or the history: a non-obvious invariant, a deliberate trade-off, a driver/server quirk being worked around, a security constraint.
 - **Needing a comment is a code smell to fix first.** Before commenting hard-to-read code, treat it as a candidate for simplification — rename, extract, split, delete. Only what survives and is *still* non-obvious earns a comment; comments are not a substitute for readable structure.
-
-Comments are also a **delivery** risk, not just noise: a CSS comment placed between `</script>` and the markup rendered as literal text in the UI (hotfix **KES-19**, commit `91fa717`).
 
 **This does not forbid meaningful documentation**, which is expected wherever it carries information the code cannot state about itself:
 
@@ -40,6 +38,8 @@ fn list_keys(conn: &Conn, pattern: &str) -> Result<Vec<String>> {
 ```
 
 `cargo clippy` / `cargo fmt` are the floor, not the ceiling: green tooling does not excuse a comment that adds nothing.
+
+*Footnote — a separate failure, KES-19.* A CSS comment placed between `</script>` and the markup rendered as literal text in the UI (hotfix **KES-19**, commit `91fa717`). Recorded because it is **not** the failure the rule above is about: nothing there was expensive to read — a comment sat in a position the build did not expect, so the bundler emitted it into the DOM as text. That is a placement/delivery hazard specific to comments inside injected `<style>`/`<script>` blocks, and it is worth knowing when you write one there. The rule above is about reading and maintenance, and rests on the noise and the stale banners, not on this incident.
 
 ## Work tracking — backlog.json (in-repo, no external tracker)
 
