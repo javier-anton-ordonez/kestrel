@@ -492,10 +492,10 @@
     {
       "id": "KES-26",
       "nombre": "Rellenar una fila con el teclado: Tab recorre las columnas",
-      "descripcion": "Peticion del jefe 2026-10-01 (CosasParaLaIA.md): 'cuando inserte filas nuevas, que con el boton Tab pase a la siguiente columna para meter valores, y en general poder moverse mas con el teclado'. Decision del jefe 2026-10-01: el borrador por fila existe tanto al insertar una nueva como al editar una existente, con el mismo mecanismo. Hoy el grid solo edita una celda por vez y envia la escritura al confirmar, de modo que recorrer columnas obliga a confirmar celda a celda. Este ticket introduce un borrador de fila: los valores se acumulan en memoria keyed por nombre de columna (no por indice, que es lo que ya hace withNewRowText) y se envian juntos en un unico INSERT o UPDATE. El backend no cambia: insert_row y update_row ya aceptan varias columnas de una vez. Depende de KES-6.",
-      "estado": "Todo",
+      "descripcion": "Peticion del jefe 2026-10-01 (CosasParaLaIA.md): 'cuando inserte filas nuevas, que con el boton Tab pase a la siguiente columna para meter valores, y en general poder moverse mas con el teclado'. Decision del jefe 2026-10-01: el borrador por fila existe tanto al insertar una nueva como al editar una existente, con el mismo mecanismo. Hoy el grid solo edita una celda por vez y envia la escritura al confirmar, de modo que recorrer columnas obliga a confirmar celda a celda. Este ticket introduce un borrador de fila: los valores se acumulan en memoria keyed por nombre de columna (no por indice, que es lo que ya hace withNewRowText) y se envian juntos en un unico INSERT o UPDATE. El backend no cambia: insert_row y update_row ya aceptan varias columnas de una vez. Depende de KES-6.\n\nNota pm 2026-10-02: el criterio 8 recoge la deuda que KES-6 difirio — con la guardia de `if (!editing.busy)` en `load()`, `EditTarget` es page-relative y un borrador superviviente puede montar sobre un indice que ya apunta a otra fila. Anclar por identidad de fila, no por indice de pagina.",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-01",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
