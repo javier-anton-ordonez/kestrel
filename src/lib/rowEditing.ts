@@ -134,7 +134,10 @@ export function isWritable(object: Pick<SchemaObject, "kind">): boolean {
   return object.kind !== "view";
 }
 
-/** The text a cell shows. */
+/**
+ * The text a cell shows: the wire value's own text, never a re-parsed number, so a
+ * large i64 keeps every digit and a non-finite real stays visible.
+ */
 export function cellText(cell: TableCell | undefined): string {
   if (cell === undefined) return "";
   switch (cell.type) {
@@ -142,8 +145,6 @@ export function cellText(cell: TableCell | undefined): string {
       return "NULL";
     case "integer":
     case "real":
-      // The exact decimal string, never a re-parsed double: a large i64 keeps
-      // every digit and a non-finite real stays visible.
       return cell.value;
     case "text":
       return cell.value;

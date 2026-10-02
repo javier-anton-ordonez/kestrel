@@ -35,19 +35,23 @@ test("the window is the viewport plus the overscan, and no page row beyond it", 
   assert.equal(bottom.first, 499 - OVERSCAN);
   assert.equal(bottom.last, 500, "a window past the last row is cut at the page");
 
-  // A page shorter than the window mounts the page, and never a negative slice.
   const short = plan({ storedRowCount: 3 });
-  assert.deepEqual([short.first, short.last], [0, 3]);
+  assert.deepEqual(
+    [short.first, short.last],
+    [0, 3],
+    "a page shorter than the window mounts the page, and never a negative slice",
+  );
   const overScrolled = plan({ storedRowCount: 3, scrollTop: 100000 });
   assert.deepEqual([overScrolled.first, overScrolled.last], [3, 3]);
   assert.equal(overScrolled.count, 3);
 });
 
 test("the sticky header is not a row: it is subtracted before the window is cut", () => {
-  // Scrolled to the very top the header covers the first rows of the viewport, so
-  // nothing is above row 0 however much overscan is asked for.
-  assert.equal(plan({ scrollTop: HEADER_HEIGHT - 10 }).first, 0);
-  // One row further down, the header no longer hides anything and the row is in.
+  assert.equal(
+    plan({ scrollTop: HEADER_HEIGHT - 10 }).first,
+    0,
+    "scrolled to the very top the sticky header covers the first rows, so nothing is above row 0",
+  );
   assert.equal(plan({ scrollTop: HEADER_HEIGHT + ROW_HEIGHT }).first, 0);
   assert.equal(plan({ scrollTop: HEADER_HEIGHT + 2 * ROW_HEIGHT }).first, 0);
   assert.equal(plan({ scrollTop: HEADER_HEIGHT + 10 * ROW_HEIGHT }).first, 10 - OVERSCAN);
@@ -60,19 +64,19 @@ test("no draft means no extra row and nothing to keep mounted", () => {
 });
 
 test("the row being filled in is mounted whatever the scroll is doing", () => {
-  // It sits past the last page row, which no window reaches — yet it is planned,
-  // and the body is tall enough for it, at every scroll position.
   for (const scrollTop of [0, 100, HEADER_HEIGHT + 5 * ROW_HEIGHT, 100000]) {
     const planAt = plan({ scrollTop, draftIndex: 500 });
-    assert.equal(planAt.draft, 500, `scroll ${scrollTop} unmounts the draft row`);
+    assert.equal(
+      planAt.draft,
+      500,
+      `scroll ${scrollTop} unmounts a draft row that sits past every window`,
+    );
     assert.equal(planAt.count, 501, `scroll ${scrollTop} leaves the draft row outside the body`);
   }
 
-  // A draft drawn over a page row it was opened on needs no room of its own: the
-  // window already covers that index, and the body is still the page.
   const inPlace = plan({ scrollTop: 0, draftIndex: 3 });
-  assert.equal(inPlace.draft, 3);
-  assert.equal(inPlace.count, 500);
+  assert.equal(inPlace.draft, 3, "a draft drawn over a page row needs no room of its own");
+  assert.equal(inPlace.count, 500, "the window already covers that index, so the body is the page");
 });
 
 test("a draft row cannot be planned past the end of the body", () => {

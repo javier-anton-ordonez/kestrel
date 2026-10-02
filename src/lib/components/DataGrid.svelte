@@ -22,6 +22,29 @@
   // Enter sends the whole row, Esc throws it away. Writes are pessimistic — the
   // page is re-read after a successful one, never patched in place, because a
   // DEFAULT, a trigger or a cascade can change rows the grid never asked about.
+  //
+  // What the DOM owes the draft, and where each of these lives:
+  //
+  // - The draft row is mounted apart from the virtual window (`../gridBody`
+  //   plans it), because the window is the page and the draft row is not one of
+  //   its rows: reaching it by widening the window would mount the whole page to
+  //   keep one input alive. The page row the draft is about is therefore not
+  //   mounted separately — the draft row draws it.
+  // - The editor follows the draft. One effect focuses it whenever the input can
+  //   have been remounted, and also when a write ends, because the input was
+  //   disabled while it ran and being disabled takes the caret with it. A fresh
+  //   cell selects its text so typing replaces the value; a walk to the next
+  //   column puts the caret at the end of it, so typing appends.
+  // - Clicking another cell of the row the draft already holds is not a switch at
+  //   all — the draft has that row, so the click only moves the one editor. Any
+  //   other row, and the new row, is a switch that loses what is typed, so it
+  //   asks first. A second "Insert row" over a pending new row is not a switch
+  //   either: it only brings the caret back to the row already being filled.
+  // - A change of connection or table drops the draft, because its column names
+  //   would become another table's, and says what it held before it goes:
+  //   afterwards nothing would be left that could say it.
+  // - Blur drops nothing. The draft is a row, not a cell, and clicking away from
+  //   it is not a decision to throw it away.
   import { onDestroy, tick, untrack } from "svelte";
   import { deleteRows, describeInvokeError, getTablePage, insertRow, updateRow } from "../api";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -141,10 +164,7 @@
   let confirmingDelete = $state(false);
   let deleteError = $state<string | null>(null);
   let deleteRequestRefused = $state(false);
-  // Whether the next focus lands with the text selected — a draft opening on a
-  // cell is typed over, while a walk to the next column is typed at the end of.
-  let selectEditor = $state(false);
-  // The switch that would lose what is typed, held until the user answers it.
+  let selectEditorOnFocus = $state(false);
   let pendingSwitch = $state<{ to: DraftKind; rowIndex: number; columnIndex: number } | null>(
     null,
   );
@@ -182,13 +202,7 @@
   // Page count of the *loaded* result: the divisor is the limit that produced
   // the rows, never a page size that has not been loaded.
   const pageCount = $derived(pageCountFor(page, view.draft.pageSize));
-  // The row being filled in, as a page row index: over the row it is about, or
-  // past the last row when that row is not on the page (and always, for a new row).
   const draftAt = $derived(draftRowIndex(editing, table, rows));
-  // Which rows are mounted and how tall the body is. `../gridBody` answers it, and
-  // the draft row is planned apart from the window instead of widening it: the
-  // window is the page, the draft is not one of its rows, and no scroll can reach
-  // a row the window is not showing.
   const bodyPlan = $derived(
     planBody({
       storedRowCount: rows.length,
@@ -223,8 +237,6 @@
       rowNumber: number;
     }[] = [];
     for (let rowIndex = bodyPlan.first; rowIndex < bodyPlan.last; rowIndex += 1) {
-      // The row the draft is about is drawn by the draft row itself, so it is
-      // never mounted twice.
       if (rowIndex === bodyPlan.draft) continue;
       mounted.push({
         key: `${page?.offset ?? 0}:${rowIndex}`,
@@ -269,13 +281,9 @@
     untrack(() => {
       if (key === loadedKey) return;
       loadedKey = key;
-      // Dropped here and not on the page that is about to arrive: a request that
-      // fails leaves the grid showing another table with no rows, and a draft
-      // still holding the previous table's column names could then be inserted
-      // into this one, wherever the two share a column name. What it held is said
-      // before it goes, because afterwards nothing left could say it.
       const dropped = draftDroppedNotice(editing, key);
-      editing = dropped === null ? pageServed(editing, key) : writeNotSent(pageServed(editing, key), dropped);
+      editing =
+        dropped === null ? pageServed(editing, key) : writeNotSent(pageServed(editing, key), dropped);
       view = switchTable(
         view,
         table.name,
@@ -318,21 +326,13 @@
     });
   });
 
-  // The one editor follows the draft: every place the input can be remounted —
-  // a draft opening, a Tab walking to another column, a click on another cell of
-  // the row — lands on this, and so does a write the engine refused, whose
-  // controls were disabled while it ran and whose typing is still wanted.
-  // Selecting the text is what a fresh cell asks for, so typing replaces the
-  // value; a walk wants the caret at the end of it, so typing appends.
   $effect(() => {
     const box = editorBox;
-    // Read so a write that ends runs the effect again: its input was disabled
-    // meanwhile, and being disabled took the caret with it.
-    const inFlight = editing.busy;
-    if (box === null || inFlight) return;
+    const writeInFlight = editing.busy;
+    if (box === null || writeInFlight) return;
     untrack(() => {
-      if (selectEditor) {
-        selectEditor = false;
+      if (selectEditorOnFocus) {
+        selectEditorOnFocus = false;
         box.select();
         return;
       }
@@ -508,8 +508,6 @@
     if (editing.busy || !writable) return;
     const cells = rows[rowIndex];
     if (cells === undefined || !canEditCell(table, cells, columnIndex)) return;
-    // The same row is not a switch at all: the draft already holds this row, so
-    // clicking another cell of it just moves the one editor.
     if (editing.draft?.kind === "stored" && draftIsAt(editing, table, cells)) {
       draftColumnFocused(columnIndex);
       return;
@@ -525,7 +523,7 @@
       cells,
       columnIndex,
     });
-    selectEditor = true;
+    selectEditorOnFocus = true;
   }
 
   function editTyped(event: Event) {
@@ -535,7 +533,7 @@
   function draftKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       event.preventDefault();
-      editing = cancelDraft(editing);
+      abandonDraft();
       return;
     }
     if (event.key === "Enter") {
@@ -543,8 +541,11 @@
       void sendDraft();
       return;
     }
-    if (event.key !== "Tab") return;
-    // The walk is this row's, so the browser must not move focus out of it.
+    if (event.key === "Tab") tabWalksDraft(event);
+  }
+
+  /** Tab walks this row, so the browser must not walk it out of the input. */
+  function tabWalksDraft(event: KeyboardEvent) {
     event.preventDefault();
     const next = nextDraftColumn(editing, table, event.shiftKey ? "previous" : "next");
     if (next !== null) editing = withDraftColumn(editing, next);
@@ -573,6 +574,10 @@
       confirmed.end === "closed" ? cancelDraft(editing) : writeNotSent(editing, confirmed.message);
   }
 
+  function abandonDraft() {
+    editing = cancelDraft(editing);
+  }
+
   /**
    * Start a new row, or bring the caret back to the one already being filled: a
    * pending new row is left alone, so the scroll and the focus below are all a
@@ -590,7 +595,7 @@
       return;
     }
     editing = startNewRow(editing, keyOfServed(), table);
-    selectEditor = true;
+    selectEditorOnFocus = true;
     scrollToDraft();
   }
 
@@ -606,12 +611,10 @@
     editing = cancelDraft(editing);
     if (request.to === "new") {
       editing = startNewRow(editing, keyOfServed(), table);
-      selectEditor = true;
+      selectEditorOnFocus = true;
       scrollToDraft();
       return;
     }
-    // The draft is gone, so this opens the row without asking again — or refuses
-    // it, exactly as a click would have.
     openEditor(request.rowIndex, request.columnIndex);
   }
 
@@ -641,8 +644,6 @@
       await load(loadedPage);
     } catch (err) {
       if (destroyed) return;
-      // The draft stays open on the same row with the same typing: the user still
-      // wants to store it, and the engine's own message says why it did not land.
       editing = writeFailed(editing, describeInvokeError(err));
     }
   }

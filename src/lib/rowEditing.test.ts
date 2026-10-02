@@ -159,8 +159,11 @@ test("a cell's wire value repeats its own tag, never a re-typed number", () => {
   assert.deepEqual(cellEditValue(ADA[0]), { type: "integer", value: "1" });
   assert.deepEqual(cellEditValue(ADA[2]), { type: "real", value: "1.5" });
   assert.deepEqual(cellEditValue(GRACE[2]), { type: "null" });
-  // A value above 2^53 keeps every digit on the way to the backend.
-  assert.deepEqual(cellEditValue(HUGE[0]), { type: "integer", value: "9007199254740993" });
+  assert.deepEqual(
+    cellEditValue(HUGE[0]),
+    { type: "integer", value: "9007199254740993" },
+    "a value above 2^53 keeps every digit on the way to the backend",
+  );
   assert.deepEqual(cellEditValue(HUGE[2]), { type: "real", value: "NaN" });
   assert.equal(cellEditValue(undefined), null);
 });
@@ -189,8 +192,11 @@ test("the anchor is the primary key, and every column when there is none", () =>
     label: { type: "text", value: "Ada" },
     value: { type: "real", value: "1.5" },
   });
-  // A row the grid cannot name is refused instead of anchored on less than it is.
-  assert.equal(anchorFor(TABLE, [ASSET[2], ADA[1], ADA[2]]), null);
+  assert.equal(
+    anchorFor(TABLE, [ASSET[2], ADA[1], ADA[2]]),
+    null,
+    "a row the grid cannot name is refused instead of anchored on less than it is",
+  );
 });
 
 test("two sets of values name the same row only when every value matches", () => {
@@ -229,12 +235,11 @@ test("Tab records the column it leaves and moves the editor to the next one", ()
   state = withDraftText(state, TABLE, "Alan");
   state = tabTo(state, TABLE);
   assert.equal(state.draft?.columnIndex, 2);
-  // The row is one write, not a write per column: what walking accumulates is a
-  // request, and what sends it is the confirmation, not the walk.
-  assert.deepEqual(buildInsertRequest(state, TABLE)?.values, {
-    id: { type: "text", value: "3" },
-    name: { type: "text", value: "Alan" },
-  });
+  assert.deepEqual(
+    buildInsertRequest(state, TABLE)?.values,
+    { id: { type: "text", value: "3" }, name: { type: "text", value: "Alan" } },
+    "the row is one write, not one per column: the walk builds it, Enter sends it",
+  );
 });
 
 test("Shift+Tab walks back and stops at the first column", () => {
@@ -280,9 +285,11 @@ test("the walk steps over a column that cannot be written, both ways", () => {
   assert.equal(nextDraftColumn(state, WITH_BLOB, "next"), null);
   assert.equal(nextDraftColumn(state, WITH_BLOB, "previous"), 1, "it is skipped backwards too");
 
-  // A row that does not exist yet has reported no cell, so nothing is known to
-  // refuse what is typed and every column is walked.
-  assert.deepEqual(walkableColumnIndexes(startNewRowFor(WITH_BLOB), WITH_BLOB), [0, 1, 2, 3]);
+  assert.deepEqual(
+    walkableColumnIndexes(startNewRowFor(WITH_BLOB), WITH_BLOB),
+    [0, 1, 2, 3],
+    "a row that does not exist yet has reported no cell, so no column is refused",
+  );
 });
 
 test("Enter on any column sends the whole new row as one insert", () => {
@@ -332,42 +339,57 @@ test("an edit sends every changed column in one update, anchored to its own row"
     },
     anchor: { id: { type: "integer", value: "1" } },
   });
-  // The tag is the grid's, not a re-typing: the backend reads it as the column.
-  assert.deepEqual(buildUpdateRequest(withDraftText(storedDraft(0), TABLE, "7"), TABLE)?.values, {
-    id: { type: "text", value: "7" },
-  });
+  assert.deepEqual(
+    buildUpdateRequest(withDraftText(storedDraft(0), TABLE, "7"), TABLE)?.values,
+    { id: { type: "text", value: "7" } },
+    "the tag is the grid's, not a re-typing: the backend reads it as the column",
+  );
   assert.deepEqual(buildUpdateRequest(withDraftText(storedDraft(0, 1), TABLE, "8"), TABLE)?.anchor, {
     id: { type: "integer", value: "2" },
   });
 });
 
 test("the columns nobody touched stay out of the write", () => {
-  // One column typed: the other two are not in the payload, so the engine keeps
-  // what it holds and fires no trigger for them.
   const oneColumn = withDraftText(storedDraft(1), TABLE, "Ada Lovelace");
-  assert.deepEqual(Object.keys(buildUpdateRequest(oneColumn, TABLE)?.values ?? {}), ["name"]);
+  assert.deepEqual(
+    Object.keys(buildUpdateRequest(oneColumn, TABLE)?.values ?? {}),
+    ["name"],
+    "one column typed: the others keep what the engine holds and fire no trigger",
+  );
 
-  // Typed back to what the row holds is not a change at all: an UPDATE for it
-  // would bump a rowversion to store what it already had.
-  assert.equal(hasPendingChange(withDraftText(storedDraft(1), TABLE, "Ada"), TABLE), false);
+  assert.equal(
+    hasPendingChange(withDraftText(storedDraft(1), TABLE, "Ada"), TABLE),
+    false,
+    "typed back to what the row holds is not a change: an UPDATE would bump a rowversion to store what it had",
+  );
   assert.equal(buildUpdateRequest(withDraftText(storedDraft(1), TABLE, "Ada"), TABLE), null);
 
-  // Emptied is "leave this column alone", not "store an empty string" — which is
-  // also why the grid cannot write a NULL (KES-28 is that affordance).
   const emptied = withDraftText(storedDraft(1), TABLE, "");
-  assert.equal(buildUpdateRequest(emptied, TABLE), null);
+  assert.equal(
+    buildUpdateRequest(emptied, TABLE),
+    null,
+    "emptied means leave this column alone, not store an empty string",
+  );
   assert.equal(emptied.draft?.values.name, undefined, "an emptied column is not a value");
 
-  // A NULL opened empty and left alone stays out; typed into, it is a write.
   const nullCell = storedDraft(2, 1);
-  assert.equal(hasPendingChange(nullCell, TABLE), false);
-  assert.deepEqual(buildUpdateRequest(withDraftText(nullCell, TABLE, "text"), TABLE)?.values, {
-    score: { type: "text", value: "text" },
-  });
+  assert.equal(
+    hasPendingChange(nullCell, TABLE),
+    false,
+    "a NULL opened empty and left alone stays out",
+  );
+  assert.deepEqual(
+    buildUpdateRequest(withDraftText(nullCell, TABLE, "text"), TABLE)?.values,
+    { score: { type: "text", value: "text" } },
+    "typed into, it is a write",
+  );
 
-  // A column the table no longer has is not a column the write can name.
   const renamed = withDraftText(storedDraft(1), TABLE, "Ada Lovelace");
-  assert.equal(buildUpdateRequest(renamed, { ...TABLE, columns: [TABLE.columns[0]] }), null);
+  assert.equal(
+    buildUpdateRequest(renamed, { ...TABLE, columns: [TABLE.columns[0]] }),
+    null,
+    "a column the table no longer has is not a column the write can name",
+  );
   assert.equal(hasPendingChange(renamed, TABLE), true, "the draft still holds what was typed");
 });
 
@@ -375,8 +397,11 @@ test("a draft that sends nothing closes without a write", () => {
   assert.equal(buildUpdateRequest(storedDraft(1), TABLE), null, "opened and untouched");
   assert.equal(buildInsertRequest(storedDraft(1), TABLE), null, "an edit is never an insert");
   assert.equal(buildInsertRequest(startNewRowFor(), TABLE), null, "an empty new row is not a row");
-  // The one thing an edit must never build is an insert.
-  assert.equal(buildInsertRequest(withDraftText(storedDraft(1), TABLE, "x"), TABLE), null);
+  assert.equal(
+    buildInsertRequest(withDraftText(storedDraft(1), TABLE, "x"), TABLE),
+    null,
+    "the one thing an edit must never build is an insert",
+  );
   assert.equal(buildUpdateRequest(withDraftText(startNewRowFor(), TABLE, "3"), TABLE), null);
 });
 
@@ -399,24 +424,33 @@ test("Enter sends the whole row from wherever the editor is, or says why it cann
     },
   });
 
-  // An edit from its last column sends the same single update, anchored to its row.
   const edit = tabTo(withDraftText(storedDraft(0), TABLE, "9"), TABLE);
-  assert.deepEqual(confirmDraft(edit, TABLE), {
-    write: "update",
-    request: {
-      table: "people",
-      values: { id: { type: "text", value: "9" } },
-      anchor: { id: { type: "integer", value: "1" } },
+  assert.deepEqual(
+    confirmDraft(edit, TABLE),
+    {
+      write: "update",
+      request: {
+        table: "people",
+        values: { id: { type: "text", value: "9" } },
+        anchor: { id: { type: "integer", value: "1" } },
+      },
     },
-  });
+    "an edit confirmed from its last column is the same single update, anchored to its row",
+  );
 
-  // Nothing to send closes the editor; something to send that cannot be named is
-  // refused out loud rather than closed over.
-  assert.deepEqual(confirmDraft(storedDraft(1), TABLE), { end: "closed" });
+  assert.deepEqual(
+    confirmDraft(storedDraft(1), TABLE),
+    { end: "closed" },
+    "nothing to send closes the editor",
+  );
   assert.deepEqual(confirmDraft(startNewRowFor(), TABLE), { end: "closed" });
   const keyless = withDraftText(storedDraft(0, 0, KEYLESS, [ADA[1], ASSET[2]]), KEYLESS, "measured");
   const refused = confirmDraft(keyless, KEYLESS);
-  assert.equal(refused !== null && "end" in refused && refused.end, "refused");
+  assert.equal(
+    refused !== null && "end" in refused && refused.end,
+    "refused",
+    "something to send that cannot be named is refused out loud, not closed over",
+  );
   assert.match(
     refused !== null && "end" in refused && refused.end === "refused" ? refused.message : "",
     /Nothing was saved\./,
@@ -456,10 +490,17 @@ test("the draft row shows the typed text, and the row's own text elsewhere", () 
   assert.equal(draftText(state, TABLE, 9), "");
   assert.equal(draftText(cancelDraft(state), TABLE, 0), "");
 
-  // A new row has nothing of its own to show, and its binary column has no cell.
   const fresh = startNewRowFor(WITH_BLOB);
-  assert.equal(draftText(fresh, WITH_BLOB, 3), "");
-  assert.deepEqual(draftOriginalCell(fresh, WITH_BLOB, 2), undefined);
+  assert.equal(
+    draftText(fresh, WITH_BLOB, 3),
+    "",
+    "a new row has nothing of its own to show",
+  );
+  assert.deepEqual(
+    draftOriginalCell(fresh, WITH_BLOB, 2),
+    undefined,
+    "and its binary column has reported no cell at all",
+  );
 });
 
 test("the draft row is drawn over the row it was opened on, and past the page when it is gone", () => {
@@ -489,10 +530,12 @@ test("a reload cannot move where an edit draft's write goes", () => {
   const request = buildUpdateRequest(state, TABLE);
   assert.deepEqual(request?.anchor, { id: { type: "integer", value: "1" } });
 
-  // Every read the grid can make: another page, another order, another filter, a
-  // refresh, a page-size change. The draft survives them, and so does its anchor.
   for (const served of [pageServed(state, KEY), pageServed(pageServed(state, KEY), KEY)]) {
-    assert.deepEqual(buildUpdateRequest(served, TABLE), request);
+    assert.deepEqual(
+      buildUpdateRequest(served, TABLE),
+      request,
+      "every read the grid can make — another page, order, filter, refresh or page size — keeps the anchor",
+    );
   }
   assert.deepEqual(
     buildUpdateRequest(pageServed(state, KEY), TABLE)?.values,
@@ -500,11 +543,13 @@ test("a reload cannot move where an edit draft's write goes", () => {
     "the typed value is a column name, so a new page cannot invalidate it either",
   );
 
-  // The row moved to another page: the write still names row 1, never row 0 or 2,
-  // and the editor follows that same row rather than staying at the index.
   const moved = pageServed(state, KEY);
   assert.equal(draftIsAt(moved, TABLE, ADA), true, "the row it is about is still recognisable");
-  assert.deepEqual(buildUpdateRequest(moved, TABLE)?.anchor, { id: { type: "integer", value: "1" } });
+  assert.deepEqual(
+    buildUpdateRequest(moved, TABLE)?.anchor,
+    { id: { type: "integer", value: "1" } },
+    "the write still names row 1, never row 0 or row 2",
+  );
   assert.equal(draftIsAt(moved, TABLE, GRACE), false);
   assert.equal(
     draftRowIndex(moved, TABLE, [GRACE, ADA]),
@@ -536,10 +581,9 @@ test("a draft survives a reload, a re-sort, a filter and a page-size change", ()
   assert.deepEqual(reloaded.selected, [], "a ticked row index means nothing on a new page");
   assert.deepEqual(pageServed(reloaded, KEY).draft, reloaded.draft, "repeating it is idempotent");
 
-  // An edit draft is no different: it keeps its anchor and its typed values.
   const edited = pageServed(withDraftText(storedDraft(1), TABLE, "renamed"), KEY);
-  assert.equal(edited.draft?.kind, "stored");
-  assert.notEqual(buildUpdateRequest(edited, TABLE), null);
+  assert.equal(edited.draft?.kind, "stored", "an edit draft survives the reload too");
+  assert.notEqual(buildUpdateRequest(edited, TABLE), null, "keeping its anchor and its typed values");
 });
 
 test("another table or connection drops the draft, and says that it did", () => {
@@ -550,24 +594,34 @@ test("another table or connection drops the draft, and says that it did", () => 
   assert.equal(pageServed(typed, "conn-1/others").draft, null);
   assert.equal(buildInsertRequest(pageServed(typed, OTHER_KEY), TABLE), null);
 
-  // The notice is asked before the drop, while the typed text is still there to be
-  // measured — afterwards there would be nothing left to measure it with.
   const notice = draftDroppedNotice(typed, OTHER_KEY);
-  assert.match(notice ?? "", /^Nothing was inserted\./);
+  assert.match(
+    notice ?? "",
+    /^Nothing was inserted\./,
+    "the notice is asked before the drop, while the typed text is still there to measure",
+  );
   assert.match(notice ?? "", /Another table or connection/);
 
   const editNotice = draftDroppedNotice(withDraftText(storedDraft(1), TABLE, "renamed"), OTHER_KEY);
   assert.match(editNotice ?? "", /^Nothing was saved\./);
 
-  // It goes by what is in the draft, not by what the table now showing would send:
-  // the old table's columns are gone, and "nothing would have been written" is not
-  // the question the notice answers — the question is what was thrown away.
   const undone = withDraftText(storedDraft(1), TABLE, "Ada");
-  assert.equal(hasTypedText(undone), true, "it was edited, even back to the same text");
-  assert.equal(hasPendingChange(undone, TABLE), false, "though it would have sent nothing");
+  assert.equal(
+    hasTypedText(undone),
+    true,
+    "the notice goes by what is in the draft, not by what the table now showing would send",
+  );
+  assert.equal(
+    hasPendingChange(undone, TABLE),
+    false,
+    "edited back to the same text still counts as having been edited",
+  );
 
-  // A draft with nothing in it loses nothing, so nothing is said about it.
-  assert.equal(draftDroppedNotice(startNewRowFor(), OTHER_KEY), null);
+  assert.equal(
+    draftDroppedNotice(startNewRowFor(), OTHER_KEY),
+    null,
+    "a draft with nothing in it loses nothing, so nothing is said about it",
+  );
   assert.equal(draftDroppedNotice(storedDraft(1), OTHER_KEY), null);
   assert.equal(draftDroppedNotice(createRowEditingState(), OTHER_KEY), null);
 });
@@ -584,11 +638,12 @@ test("opening a new row again does not restart the one already being filled", ()
     values: { id: { type: "text", value: "half" } },
   });
 
-  // Only a new row is protected this way: starting a new row over an edit is the
-  // switch the grid asks about first, and by then the confirm is the only thing
-  // between the two drafts.
   const edited = withDraftText(storedDraft(1), TABLE, "renamed");
-  assert.equal(startNewRow(edited, KEY, TABLE).draft?.kind, "new");
+  assert.equal(
+    startNewRow(edited, KEY, TABLE).draft?.kind,
+    "new",
+    "only a new row is protected this way: starting one over an edit is the switch that asks",
+  );
   assert.equal(startNewRow(startNewRowFor(), KEY, TABLE).draft?.columnIndex, 0, "and it opens on column 0");
 });
 
@@ -601,8 +656,11 @@ test("a switch that would lose what was typed asks first", () => {
   assert.match(toEdit.body, /not inserted yet/);
   assert.match(toEdit.body, /throws them away/);
 
-  // Nothing to lose, nothing to ask about: the control is not allowed to nag.
-  assert.equal(hasPendingChange(storedDraft(1), TABLE), false);
+  assert.equal(
+    hasPendingChange(storedDraft(1), TABLE),
+    false,
+    "nothing to lose, nothing to ask about: the control is not allowed to nag",
+  );
   assert.equal(hasPendingChange(withDraftText(storedDraft(1), TABLE, "renamed"), TABLE), true);
   assert.equal(hasPendingChange(startNewRowFor(), TABLE), false);
 });
@@ -614,22 +672,27 @@ test("a write ends the draft it describes, and only that one", () => {
   const edited = withDraftText(storedDraft(1), TABLE, "renamed");
   assert.equal(writeSucceeded(writeStarted(edited), "update").state.draft, null);
 
-  // A delete is about other rows: the draft goes on being filled.
   const deleted = writeSucceeded(writeStarted(toggleRow(newRow, 0)), "delete", [
     { id: { type: "integer", value: "1" } },
   ]);
-  assert.deepEqual(draftText(deleted.state, TABLE, 0), "3", "a new row survives a delete");
+  assert.deepEqual(
+    draftText(deleted.state, TABLE, 0),
+    "3",
+    "a delete is about other rows, so a new row goes on being filled",
+  );
   assert.equal(deleted.state.draft?.columnIndex, 0);
   assert.deepEqual(deleted.state.selected, [], "the deleted rows are gone from the page");
   assert.equal(deleted.reload, true);
 
-  // Unless the delete named the draft's own row: then the draft describes a row
-  // that no longer exists, and keeping it would offer a write to nothing.
   const own = writeSucceeded(writeStarted(edited), "delete", [
     { id: { type: "integer", value: "2" } },
     { id: { type: "integer", value: "1" } },
   ]);
-  assert.equal(own.state.draft, null);
+  assert.equal(
+    own.state.draft,
+    null,
+    "a delete that named the draft's own row leaves nothing to write to",
+  );
   const other = writeSucceeded(writeStarted(edited), "delete", [
     { id: { type: "integer", value: "2" } },
   ]);
@@ -671,16 +734,17 @@ test("the update refusal names the cause it can actually have", () => {
   assert.match(message, /^Nothing was saved\./, "the outcome is named, not left to be guessed");
   assert.doesNotMatch(message, /no longer on this page/, "the draft is anchored, not page-relative");
 
-  // The cause is a row whose key cannot be named: a keyless row holding a binary
-  // cell has no anchor at all, so the update cannot be built. The editor still opens
-  // — the column being typed is writable — it just cannot be saved.
   const keyless = withDraftText(
     storedDraft(0, 0, KEYLESS, [ADA[1], ASSET[2]]),
     KEYLESS,
     "measured",
   );
-  assert.equal(keyless.draft?.anchor, null, "the row cannot be named");
-  assert.equal(hasPendingChange(keyless, KEYLESS), true, "but there is something to write");
+  assert.equal(keyless.draft?.anchor, null, "a binary cell in its key leaves the row unnameable");
+  assert.equal(
+    hasPendingChange(keyless, KEYLESS),
+    true,
+    "the editor still opens, since the column being typed is writable",
+  );
   assert.equal(buildUpdateRequest(keyless, KEYLESS), null);
   assert.match(writeNotSent(keyless, message).error ?? "", /binary cell in its key/);
 });
@@ -721,9 +785,11 @@ test("the delete confirmation states how many rows are named", () => {
   const many = deleteConfirmation(3);
   assert.match(many.body, /Delete 3 rows\?/);
   assert.equal(many.confirmLabel, "Delete 3 rows");
-  // Nothing named is nothing to confirm, so the dialog is not opened at all
-  // rather than asking to delete a row count of zero.
-  assert.equal(askDeleteAllowed(0), false);
+  assert.equal(
+    askDeleteAllowed(0),
+    false,
+    "nothing named is nothing to confirm, so the dialog is not opened at all",
+  );
   assert.equal(askDeleteAllowed(1), true);
   assert.match(unnamedRowMessage("delete"), /^Nothing was deleted\./);
 });
@@ -750,13 +816,13 @@ test("selection is a sorted set of row indices the header can describe", () => {
 });
 
 test("a served page does not claim the in-flight write is over", () => {
-  // The grid gates its page-served reset on `busy`, so `pageServed` has to leave
-  // `busy` alone — otherwise a read landing mid-write would end the write and
-  // re-enable controls the engine is still busy with. Only a write's own
-  // transition ends it.
   const inFlight = writeStarted(toggleRow(createRowEditingState(), 1));
   assert.equal(inFlight.busy, true);
-  assert.equal(pageServed(inFlight, KEY).busy, true, "a reload is not the end of a write");
+  assert.equal(
+    pageServed(inFlight, KEY).busy,
+    true,
+    "a read landing mid-write must not end the write and re-enable controls the engine is busy with",
+  );
   assert.equal(pageServed(inFlight, OTHER_KEY).busy, true, "nor is a table switch");
   assert.deepEqual(pageServed(inFlight, KEY).selected, [], "the rest of the reset still applies");
 
@@ -765,13 +831,12 @@ test("a served page does not claim the in-flight write is over", () => {
 });
 
 test("the values a draft sends are the whole of what a write is", () => {
-  // `draftValues` is what both request builders read, so one assertion here covers
-  // insert and update: no column named is a column the engine is asked to write.
   const state = withDraftText(tabTo(withDraftText(startNewRowFor(), TABLE, "3"), TABLE), TABLE, "Alan");
-  assert.deepEqual(draftValues(state, TABLE), {
-    id: { type: "text", value: "3" },
-    name: { type: "text", value: "Alan" },
-  });
+  assert.deepEqual(
+    draftValues(state, TABLE),
+    { id: { type: "text", value: "3" }, name: { type: "text", value: "Alan" } },
+    "both request builders read this, so no column named here is a column the engine writes",
+  );
   assert.equal(draftValues(createRowEditingState(), TABLE), null);
   assert.equal(draftValues(startNewRowFor(), TABLE), null);
 });
