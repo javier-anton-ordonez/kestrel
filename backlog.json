@@ -492,7 +492,7 @@
     {
       "id": "KES-26",
       "nombre": "Rellenar una fila con el teclado: Tab recorre las columnas",
-      "descripcion": "Peticion del jefe 2026-10-01 (CosasParaLaIA.md): 'cuando inserte filas nuevas, que con el boton Tab pase a la siguiente columna para meter valores, y en general poder moverse mas con el teclado'. Decision del jefe 2026-10-01: el borrador por fila existe tanto al insertar una nueva como al editar una existente, con el mismo mecanismo. Hoy el grid solo edita una celda por vez y envia la escritura al confirmar, de modo que recorrer columnas obliga a confirmar celda a celda. Este ticket introduce un borrador de fila: los valores se acumulan en memoria keyed por nombre de columna (no por indice, que es lo que ya hace withNewRowText) y se envian juntos en un unico INSERT o UPDATE. El backend no cambia: insert_row y update_row ya aceptan varias columnas de una vez. Depende de KES-6.\n\nNota pm 2026-10-02: el criterio 8 recoge la deuda que KES-6 difirio — con la guardia de `if (!editing.busy)` en `load()`, `EditTarget` es page-relative y un borrador superviviente puede montar sobre un indice que ya apunta a otra fila. Anclar por identidad de fila, no por indice de pagina.",
+      "descripcion": "Peticion del jefe 2026-10-01 (CosasParaLaIA.md): 'cuando inserte filas nuevas, que con el boton Tab pase a la siguiente columna para meter valores, y en general poder moverse mas con el teclado'. Decision del jefe 2026-10-01: el borrador por fila existe tanto al insertar una nueva como al editar una existente, con el mismo mecanismo. Hoy el grid solo edita una celda por vez y envia la escritura al confirmar, de modo que recorrer columnas obliga a confirmar celda a celda. Este ticket introduce un borrador de fila: los valores se acumulan en memoria keyed por nombre de columna (no por indice, que es lo que ya hace withNewRowText) y se envian juntos en un unico INSERT o UPDATE. El backend no cambia: insert_row y update_row ya aceptan varias columnas de una vez. Depende de KES-6.\n\nNota pm 2026-10-02: el criterio 8 recoge la deuda que KES-6 difirio — con la guardia de `if (!editing.busy)` en `load()`, `EditTarget` es page-relative y un borrador superviviente puede montar sobre un indice que ya apunta a otra fila. Anclar por identidad de fila, no por indice de pagina.\n\nNotas pm 2026-10-02: el anclaje del borrador es la primary key que el motor reporto al abrirlo (criterio 8), no el indice de pagina, con lo que la deuda difieria de KES-6 queda cerrada. El criterio 7 se cumplio como esta escrito (el input permanece montado y las pulsaciones tienen destino); que el usuario pueda escribir en una fila que ha salido de la ventana es otra pregunta y va a KES-27. Se aplico la regla de cero comentarios en el cuerpo del codigo a lo que este ticket escribio (b9c276c).",
       "estado": "Doing",
       "prioridad": "P1",
       "fecha_inicio": "2026-10-01",
@@ -503,7 +503,7 @@
         "Al editar una fila existente el recorrido es el mismo: Tab acumula valores en el borrador y Enter los envia juntos en un unico UPDATE anclado a la primary key de esa fila",
         "Enter confirma la fila entera desde cualquier columna; Esc descarta el borrador completo sin escribir nada, en alta y en edicion",
         "Tab en la ultima columna no hace nada ni envuelve a la primera: no hay siguiente fila a la que ir",
-        "Las celdas no editables (columna binaria, vista) se saltan en el recorrido en lugar de atrapar al usuario en un input que no puede aceptar lo que escribe",
+        "Las celdas no editables (columna binaria, vista) se saltan en el recorrido en lugar de atrapar al usuario en un input que no puede aceptar lo que escribe. Alcance de este criterio: la fila almacenada, donde la binariedad la reporta el valor de la celda. El alta queda fuera a proposito (decision pm 2026-10-02): el frontend no conoce columnas binarias, solo celdas, y proyectar `binary` desde SchemaColumn es un cambio de contrato en Rust con su ADR. Va a KES-28, donde ya vive el mismo problema por el lado del valor.",
         "El borrador sobrevive a una recarga de pagina, un cambio de orden, un cambio de filtro y un cambio de filas por pagina; solo se descarta cuando cambia la tabla o la conexion, y en ese caso el usuario recibe un aviso explicito",
         "La fila pendiente permanece montada mientras se rellena: desplazarse por el grid no puede desmontar su input ni dejar las pulsaciones sin destino",
         "Un borrador de edicion sigue anclado a la fila que se edito aunque la recarga la haya movido de pagina, y nunca puede aplicarse a otra fila",
@@ -515,7 +515,7 @@
     {
       "id": "KES-27",
       "nombre": "Navegacion por teclado del grid: una sola parada y flechas",
-      "descripcion": "El grid se declara role='grid' y KES-6 le puso tabindex='0' a cada celda editable, de modo que una pagina de 500 filas expone del orden de 400 paradas de tabulacion. El patron ARIA de grid promete una sola parada y navegacion con flechas, de modo que hoy el marcado miente sobre su propio contrato. Decision del jefe 2026-10-01: una sola parada y flechas (roving tabindex). Esto no es solo adorno de accesibilidad: es lo que hace que dozens de teclas para recorrer una tabla deja de ser un fastidio. Depende de KES-5 (grid virtualizado) y de KES-6 (celdas editables).",
+      "descripcion": "El grid se declara role='grid' y KES-6 le puso tabindex='0' a cada celda editable, de modo que una pagina de 500 filas expone del orden de 400 paradas de tabulacion. El patron ARIA de grid promete una sola parada y navegacion con flechas, de modo que hoy el marcado miente sobre su propio contrato. Decision del jefe 2026-10-01: una sola parada y flechas (roving tabindex). Esto no es solo adorno de accesibilidad: es lo que hace que dozens de teclas para recorrer una tabla deja de ser un fastidio. Depende de KES-5 (grid virtualizado) y de KES-6 (celdas editables).\n\nAnadido pm 2026-10-02: aqui cae la pregunta que dejo abierta KES-26 — con un borrador de fila pendiente el usuario puede escribir en una fila que ha salido de la ventana. La navegacion por teclado obliga a decidir la visibilidad (al mover el foco hay que bring it into view, o negarlo explicitamente), asi que la respuesta se decide aqui y no alli.",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
@@ -537,7 +537,7 @@
     {
       "id": "KES-28",
       "nombre": "Escribir NULL, columnas que el grid no expresa y escrituras que no cambian nada",
-      "descripcion": "Tres huecos que las rondas de revision y QA de KES-6 dejaron escritos y que no se arreglaron ahi. (a) No hay forma de escribir NULL: una celda vacia significa 'no tocar', y el cable ya lleva null en los dos lenguajes, asi que el hueco es de frontend. (b) Columnas que el grid no representa: una clave binaria hace la fila innombrable, una columna binaria no es editable, y sobre MySQL un VARBINARY con UTF-8 valido es indistinguible de un VARCHAR, de modo que se presenta como texto editable y una escritura guardaria texto dentro; POINT, ENUM, SET y JSON caen en el mismo holes por el mismo motivo. (c) Una escritura que no cambia el valor no debe llegar al motor: hoy la supresion es textual y solo en el cliente, y falla cuando la forma almacenada difiere de la reportada. Depende de KES-6.",
+      "descripcion": "Tres huecos que las rondas de revision y QA de KES-6 dejaron escritos y que no se arreglaron ahi. (a) No hay forma de escribir NULL: una celda vacia significa 'no tocar', y el cable ya lleva null en los dos lenguajes, asi que el hueco es de frontend. (b) Columnas que el grid no representa: una clave binaria hace la fila innombrable, una columna binaria no es editable, y sobre MySQL un VARBINARY con UTF-8 valido es indistinguible de un VARCHAR, de modo que se presenta como texto editable y una escritura guardaria texto dentro; POINT, ENUM, SET y JSON caen en el mismo holes por el mismo motivo. (c) Una escritura que no cambia el valor no debe llegar al motor: hoy la supresion es textual y solo en el cliente, y falla cuando la forma almacenada difiere de la reportada. Depende de KES-6.\n\nAnadido pm 2026-10-02: este ticket recibe tambien la proyeccion `binary` desde SchemaColumn (aprovechando base_type_name de write.rs) mas su ADR, porque sin ella el recorrido Tab de una fila nueva entra en columnas binarias y escribe texto en silencio donde el resto del grid se niega a escribir. Es el mismo problema que ya traia este ticket visto desde el valor, visto ahora desde la columna.",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -606,6 +606,27 @@
         "Ningun fichero generado por el arnes aparece en git status tras correr la suite",
         "Queda escrito donde documentar el patron de prueba de componente (AGENTS.md lo edita meta, no este ticket)",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-32",
+      "nombre": "Regla de comentarios: cero comentarios en el cuerpo del codigo",
+      "descripcion": "Cambio de convencion del harness aprobado por el jefe el 2026-10-02, replacing la seccion 'Code style — comments' de AGENTS.md. La regla que se aplica: no se escribe ningun comentario dentro del cuerpo de una funcion ni a mitad del codigo — ni para explicar una linea, ni para narrar un cambio, ni para marcar una seccion. Si el codigo no se entiende, se renombra, se extrae, se parte o se borra: un comentario sobre codigo confuso esconde el problema en vez de resolverlo. Unico comentario en linea admitido: un TODO de trabajo realmente pendiente y aun sin ticket, que nombre el ticket al que pertenece. No es una purga: siguen fuera de la prohibicion los ADR de docs/, los //! de modulo, los /// de contratos publicos, el bloque de comentario al inicio de un fichero y las notas de seguridad. La razon que sostiene la regla es ruido y mantenimiento; el incidente de KES-19 (un comentario CSS colocado entre </script> y el markup, que se pinto como texto en la UI) queda como nota al pie, porque era un comentario en el sitio equivocado —un fallo de entrega— y no evidencia de que los comentarios sean caros. Sin barrido: la regla es no anadir mas y quitar lo que se toque.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "AGENTS.md sustituye la seccion 'Code style — comments' por la regla de cero comentarios en el cuerpo del codigo, con el TODO que nombra su ticket como unico comentario en linea admitido",
+        "La documentacion queda explicitamente fuera de la prohibicion: ADR en docs/, //! de modulo, /// de contratos publicos, bloque de comentario al inicio de fichero y notas de seguridad",
+        "La razon que sostiene la regla es ruido y mantenimiento; KES-19 queda como nota al pie y no como argumento",
+        "Los numeros citados se miden antes de escribirse, no se heredan: 50 lineas KES-N en 17 ficheros, 8 reglas // ---- en python.rs y config.rs, y 199 lineas // planas solo en src-tauri/src",
+        ".opencode/agents/desarrollador.md invierte sus tres vinetas de comentarios, que hoy licencian un comentario de porque",
+        ".opencode/agents/reviewer.md invierte la instruccion de no marcar la eliminacion de ///, //! ni ADR, y si marca como hallazgo un comentario en linea que no sea TODO",
+        "El cambio queda registrado en .opencode/CHANGELOG.md con fecha, que y por que",
+        "Sin barrido de comentarios en el repositorio: la regla es no anadir mas y quitar los que se toquen",
+        "El comentario de src/lib/components/DataGrid.svelte que explicaba la carrera entre una lectura en segundo plano y una escritura en vuelo se traslada a la cabecera del fichero, no se deja en el cuerpo de la funcion"
       ]
     }
   ]
