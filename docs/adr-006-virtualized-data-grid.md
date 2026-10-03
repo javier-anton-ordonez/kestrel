@@ -271,12 +271,13 @@ their page-split assertions.
 `KESTREL_TEST_MYSQL_URL` is configured: a case-insensitive column, a PAD SPACE
 case, a view whose column is an unaliased expression, and one single-column view
 per odd name (space, reserved word, `id + 0`, unicode, embedded backtick and an
-injection-shaped name), each asserting a reproducible two-page split; it reports
-SKIP and passes without a live server. Verified against MySQL 8.4.11 and MariaDB
-11.4.13; on each engine the whole live suite (`connector_mysql_live`,
-`schema_mysql_live`, `data_grid_mysql_live`, `data_grid_mysql_ordering_facts`)
-passes 10/10. The containers and the exact DSN are in
-[ADR-002](./adr-002-connectors.md) §4.
+injection-shaped name), each asserting a reproducible two-page split. Those tests
+carry `#[ignore]`: a plain `cargo test` reports them as ignored rather than
+passing them against no server. Verified 2026-10-03 against MySQL 8.4.11 and
+MariaDB 11.4.13; on each engine the whole live suite (`connector_mysql_live`,
+`schema_mysql_live`, `data_grid_mysql_live`, `data_grid_mysql_ordering_facts`,
+`row_editing_mysql_live`) passes 14/14 with `-- --ignored`. The containers and
+the exact DSN are in [ADR-002](./adr-002-connectors.md) §4.
 
 `src-tauri/tests/data_grid_mysql_ordering_facts.rs` pins the engine facts the
 ORDER BY builder rests on instead of exercising the connector: the PAD SPACE
