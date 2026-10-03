@@ -115,15 +115,16 @@ SchemaIndex   { name, columns: Vec<String>, unique }
 | Motor | Entorno | Resultado |
 |---|---|---|
 | SQLite | local (`rusqlite` bundled) | **VERIFICADO** — 2 tests unit (`schema_introspection_lists_...`, `..._composite_pk_...`) + 2 tests de integración (`tests/schema_sqlite.rs`) |
-| MySQL/MariaDB | contenedor docker `mysql:8` (ya en el host) | **VERIFICADO LIVE** — `tests/schema_mysql_live.rs` con `KESTREL_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb` (mismo contenedor que KES-15) |
+| MySQL/MariaDB | contenedor docker `mysql:8` (ver [ADR-002](./adr-002-connectors.md) §4) | **VERIFICADO LIVE** — `tests/schema_mysql_live.rs`, que lleva `#[ignore]`: con `KESTREL_TEST_MYSQL_URL` apuntando al contenedor de §4 y `-- --ignored` |
 
 ```bash
 # SQLite (siempre disponible): parte del baseline.
 cargo test --test schema_sqlite
 
-# MySQL/MariaDB en marcha (misma receta que ADR-002 §4.1):
-KESTREL_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
-  cargo test --test schema_mysql_live
+# MySQL/MariaDB en marcha (contenedor y DSN exactos en ADR-002 §4). Los tests
+# live llevan #[ignore]: sin -- --ignored salen como "ignored" sin ejecutar nada.
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
+  cargo test --test schema_mysql_live -- --ignored
 ```
 
 Nota: en MySQL el nombre de una FK inline se escribe con `CONSTRAINT name FOREIGN
