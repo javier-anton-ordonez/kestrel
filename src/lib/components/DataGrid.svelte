@@ -45,6 +45,11 @@
   //   afterwards nothing would be left that could say it.
   // - Blur drops nothing. The draft is a row, not a cell, and clicking away from
   //   it is not a decision to throw it away.
+  // - A page read that lands while a write is in flight does not reset what that
+  //   write is about: the delete dialog is the only place a refusal is rendered, so
+  //   closing it under a read would leave a confirmed delete ending in silence with
+  //   its rows still there. Every write's own reload runs after it settled, so
+  //   nothing owed there is skipped.
   import { onDestroy, tick, untrack } from "svelte";
   import { deleteRows, describeInvokeError, getTablePage, insertRow, updateRow } from "../api";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -380,11 +385,6 @@
       if (destroyed || version !== requestVersion) return;
       // Commits the controls, the page and the clamped page number together.
       view = requestSucceeded(view, result);
-      // A read that lands mid-write must not reset what that write is about: the
-      // delete dialog is the only place a refusal is rendered, so closing it here
-      // would leave a confirmed delete ending in silence with the rows still
-      // there. Every write's own reload runs after it settled, so nothing owed
-      // here is skipped.
       if (!editing.busy) {
         editing = pageServed(editing, keyOfServed());
         clearDeleteDialog();
@@ -577,7 +577,6 @@
     if (next !== null) editing = withDraftColumn(editing, next);
   }
 
-  /** Clicking any cell of the draft row moves the editor to that column. */
   function draftColumnFocused(columnIndex: number) {
     if (editing.busy || editing.draft === null || !isDraftColumnEditable(editing, table, columnIndex)) {
       return;
@@ -695,7 +694,7 @@
 
   /** A DELETE has no undo, so it is confirmed with the exact row count. */
   function askDelete() {
-    if (editing.busy || !askDeleteAllowed(editing.selected.length)) return;
+    if (editing.busy || !writable || !askDeleteAllowed(editing.selected.length)) return;
     clearDeleteDialog();
     confirmingDelete = true;
   }

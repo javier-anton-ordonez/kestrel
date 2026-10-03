@@ -372,7 +372,6 @@ export function startNewRow(
   });
 }
 
-/** Drop the draft, discarding what was typed into it. */
 export function cancelDraft(state: RowEditingState): RowEditingState {
   return { ...state, draft: null };
 }
@@ -396,7 +395,6 @@ export function withDraftText(
   return { ...state, draft: { ...draft, values } };
 }
 
-/** Put the editor on another column of the same draft row. */
 export function withDraftColumn(state: RowEditingState, columnIndex: number): RowEditingState {
   const draft = state.draft;
   if (draft === null) return state;
