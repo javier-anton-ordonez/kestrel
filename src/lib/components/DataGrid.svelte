@@ -77,6 +77,7 @@
     askDeleteAllowed,
     buildDeleteRequest,
     canEditCell,
+    canOpenStoredDraft,
     canSelectAll,
     cancelDraft,
     cellText as editCellText,
@@ -98,10 +99,11 @@
     nextDraftColumn,
     openDraft,
     pageServed,
+    rowTakesEdits,
     startNewRow,
     toggleRow,
     toggleSelectAll,
-    unnamedRowMessage,
+    unnamedSelectedRowMessage,
     withDraftColumn,
     withDraftText,
     writeFailed,
@@ -249,6 +251,7 @@
       cells: TableCell[];
       rowIndex: number;
       rowNumber: number;
+      editable: boolean;
     }[] = [];
     for (let rowIndex = bodyPlan.first; rowIndex < bodyPlan.last; rowIndex += 1) {
       if (rowIndex === bodyPlan.draft) continue;
@@ -257,6 +260,7 @@
         cells: rows[rowIndex],
         rowIndex,
         rowNumber: (page?.offset ?? 0) + rowIndex + 1,
+        editable: rowTakesEdits(table, rows[rowIndex]),
       });
     }
     return mounted;
@@ -524,7 +528,7 @@
   function openEditor(rowIndex: number, columnIndex: number) {
     if (editing.busy || !writable) return;
     const cells = rows[rowIndex];
-    if (cells === undefined || !canEditCell(table, cells, columnIndex)) return;
+    if (cells === undefined || !canOpenStoredDraft(table, cells, columnIndex)) return;
     if (editing.draft?.kind === "stored" && draftIsAt(editing, table, cells)) {
       draftColumnFocused(columnIndex);
       return;
@@ -720,7 +724,7 @@
       // The dialog stays open on purpose: it is the only place deleteError is
       // rendered, so closing it here would throw the reason away. Confirming
       // again would build the same absent request, so the button goes instead.
-      deleteError = unnamedRowMessage("delete");
+      deleteError = unnamedSelectedRowMessage();
       deleteRequestRefused = true;
       return;
     }
@@ -961,7 +965,7 @@
                   class="data-cell"
                   class:data-cell--null={cellIsNull(row.cells[columnIndex])}
                   class:data-cell--nonfinite={cellIsNonFinite(row.cells[columnIndex])}
-                  class:data-cell--editable={writable && canEditCell(table, row.cells, columnIndex)}
+                  class:data-cell--editable={row.editable && canEditCell(table, row.cells, columnIndex)}
                   role="gridcell"
                   title={cellText(row.cells[columnIndex])}
                   tabindex={writable ? 0 : undefined}

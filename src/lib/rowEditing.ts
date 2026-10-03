@@ -39,7 +39,9 @@
 //   captured from the row's own cells when the draft opens, and `draftIsAt` then
 //   recognises that same row by comparing anchors rather than by index — so a
 //   reload that moves the row moves where it is *shown*, never where it is
-//   *written*.
+//   *written*. A row the anchor cannot name opens no editor at all: there would be
+//   no write to send, and an editor that refuses everything typed into it is a
+//   trap. The rule that skips a column the write cannot take reaches the row too.
 // - **A view is read-only**. `isWritable` is false for a view, and the backend
 //   refuses the same writes, so hiding the controls is a convenience and not the
 //   guarantee.
@@ -76,9 +78,8 @@ export type DraftKind = "new" | "stored";
 /** Which way the walk goes: Tab, or Shift+Tab. */
 export type DraftStep = "next" | "previous";
 
-/** One row being filled in, with a single editor that walks its columns. */
-export interface RowDraft {
-  kind: DraftKind;
+/** What a row being filled in holds, whether it exists yet or not. */
+interface DraftFill {
   /** What the user typed, by column name. */
   values: DraftValues;
   /** The cells the row held when the draft opened, by column name. */
@@ -91,12 +92,29 @@ export interface RowDraft {
    * another table's columns are not its columns, which is what `key` decides.
    */
   key: string;
-  /**
-   * The values that name the stored row, captured when the draft opened. `null` for
-   * a row that does not exist yet, and for a row that cannot be named at all (a
-   * binary cell in its key, which the backend would refuse as an anchor).
-   */
-  anchor: EditValues | null;
+}
+
+/**
+ * One row being filled in, with a single editor that walks its columns. The two
+ * kinds differ in what a write can be anchored to, so they are two types and not one
+ * field: a stored draft always names the row it was opened on, because
+ * `openDraft` refuses a row whose key holds something the grid cannot send — there
+ * would be no write to make, and an editor there would only collect typing that
+ * cannot be stored.
+ */
+export type RowDraft = NewRowDraft | StoredRowDraft;
+
+/** A row that does not exist yet: nothing to anchor to, and nothing to write back. */
+export interface NewRowDraft extends DraftFill {
+  kind: "new";
+  anchor: null;
+}
+
+/** A row that existed when the draft opened: the write names it by these values. */
+export interface StoredRowDraft extends DraftFill {
+  kind: "stored";
+  /** The values that named the row, captured from its own cells as it opened. */
+  anchor: EditValues;
 }
 
 /** What the grid is doing with the row it is editing. */
@@ -257,36 +275,76 @@ export function canEditCell(
 }
 
 /**
+ * Whether a row can be edited at all: a table that can be written, and a row a write
+ * could name. A binary cell in its key leaves it with no anchor, so no UPDATE could
+ * ever address it — an editor there could only collect typing that no write is able
+ * to store.
+ */
+export function rowTakesEdits(
+  object: Pick<SchemaObject, "kind" | "columns" | "primaryKey">,
+  cells: TableCell[],
+): boolean {
+  return isWritable(object) && anchorFor(object, cells) !== null;
+}
+
+/**
+ * Whether the editor may open on this cell of a row that already exists: the row has
+ * to take edits at all, and this cell has to take what is typed into it.
+ */
+export function canOpenStoredDraft(
+  object: Pick<SchemaObject, "kind" | "columns" | "primaryKey">,
+  cells: TableCell[],
+  columnIndex: number,
+): boolean {
+  return rowTakesEdits(object, cells) && isEditableCell(cells[columnIndex]);
+}
+
+/**
  * Open a draft on one row, with its editor on `columnIndex`.
  *
  * The row's cells are copied into the draft as its originals, and its anchor is
  * captured from them, so from here on the draft describes that row and no page
  * read can change where the write goes.
  *
- * A view, a target that names no column, and a stored row's binary cell open
- * nothing: an editor on a cell the write would refuse is worse than no editor.
+ * A view, a target that names no column, a stored row's binary cell and a stored row
+ * with no name to be anchored to open nothing: an editor on a cell the write would
+ * refuse is worse than no editor, and a row that cannot be named has no write at all.
  */
 export function openDraft(state: RowEditingState, target: DraftTarget): RowEditingState {
   const { object, cells, columnIndex } = target;
   if (!isWritable(object)) return state;
   if (object.columns[columnIndex] === undefined) return state;
-  if (target.kind === "stored" && !canEditCell(object, cells, columnIndex)) return state;
   const originals: DraftOriginals = {};
   object.columns.forEach((column, index) => {
     const cell = cells[index];
     if (cell !== undefined) originals[column.name] = cell;
   });
+  const draft = target.kind === "new" ? newRowDraft(target, originals) : storedRowDraft(target, originals);
+  return draft === null ? state : { ...state, error: null, draft };
+}
+
+function newRowDraft(target: DraftTarget, originals: DraftOriginals): NewRowDraft {
   return {
-    ...state,
-    error: null,
-    draft: {
-      kind: target.kind,
-      values: {},
-      originals,
-      columnIndex,
-      key: target.key,
-      anchor: target.kind === "new" ? null : anchorFor(object, cells),
-    },
+    kind: "new",
+    values: {},
+    originals,
+    columnIndex: target.columnIndex,
+    key: target.key,
+    anchor: null,
+  };
+}
+
+function storedRowDraft(target: DraftTarget, originals: DraftOriginals): StoredRowDraft | null {
+  const { object, cells, columnIndex } = target;
+  const anchor = anchorFor(object, cells);
+  if (anchor === null || !isEditableCell(cells[columnIndex])) return null;
+  return {
+    kind: "stored",
+    values: {},
+    originals,
+    columnIndex,
+    key: target.key,
+    anchor,
   };
 }
 
@@ -430,10 +488,10 @@ export function draftOriginalCell(
 }
 
 /**
- * Whether the draft is about this row of the page: the same row by its key, or —
- * for a row the grid has no key to call it by — by everything it holds. It is what
- * lets a draft recognise its row after a reload moved it, and what keeps a write
- * from being aimed at whatever happens to sit at that index.
+ * Whether the draft is about this row of the page: the same row by the values that
+ * named it when the draft opened. It is what lets a draft recognise its row after a
+ * reload moved it, and what keeps a write from being aimed at whatever happens to
+ * sit at that index.
  */
 export function draftIsAt(
   state: RowEditingState,
@@ -442,32 +500,8 @@ export function draftIsAt(
 ): boolean {
   const draft = state.draft;
   if (draft === null || draft.kind !== "stored" || cells === undefined) return false;
-  if (draft.anchor === null) return sameRow(object, draft.originals, cells);
   const anchor = anchorFor(object, cells);
   return anchor !== null && sameValues(anchor, draft.anchor);
-}
-
-/**
- * Whether a row holds exactly what the draft opened on — the only identity left to
- * a row that cannot be named (a binary cell in its key).
- *
- * It answers where the editor is drawn and nothing else: such a row's write is
- * refused for want of an anchor, so being recognised wrongly writes to nothing.
- * Two rows holding the same values are indistinguishable here, and being
- * indistinguishable costs nothing — they show the same text and neither is
- * writable.
- */
-function sameRow(
-  object: Pick<SchemaObject, "columns">,
-  originals: DraftOriginals,
-  cells: TableCell[],
-): boolean {
-  return object.columns.every((column, index) => {
-    const original = originals[column.name];
-    const cell = cells[index];
-    if (original === undefined || cell === undefined) return original === cell;
-    return sameValue(original, cell);
-  });
 }
 
 /**
@@ -545,16 +579,16 @@ export function buildInsertRequest(
 
 /**
  * The update request for the draft: every changed column in one write, anchored to
- * the values that named the row when the draft opened. `null` when there is nothing
- * to send, or when the row cannot be named at all — a binary cell in its key, which
- * `unnamedRowMessage("update")` tells the user about.
+ * the values that named the row when the draft opened. `null` only when there is
+ * nothing to send — a stored draft always has the anchor its write is named by, or
+ * it is not a draft (see `openDraft`).
  */
 export function buildUpdateRequest(
   state: RowEditingState,
   object: Pick<SchemaObject, "name" | "columns">,
 ): { table: string; values: EditValues; anchor: EditValues } | null {
   const draft = state.draft;
-  if (draft === null || draft.kind !== "stored" || draft.anchor === null) return null;
+  if (draft === null || draft.kind !== "stored") return null;
   const values = draftValues(state, object);
   if (values === null) return null;
   return { table: object.name, values, anchor: draft.anchor };
@@ -573,9 +607,13 @@ export type DraftConfirmation =
  * What Enter does from any column of the draft: the whole row, as one write.
  *
  * A draft with nothing to send closes instead — the user asked to be done with it
- * and there is no row to write. A draft that *would* send something it cannot name
- * is refused with a reason instead, because closing silently over a row the user
- * filled in would leave them believing it was stored.
+ * and there is no row to write.
+ *
+ * Text in a column the table no longer has is refused first, and refused whole: a
+ * partial write would store the columns it can and drop the rest without saying so,
+ * and a silent close would do the same with all of them. A stored draft has nothing
+ * else it could fail on — it cannot exist without the anchor its write is named by,
+ * which is why there is no refusal left for a row that cannot be named.
  */
 export function confirmDraft(
   state: RowEditingState,
@@ -583,15 +621,39 @@ export function confirmDraft(
 ): DraftConfirmation | null {
   const draft = state.draft;
   if (draft === null) return null;
+  const gone = unsendableColumns(state, object);
+  if (gone.length > 0) {
+    return {
+      end: "refused",
+      message: droppedColumnMessage(draft.kind === "new" ? "insert" : "update", gone),
+    };
+  }
   if (draft.kind === "new") {
     const request = buildInsertRequest(state, object);
     return request === null ? { end: "closed" } : { write: "insert", request };
   }
   const request = buildUpdateRequest(state, object);
-  if (request !== null) return { write: "update", request };
-  return hasPendingChange(state, object)
-    ? { end: "refused", message: unnamedRowMessage("update") }
-    : { end: "closed" };
+  return request === null ? { end: "closed" } : { write: "update", request };
+}
+
+/**
+ * The columns a draft holds text for that the table does not have — a schema change
+ * while the draft was open. What is typed there has no name to be written under.
+ */
+export function unsendableColumns(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns">,
+): string[] {
+  const draft = state.draft;
+  if (draft === null) return [];
+  return Object.keys(draft.values).filter(
+    (name) => !object.columns.some((column) => column.name === name),
+  );
+}
+
+function droppedColumnMessage(action: "insert" | "update", columns: string[]): string {
+  const outcome = action === "insert" ? "Nothing was inserted" : "Nothing was saved";
+  return `${outcome}: the table no longer has ${columns.join(", ")}. What is typed is still here.`;
 }
 
 /**
@@ -686,8 +748,7 @@ export function writeSucceeded(
 
 function deletedRowMatches(draft: RowDraft | null, deleted: EditValues[]): boolean {
   if (draft === null || draft.kind !== "stored") return false;
-  const anchor = draft.anchor;
-  return anchor !== null && deleted.some((row) => sameValues(row, anchor));
+  return deleted.some((row) => sameValues(row, draft.anchor));
 }
 
 /**
@@ -764,20 +825,17 @@ export function buildDeleteRequest(
 }
 
 /**
- * What a write that could not even be built has to say.
+ * What a delete that could not even be built has to say.
  *
  * Nothing was sent and nothing changed, so the message says both: a confirmed
- * delete that ends in silence, or a draft that vanishes, leaves the user
- * deciding whether their rows are gone. The cause is a row the anchor cannot
- * name — a binary column the grid only reports the length of. The delete path
- * can also be refused because the loaded page no longer holds a ticked row, but
- * the update path is anchored to the row its draft was opened on, so its only
- * other cause is a column the table no longer has.
+ * delete that ends in silence leaves the user deciding whether their rows are gone.
+ * The cause is a ticked row that cannot be named — a binary column the grid only
+ * reports the length of — or one the loaded page no longer holds. A delete is
+ * page-relative, so both are live; an update is anchored to the row its draft was
+ * opened on and its refusals are reported elsewhere.
  */
-export function unnamedRowMessage(action: "delete" | "update"): string {
-  return action === "delete"
-    ? "Nothing was deleted. A selected row cannot be named: binary column, or no longer on this page."
-    : "Nothing was saved. The row cannot be named: it holds a binary cell in its key.";
+export function unnamedSelectedRowMessage(): string {
+  return "Nothing was deleted. A selected row cannot be named: binary column, or no longer on this page.";
 }
 
 /**

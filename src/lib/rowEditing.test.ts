@@ -10,6 +10,7 @@ import {
   buildInsertRequest,
   buildUpdateRequest,
   canEditCell,
+  canOpenStoredDraft,
   canSelectAll,
   cancelDraft,
   cellEditValue,
@@ -36,11 +37,13 @@ import {
   nextDraftColumn,
   openDraft,
   pageServed,
+  rowTakesEdits,
   sameValues,
   startNewRow,
   toggleRow,
   toggleSelectAll,
-  unnamedRowMessage,
+  unsendableColumns,
+  unnamedSelectedRowMessage,
   walkableColumnIndexes,
   withDraftColumn,
   withDraftText,
@@ -444,16 +447,47 @@ test("Enter sends the whole row from wherever the editor is, or says why it cann
     "nothing to send closes the editor",
   );
   assert.deepEqual(confirmDraft(startNewRowFor(), TABLE), { end: "closed" });
-  const keyless = withDraftText(storedDraft(0, 0, KEYLESS, [ADA[1], ASSET[2]]), KEYLESS, "measured");
-  const refused = confirmDraft(keyless, KEYLESS);
+
+  const dropped = withDraftText(storedDraft(1), TABLE, "Alan");
+  const withoutName = { ...TABLE, columns: [TABLE.columns[0]] };
+  const lost = confirmDraft(dropped, withoutName);
   assert.equal(
-    refused !== null && "end" in refused && refused.end,
+    lost !== null && "end" in lost && lost.end,
     "refused",
-    "something to send that cannot be named is refused out loud, not closed over",
+    "a column the table no longer has is refused out loud, not written around",
   );
   assert.match(
-    refused !== null && "end" in refused && refused.end === "refused" ? refused.message : "",
-    /Nothing was saved\./,
+    lost !== null && "end" in lost && lost.end === "refused" ? lost.message : "",
+    /no longer has name/,
+  );
+  assert.match(
+    lost !== null && "end" in lost && lost.end === "refused" ? lost.message : "",
+    /still here/,
+    "and what is typed is kept, because nothing was sent",
+  );
+  assert.deepEqual(
+    unsendableColumns(dropped, withoutName),
+    ["name"],
+    "the dropped column is the only one that cannot be sent",
+  );
+  assert.deepEqual(unsendableColumns(dropped, TABLE), []);
+  const newRowRefused = confirmDraft(
+    withDraftText(tabTo(startNewRowFor(), TABLE), TABLE, "Alan"),
+    withoutName,
+  );
+  assert.equal(
+    newRowRefused !== null && "write" in newRowRefused,
+    false,
+    "a new row is refused the same way rather than inserting the columns it still has",
+  );
+  assert.match(
+    newRowRefused !== null &&
+      "end" in newRowRefused &&
+      newRowRefused.end === "refused"
+      ? newRowRefused.message
+      : "",
+    /Nothing was inserted/,
+    "and it says nothing was inserted, because an insert is what was refused",
   );
 });
 
@@ -519,32 +553,34 @@ test("the draft row shows the typed text, and the row's own text elsewhere", () 
   );
 });
 
-test("a row the grid cannot name is still recognised by what it holds", () => {
-  const unnameable = storedDraft(0, 0, KEYLESS, [ADA[1], ASSET[2]]);
-  assert.equal(unnameable.draft?.anchor, null, "a binary cell in its key leaves it unnameable");
+test("a row the write could never name opens no editor at all", () => {
+  const empty = createRowEditingState();
+  const unnameable = { kind: "stored" as const, key: KEY, object: KEYLESS, cells: [ADA[1], ASSET[2]], columnIndex: 0 };
   assert.equal(
-    draftIsAt(unnameable, KEYLESS, [ADA[1], ASSET[2]]),
-    true,
-    "everything it holds is the identity left to it",
+    openDraft(empty, unnameable).draft,
+    null,
+    "a binary cell in its key leaves the row with no anchor, so no UPDATE could address it",
   );
   assert.equal(
-    draftIsAt(unnameable, KEYLESS, [ADA[2], ASSET[2]]),
+    rowTakesEdits(KEYLESS, [ADA[1], ASSET[2]]),
     false,
-    "another row is not the row it was opened on",
+    "and such a row does not take edits",
   );
+  assert.equal(rowTakesEdits(KEYLESS, [ADA[1], ADA[2]]), true, "a nameable row does");
+  assert.equal(rowTakesEdits(VIEW, ROWS[0]), false, "nor does a view's");
   assert.equal(
-    draftIsAt(withDraftText(unnameable, KEYLESS, "renamed"), KEYLESS, [ADA[1], ASSET[2]]),
-    true,
-    "what has been typed does not change which row it is about",
+    canOpenStoredDraft(KEYLESS, [ADA[1], ASSET[2]], 0),
+    false,
+    "so neither its nameable column nor its binary one opens an editor",
   );
+  assert.equal(canOpenStoredDraft(KEYLESS, [ADA[1], ADA[2]], 0), true);
   assert.equal(
-    draftRowIndex(unnameable, KEYLESS, [
-      [ADA[2], ASSET[2]],
-      [ADA[1], ASSET[2]],
-    ]),
-    1,
-    "so the editor stays over the row the user clicked, not past the page",
+    canOpenStoredDraft(WITH_BLOB, ASSET, 2),
+    false,
+    "a binary cell still opens nothing on a row that does take edits",
   );
+  assert.equal(canEditCell(TABLE, ASSET, 1), true, "the cell-level rule is unchanged");
+  assert.equal(canEditCell(VIEW, ASSET, 1), false, "a view has no write to perform");
 });
 
 test("the draft row is drawn over the row it was opened on, and past the page when it is gone", () => {
@@ -765,32 +801,12 @@ test("a failed write keeps the draft and shows the engine's own words", () => {
 
 test("a write that never started does not claim the grid was busy", () => {
   const state = withDraftText(storedDraft(1), TABLE, "Ada Lovelace");
-  const notSent = writeNotSent(state, unnamedRowMessage("update"));
+  const notSent = writeNotSent(state, "Nothing was sent.");
   assert.equal(notSent.busy, false, "nothing was started, so nothing is in flight");
   assert.equal(draftText(notSent, TABLE, 1), "Ada Lovelace");
-  assert.match(notSent.error ?? "", /^Nothing was saved\./);
+  assert.equal(notSent.error, "Nothing was sent.");
   assert.equal(dismissError(notSent).error, null);
   assert.deepEqual(dismissError(notSent).draft, notSent.draft, "dismissing says nothing about the draft");
-});
-
-test("the update refusal names the cause it can actually have", () => {
-  const message = unnamedRowMessage("update");
-  assert.match(message, /^Nothing was saved\./, "the outcome is named, not left to be guessed");
-  assert.doesNotMatch(message, /no longer on this page/, "the draft is anchored, not page-relative");
-
-  const keyless = withDraftText(
-    storedDraft(0, 0, KEYLESS, [ADA[1], ASSET[2]]),
-    KEYLESS,
-    "measured",
-  );
-  assert.equal(keyless.draft?.anchor, null, "a binary cell in its key leaves the row unnameable");
-  assert.equal(
-    hasPendingChange(keyless, KEYLESS),
-    true,
-    "the editor still opens, since the column being typed is writable",
-  );
-  assert.equal(buildUpdateRequest(keyless, KEYLESS), null);
-  assert.match(writeNotSent(keyless, message).error ?? "", /binary cell in its key/);
 });
 
 test("the delete request names every ticked row and stops if one cannot be named", () => {
@@ -820,6 +836,13 @@ test("the delete request names every ticked row and stops if one cannot be named
   );
 });
 
+test("the delete refusal names the causes it can actually have", () => {
+  const message = unnamedSelectedRowMessage();
+  assert.match(message, /^Nothing was deleted\./, "the outcome is named, not left to be guessed");
+  assert.match(message, /binary column/, "a row a write cannot name is one cause");
+  assert.match(message, /no longer on this page/, "and a delete is page-relative, so the other one is live");
+});
+
 test("the delete confirmation states how many rows are named", () => {
   assert.deepEqual(deleteConfirmation(1), {
     title: "Delete rows",
@@ -835,7 +858,7 @@ test("the delete confirmation states how many rows are named", () => {
     "nothing named is nothing to confirm, so the dialog is not opened at all",
   );
   assert.equal(askDeleteAllowed(1), true);
-  assert.match(unnamedRowMessage("delete"), /^Nothing was deleted\./);
+  assert.match(unnamedSelectedRowMessage(), /^Nothing was deleted\./);
 });
 
 test("selection is a sorted set of row indices the header can describe", () => {
