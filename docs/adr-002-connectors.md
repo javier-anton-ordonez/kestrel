@@ -122,6 +122,11 @@ docker run -d --name kestrel-mariadb-test \
   -e MARIADB_ROOT_PASSWORD=kestrel -e MARIADB_DATABASE=kestrel_test \
   -e MARIADB_USER=kestrel -e MARIADB_PASSWORD=kestrel \
   -p 3308:3306 mariadb:11.4
+
+# `docker run -d` vuelve antes de que el servidor acepte conexiones (10-20 s en
+# mysql:8): sin esta espera los tests live fallan con "connection refused".
+docker logs kestrel-mysql-test 2>&1 | grep -m1 "ready for connections"
+docker logs kestrel-mariadb-test 2>&1 | grep -m1 "ready for connections"
 ```
 
 **Variable de entorno.** Las cinco suites live (`connector_mysql_live`,
