@@ -100,8 +100,8 @@ fn expected_schema() -> String {
         .unwrap_or_default()
 }
 
-/// KES-4 acceptance #1/#2/#4 (MySQL side): the tree lists table + view with
-/// columns (name/type/nullable), PK, FK and index, all via `information_schema`.
+/// The tree lists table + view with columns (name/type/nullable), PK, FK and
+/// index, all via `information_schema`.
 #[test]
 #[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_schema_tree_reports_columns_pk_fk_and_indexes() {

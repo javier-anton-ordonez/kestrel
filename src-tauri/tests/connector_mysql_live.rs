@@ -99,8 +99,8 @@ fn prepare_table(connector: &mut dyn kestrel_lib::db::Connector, table: &str) {
         .expect("create");
 }
 
-/// KES-15 acceptance #1: an ERR packet in ANY later statement of a batch must
-/// propagate as `ConnectorError::MySql` — never a silent `Ok`.
+/// An ERR packet in ANY later statement of a batch must propagate as
+/// `ConnectorError::MySql` — never a silent `Ok`.
 #[test]
 #[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn later_statement_error_propagates_as_connector_error() {
@@ -143,8 +143,8 @@ fn later_statement_error_propagates_as_connector_error() {
     }
 }
 
-/// KES-15 acceptance #2: `affected_rows` reflects the DMLs BEFORE a later set —
-/// a subsequent error or result set must not zero it.
+/// `affected_rows` reflects the DMLs BEFORE a later set — a subsequent error or
+/// result set must not zero it.
 #[test]
 #[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn dml_affected_rows_survives_later_result_set() {
