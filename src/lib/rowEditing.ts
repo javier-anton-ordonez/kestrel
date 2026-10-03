@@ -752,6 +752,36 @@ function deletedRowMatches(draft: RowDraft | null, deleted: EditValues[]): boole
 }
 
 /**
+ * A write the engine accepted and that stored nothing.
+ *
+ * Every engine reports how many rows a write touched and none of them fails on zero,
+ * so an anchor whose row another client deleted comes back as a success with no row
+ * behind it. Closing the editor over that would tell the user their typing is
+ * stored when it is not, and a row draft outlives arbitrarily many reloads, so the
+ * window between opening it and sending it is minutes long rather than one
+ * interaction.
+ *
+ * Nothing was stored, so the draft stays — the typing is still what the user wants —
+ * and the selection goes with the page, which is about to be re-read. The message is
+ * what the count is: a fact about rows, not an engine fault. An UPDATE that reports
+ * no row can mean the row is gone *or* that the engine stored what it already held —
+ * MySQL counts rows it changed, not rows it matched — so both are named rather than
+ * guessing one.
+ */
+export function writeSavedNothing(
+  state: RowEditingState,
+  wrote: "insert" | "update" | "delete",
+): RowEditingState {
+  const error =
+    wrote === "insert"
+      ? "Nothing was inserted: the engine stored no row."
+      : wrote === "update"
+        ? "Nothing was saved: the engine changed no row. That row is gone, or it already held the value."
+        : "Nothing was deleted: those rows were already gone.";
+  return { ...writeSettled(state), selected: [], error };
+}
+
+/**
  * Whether the delete confirmation may be opened. A confirmation promises a row
  * count, so a dialog with nothing named would ask "Delete 0 rows?" and its confirm
  * button would do nothing at all.

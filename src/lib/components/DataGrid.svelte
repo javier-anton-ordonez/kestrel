@@ -108,6 +108,7 @@
     withDraftText,
     writeFailed,
     writeNotSent,
+    writeSavedNothing,
     writeSettled,
     writeStarted,
     writeSucceeded,
@@ -653,12 +654,12 @@
   async function runInsert(request: InsertRowRequest) {
     editing = writeStarted(editing);
     try {
-      await insertRow(connection, request);
+      const affected = await insertRow(connection, request);
       if (destroyed) return;
       // Pessimistic: the engine may have filled a default, fired a trigger or
       // cascaded into other rows, so the page is re-read rather than patched.
-      const done = writeSucceeded(editing, "insert");
-      editing = done.state;
+      editing =
+        affected === 0 ? writeSavedNothing(editing, "insert") : writeSucceeded(editing, "insert").state;
       await load(loadedPage);
     } catch (err) {
       if (destroyed) return;
@@ -669,10 +670,12 @@
   async function runUpdate(request: UpdateRowRequest) {
     editing = writeStarted(editing);
     try {
-      await updateRow(connection, request);
+      const affected = await updateRow(connection, request);
       if (destroyed) return;
-      const done = writeSucceeded(editing, "update");
-      editing = done.state;
+      editing =
+        affected === 0
+          ? writeSavedNothing(editing, "update")
+          : writeSucceeded(editing, "update").state;
       await load(loadedPage);
     } catch (err) {
       if (destroyed) return;
@@ -730,11 +733,13 @@
     }
     editing = writeStarted(editing);
     try {
-      await deleteRows(connection, request);
+      const affected = await deleteRows(connection, request);
       if (destroyed) return;
       clearDeleteDialog();
-      const done = writeSucceeded(editing, "delete", request.anchors);
-      editing = done.state;
+      editing =
+        affected === 0
+          ? writeSavedNothing(editing, "delete")
+          : writeSucceeded(editing, "delete", request.anchors).state;
       await load(loadedPage);
     } catch (err) {
       if (destroyed) return;

@@ -49,6 +49,7 @@ import {
   withDraftText,
   writeFailed,
   writeNotSent,
+  writeSavedNothing,
   writeSettled,
   writeStarted,
   writeSucceeded,
@@ -785,6 +786,32 @@ test("a write that lands ends the write, drops the message and reloads", () => {
   assert.equal(done.state.busy, false);
   assert.equal(done.state.error, null);
   assert.deepEqual(done.state.selected, []);
+});
+
+test("a write the engine accepted and stored nothing is not reported as one that landed", () => {
+  const edited = withDraftText(storedDraft(1, 0, TABLE, ADA), TABLE, "Ada Lovelace");
+  const started = writeStarted(edited);
+  const nothing = writeSavedNothing(started, "update");
+  assert.notEqual(nothing, writeSucceeded(started, "update").state, "a 0 count is not a write that landed");
+  assert.equal(nothing.busy, false, "the write the grid was waiting on is over either way");
+  assert.equal(nothing.draft?.kind, "stored", "and the editor keeps the typing, which was never stored");
+  assert.equal(draftText(nothing, TABLE, 1), "Ada Lovelace");
+  assert.match(nothing.error ?? "", /^Nothing was saved:/, "the outcome is named, not left to be guessed");
+  assert.match(nothing.error ?? "", /That row is gone/, "and it says what a 0 count can mean for a row");
+  assert.match(nothing.error ?? "", /already held the value/, "both of them, because MySQL counts rows changed");
+  assert.doesNotMatch(
+    nothing.error ?? "",
+    /error|failed|refused/i,
+    "the count is a fact about rows, not an engine fault, so the message must not read like one",
+  );
+
+  const newRow = writeSavedNothing(writeStarted(withDraftText(startNewRowFor(), TABLE, "3")), "insert");
+  assert.match(newRow.error ?? "", /^Nothing was inserted/);
+  assert.equal(newRow.draft?.kind, "new", "a new row nothing was stored for is still pending");
+
+  const deleted = writeSavedNothing(writeStarted(toggleRow(edited, 0)), "delete");
+  assert.match(deleted.error ?? "", /^Nothing was deleted/);
+  assert.deepEqual(deleted.selected, [], "the page is re-read, so no ticked index can outlive it");
 });
 
 test("a failed write keeps the draft and shows the engine's own words", () => {
