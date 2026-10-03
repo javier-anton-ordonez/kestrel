@@ -38,6 +38,44 @@ npm run tauri dev           # ventana Tauri en dev (vite + app)
 > El paquete Rust vive en `src-tauri/` (nombre `kestrel`), el frontend Svelte
 > en la raíz del repo (`src/`, Vite). `Cargo.toml` en la raíz es el workspace.
 
+## Tests live (MySQL / MariaDB)
+
+`cargo test` no necesita ningún servidor: las cinco suites live de MySQL llevan
+`#[ignore]`, así que la corrida normal las cuenta como *ignored* y un baseline
+verde nunca significa "la cobertura live pasó". Para ejecutarlas de verdad hay
+que pedirlo explícitamente con `-- --ignored`, y entonces **sin servidor es un
+fallo**, no un skip. Receta completa y contrastada en
+[`docs/adr-002-connectors.md`](docs/adr-002-connectors.md) §4.
+
+```sh
+# MySQL 8.4.11 en 127.0.0.1:3307
+docker run -d --name kestrel-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
+  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
+  -p 3307:3306 mysql:8
+
+# MariaDB 11.4 en 127.0.0.1:3308 (mismos 14 tests, otro motor)
+docker run -d --name kestrel-mariadb-test \
+  -e MARIADB_ROOT_PASSWORD=kestrel -e MARIADB_DATABASE=kestrel_test \
+  -e MARIADB_USER=kestrel -e MARIADB_PASSWORD=kestrel \
+  -p 3308:3306 mariadb:11.4
+
+# Las cinco suites live (14 tests) — MySQL:
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
+  cargo test --test connector_mysql_live --test schema_mysql_live \
+             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
+             --test row_editing_mysql_live -- --ignored
+
+# Las mismas contra MariaDB: cambia el puerto del DSN a 3308
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3308/kestrel_test \
+  cargo test --test connector_mysql_live --test schema_mysql_live \
+             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
+             --test row_editing_mysql_live -- --ignored
+```
+
+La salida de esa corrida (los `test result: ok. ... N passed` de cada suite) es la
+evidencia que se pega en el informe del ticket.
+
 ## Harness multiagente
 
 Copia adaptada del harness de `Emprende` **sin Linear**: el backlog vive en el repo (`backlog.json`) y los agentes son `pm`, `desarrollador`, `tester`, `reviewer`, `git-manager` y `meta`. Detalles en [`AGENTS.md`](AGENTS.md).
