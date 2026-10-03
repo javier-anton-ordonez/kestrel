@@ -158,8 +158,14 @@ las cinco suites en verde, 14 passed, exit 0 en ambos motores.
 
 `tests/connections_e2e.rs` tambien es `#[ignore]` y tambien necesita motores
 vivos, pero lleva sus DSN cableados en el propio test (3306 y Redis 6379, no la
-variable de entorno), asi que **no** lo cubre el comando de arriba; sus 6 tests
-piden MySQL *y* Redis.
+variable de entorno), asi que **no** lo cubre el comando de arriba. De sus 6
+tests, 3 exigen un motor: `e2e_mysql_live_connect_reports_version` y
+`e2e_mysql_live_through_db_layer` (MySQL), `e2e_redis_live_connect_reports_version`
+(Redis). Los otros 3 pasan sin servidor —`e2e_mysql_wrong_port_fails_with_clear_message`
+y `e2e_redis_wrong_port_fails_with_clear_message` apuntan a un puerto cerrado a
+proposito (3399/6399), y `e2e_config_store_workflow_like_ui` solo ejercita
+`ConfigStore` en un directorio temporal—, asi que hoy esa suite da
+`3 passed; 3 failed`.
 
 El example `spike_connectors` usa otras dos variables, `KESTREL_SPIKE_MYSQL_URL`
 y `KESTREL_SPIKE_REDIS_URL`; con la primera apuntando al mismo DSN de MySQL y la
