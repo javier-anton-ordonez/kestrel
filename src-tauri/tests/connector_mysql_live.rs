@@ -5,20 +5,16 @@
 //! and the `ResultSet` drop-drain swallowed the final `Some(Err)`, so
 //! `execute` returned a silent `Ok` instead of `ConnectorError::MySql`.
 //!
-//! They need a running MySQL/MariaDB server. When `KESTREL_TEST_MYSQL_URL` is
-//! unset or the server is unreachable they SKIP (early return, no failure) so
-//! the baseline stays green on machines without one — same policy as the
-//! `spike_connectors` example for the MySQL/Redis engines.
+//! They are `#[ignore]`d and opt-in — `cargo test` reports them as ignored, so a
+//! green baseline never stands for "the live coverage ran":
 //!
-//! Run locally against the dockerized MySQL 8 image (see
-//! `docs/adr-002-connectors.md` §4):
-//!
-//! ```text
-//! docker run -d --name kestrel-mysql -e MYSQL_ROOT_PASSWORD=secret \
-//!   -e MYSQL_DATABASE=mydb -p 3306:3306 mysql:8
-//! KESTREL_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
-//!   cargo test --test connector_mysql_live
+//! ```sh
+//! cargo test --test connector_mysql_live -- --ignored
 //! ```
+//!
+//! `KESTREL_TEST_MYSQL_URL` must point at a reachable MySQL/MariaDB; without one
+//! the run fails instead of skipping. Container recipe:
+//! `docs/adr-002-connectors.md` §4.
 //!
 //! Note: tests run in parallel by default; every test uses its OWN table name
 //! so concurrent `DROP TABLE`/`CREATE TABLE` cannot race across tests.
@@ -26,6 +22,12 @@
 use kestrel_lib::db::{ConnectionConfig, ConnectorError, connect};
 
 const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
+
+const START_MYSQL: &str = "\
+docker run -d --name kestrel-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
+  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
+  -p 3307:3306 mysql:8";
 
 /// Parse `mysql://user:pass@host:port/db` (same shape as the spike example).
 /// Returns `None` on malformed input.
@@ -51,24 +53,21 @@ fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     })
 }
 
-/// Build a connector from `KESTREL_TEST_MYSQL_URL`; `None` means "no live
-/// engine available" and the caller skips.
-fn live_connector() -> Option<Box<dyn kestrel_lib::db::Connector>> {
+/// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
+/// the caller explicitly asked for instead of quietly counting as a pass.
+fn live_connector() -> Box<dyn kestrel_lib::db::Connector> {
     let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
-        eprintln!("SKIPPED: {MYSQL_URL_ENV} not set (no live MySQL/MariaDB)");
-        return None;
+        panic!(
+            "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
+             Start one: {START_MYSQL}\n\
+             then re-run with -- --ignored (full recipe: docs/adr-002-connectors.md §4)"
+        );
     };
     let Some(config) = url_to_config(&url) else {
-        eprintln!("SKIPPED: cannot parse {MYSQL_URL_ENV}={url}");
-        return None;
+        panic!("cannot parse {MYSQL_URL_ENV}={url}: expected mysql://user:pass@host:port/db");
     };
-    match connect(config) {
-        Ok(connector) => Some(connector),
-        Err(err) => {
-            eprintln!("SKIPPED: MySQL/MariaDB not reachable: {err}");
-            None
-        }
-    }
+    connect(config)
+        .unwrap_or_else(|err| panic!("MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}"))
 }
 
 /// Prepare the repro table for one test (drop leftovers, create fresh).
@@ -84,10 +83,9 @@ fn prepare_table(connector: &mut dyn kestrel_lib::db::Connector, table: &str) {
 /// KES-15 acceptance #1: an ERR packet in ANY later statement of a batch must
 /// propagate as `ConnectorError::MySql` — never a silent `Ok`.
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn later_statement_error_propagates_as_connector_error() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes15_err_t";
     let missing = "kes15_err_missing";
     prepare_table(connector.as_mut(), table);
@@ -129,10 +127,9 @@ fn later_statement_error_propagates_as_connector_error() {
 /// KES-15 acceptance #2: `affected_rows` reflects the DMLs BEFORE a later set —
 /// a subsequent error or result set must not zero it.
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn dml_affected_rows_survives_later_result_set() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes15_rows_t";
     let missing = "kes15_rows_missing";
     prepare_table(connector.as_mut(), table);

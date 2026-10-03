@@ -6,8 +6,17 @@
 //!
 //! Verified live on MySQL 8.4.11 and MariaDB 11.4.13.
 //!
-//! Set `KESTREL_TEST_MYSQL_URL` to run; otherwise the test reports SKIP and
-//! passes. Only its own `kes5_facts_*` objects are created and dropped.
+//! `#[ignore]`d and opt-in — `cargo test` reports it as ignored, so a green
+//! baseline never stands for "the live coverage ran":
+//!
+//! ```sh
+//! cargo test --test data_grid_mysql_ordering_facts -- --ignored
+//! ```
+//!
+//! `KESTREL_TEST_MYSQL_URL` must point at a reachable MySQL/MariaDB; without one
+//! the run fails instead of skipping. Container recipe:
+//! `docs/adr-002-connectors.md` §4. Only its own `kes5_facts_*` objects are
+//! created and dropped.
 
 use std::collections::BTreeSet;
 
@@ -20,6 +29,12 @@ const SOURCE_VIEW: &str = "kes5_facts_v";
 const ODD_NAME: &str = "a b";
 const ROWS: u64 = 1_000;
 const HALF: u32 = 500;
+
+const START_MYSQL: &str = "\
+docker run -d --name kestrel-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
+  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
+  -p 3307:3306 mysql:8";
 
 fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     let rest = url.strip_prefix("mysql://")?;
@@ -43,22 +58,21 @@ fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     })
 }
 
-fn live_connector() -> Option<Box<dyn Connector>> {
+/// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
+/// the caller explicitly asked for instead of quietly counting as a pass.
+fn live_connector() -> Box<dyn Connector> {
     let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
-        eprintln!("SKIPPED: {MYSQL_URL_ENV} not set (no live MySQL/MariaDB)");
-        return None;
+        panic!(
+            "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
+             Start one: {START_MYSQL}\n\
+             then re-run with -- --ignored (full recipe: docs/adr-002-connectors.md §4)"
+        );
     };
     let Some(config) = url_to_config(&url) else {
-        eprintln!("SKIPPED: cannot parse {MYSQL_URL_ENV}");
-        return None;
+        panic!("cannot parse {MYSQL_URL_ENV}={url}: expected mysql://user:pass@host:port/db");
     };
-    match connect(config) {
-        Ok(connector) => Some(connector),
-        Err(err) => {
-            eprintln!("SKIPPED: MySQL/MariaDB not reachable: {err}");
-            None
-        }
-    }
+    connect(config)
+        .unwrap_or_else(|err| panic!("MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}"))
 }
 
 fn backtick(name: &str) -> String {
@@ -92,10 +106,9 @@ fn distinct_values(connector: &mut Box<dyn Connector>, sql: &str) -> BTreeSet<St
 }
 
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn engine_collation_and_duplicate_name_facts_hold() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     println!(
         "engine: {}",
         first_value(&mut connector, "SELECT VERSION() AS v")

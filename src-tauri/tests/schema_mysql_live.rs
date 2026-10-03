@@ -2,18 +2,16 @@
 //! (KES-4): the `information_schema` queries, PK/FK/index grouping and the
 //! view flag, exercised through the public `Connector::schema()` path.
 //!
-//! They need a running MySQL/MariaDB server. When `KESTREL_TEST_MYSQL_URL` is
-//! unset or the server is unreachable they SKIP (early return, no failure) so
-//! the baseline stays green on machines without one — same policy as
-//! `connector_mysql_live.rs` (KES-15). Run locally against the dockerized
-//! MySQL 8 image (see `docs/adr-002-connectors.md` §4):
+//! They are `#[ignore]`d and opt-in — `cargo test` reports them as ignored, so a
+//! green baseline never stands for "the live coverage ran":
 //!
-//! ```text
-//! docker run -d --name kestrel-mysql -e MYSQL_ROOT_PASSWORD=secret \
-//!   -e MYSQL_DATABASE=mydb -p 3306:3306 mysql:8
-//! KESTREL_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:3306/mydb \
-//!   cargo test --test schema_mysql_live
+//! ```sh
+//! cargo test --test schema_mysql_live -- --ignored
 //! ```
+//!
+//! `KESTREL_TEST_MYSQL_URL` must point at a reachable MySQL/MariaDB; without one
+//! the run fails instead of skipping. Container recipe:
+//! `docs/adr-002-connectors.md` §4.
 //!
 //! Every test uses its OWN table name so concurrent runs cannot race on
 //! DROP/CREATE (cargo runs tests in parallel by default).
@@ -24,6 +22,12 @@ use kestrel_lib::db::connect;
 use std::collections::BTreeSet;
 
 const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
+
+const START_MYSQL: &str = "\
+docker run -d --name kestrel-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
+  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
+  -p 3307:3306 mysql:8";
 
 /// Parse `mysql://user:pass@host:port/db` (same shape as the spike example).
 fn url_to_config(url: &str) -> Option<kestrel_lib::db::ConnectionConfig> {
@@ -48,24 +52,21 @@ fn url_to_config(url: &str) -> Option<kestrel_lib::db::ConnectionConfig> {
     })
 }
 
-/// Build a connector from `KESTREL_TEST_MYSQL_URL`; `None` means "no live
-/// engine available" and the caller skips.
-fn live_connector() -> Option<Box<dyn Connector>> {
+/// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
+/// the caller explicitly asked for instead of quietly counting as a pass.
+fn live_connector() -> Box<dyn Connector> {
     let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
-        eprintln!("SKIPPED: {MYSQL_URL_ENV} not set (no live MySQL/MariaDB)");
-        return None;
+        panic!(
+            "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
+             Start one: {START_MYSQL}\n\
+             then re-run with -- --ignored (full recipe: docs/adr-002-connectors.md §4)"
+        );
     };
     let Some(config) = url_to_config(&url) else {
-        eprintln!("SKIPPED: cannot parse {MYSQL_URL_ENV}={url}");
-        return None;
+        panic!("cannot parse {MYSQL_URL_ENV}={url}: expected mysql://user:pass@host:port/db");
     };
-    match connect(config) {
-        Ok(connector) => Some(connector),
-        Err(err) => {
-            eprintln!("SKIPPED: MySQL/MariaDB not reachable: {err}");
-            None
-        }
-    }
+    connect(config)
+        .unwrap_or_else(|err| panic!("MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}"))
 }
 
 /// Expected database/schema label: whatever schema the URL points at.
@@ -83,10 +84,9 @@ fn expected_schema() -> String {
 /// KES-4 acceptance #1/#2/#4 (MySQL side): the tree lists table + view with
 /// columns (name/type/nullable), PK, FK and index, all via `information_schema`.
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_schema_tree_reports_columns_pk_fk_and_indexes() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes4_schema_t";
 
     connector
@@ -181,10 +181,9 @@ fn mysql_schema_tree_reports_columns_pk_fk_and_indexes() {
 /// Manual refresh (acceptance #3): after a CREATE TABLE, a fresh `schema()`
 /// call sees the new object without reconnecting.
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_schema_tree_sees_manual_changes_after_ddl() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes4_schema_refresh";
 
     connector
