@@ -60,6 +60,15 @@ fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     })
 }
 
+/// These DSNs end up in panic messages and, from there, in pasted bug reports,
+/// so a panic may echo the endpoint but never the credentials.
+fn redact_password(url: &str) -> String {
+    match url.rsplit_once('@') {
+        Some((_, endpoint)) => format!("mysql://***@{endpoint}"),
+        None => "no @ in it".to_string(),
+    }
+}
+
 /// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
 /// the caller explicitly asked for instead of quietly counting as a pass.
 fn live_connector() -> Box<dyn Connector> {
@@ -72,10 +81,17 @@ fn live_connector() -> Box<dyn Connector> {
         );
     };
     let Some(config) = url_to_config(&url) else {
-        panic!("cannot parse {MYSQL_URL_ENV}={url}: expected mysql://user:pass@host:port/db");
+        panic!(
+            "cannot parse {MYSQL_URL_ENV} ({}): expected mysql://user:pass@host:port/db",
+            redact_password(&url)
+        );
     };
-    connect(config)
-        .unwrap_or_else(|err| panic!("MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}"))
+    connect(config).unwrap_or_else(|err| {
+        panic!(
+            "MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}\n\
+             (a DSN without a port defaults to 3306; the containers of ADR-002 §4 are 3307 and 3308)"
+        )
+    })
 }
 
 fn backtick(name: &str) -> String {
