@@ -134,12 +134,16 @@
   const CHECKBOX_GUTTER_PX = 22;
 
   /**
-   * A switch the user has been asked to confirm. The stored row is held as the
-   * cells it had when it was clicked, not as the index it had: a page read that
-   * lands while the dialog is open replaces the rows, and an index would then name
-   * whatever took its place.
+   * A switch the user has been asked to confirm, with the table it was asked about.
+   * The stored row is held as the cells it had when it was clicked, not as the index
+   * it had: a page read that lands while the dialog is open replaces the rows, and an
+   * index would then name whatever took its place. The key is what says the question
+   * is still about this grid — a table switch drops the draft the dialog is asking
+   * about, and another table's columns are not these cells'.
    */
-  type PendingSwitch = { to: "new" } | { to: "stored"; cells: TableCell[]; columnIndex: number };
+  type PendingSwitch =
+    | { to: "new"; key: string }
+    | { to: "stored"; key: string; cells: TableCell[]; columnIndex: number };
 
   let {
     connection,
@@ -294,6 +298,9 @@
       const dropped = draftDroppedNotice(editing, key);
       editing =
         dropped === null ? pageServed(editing, key) : writeNotSent(pageServed(editing, key), dropped);
+      // A switch asked about is a switch about this table's draft, which the drop
+      // above has just taken away: its question has no subject left to answer.
+      pendingSwitch = null;
       view = switchTable(
         view,
         table.name,
@@ -523,7 +530,7 @@
       return;
     }
     if (editing.draft !== null && hasPendingChange(editing, table)) {
-      pendingSwitch = { to: "stored", cells, columnIndex };
+      pendingSwitch = { to: "stored", key: keyOfServed(), cells, columnIndex };
       return;
     }
     openStoredDraft(cells, columnIndex);
@@ -605,7 +612,7 @@
       return;
     }
     if (editing.draft !== null && hasPendingChange(editing, table)) {
-      pendingSwitch = { to: "new" };
+      pendingSwitch = { to: "new", key: keyOfServed() };
       return;
     }
     editing = startNewRow(editing, keyOfServed(), table);
@@ -618,13 +625,20 @@
     void tick().then(() => viewport?.scrollTo({ top: bodyHeight }));
   }
 
+  /**
+   * Confirming a switch: discard what is typed and open what was asked for.
+   *
+   * A question asked about a table the grid has since left is dropped rather than
+   * answered — the draft it is about is gone and already announced, and confirming
+   * would open a row of the previous table against the columns of this one.
+   */
   function applySwitch() {
     const request = pendingSwitch;
     pendingSwitch = null;
-    if (request === null) return;
+    if (request === null || request.key !== keyOfServed()) return;
     editing = cancelDraft(editing);
     if (request.to === "new") {
-      editing = startNewRow(editing, keyOfServed(), table);
+      editing = startNewRow(editing, request.key, table);
       selectEditorOnFocus = true;
       scrollToDraft();
       return;
