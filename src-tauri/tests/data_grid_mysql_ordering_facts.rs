@@ -36,6 +36,8 @@ docker run -d --name kestrel-mysql-test \
   -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
   -p 3307:3306 mysql:8";
 
+const MYSQL_DSN: &str = "mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test";
+
 fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     let rest = url.strip_prefix("mysql://")?;
     let (auth, hostport_db) = rest.split_once('@').unwrap_or(("", rest));
@@ -64,8 +66,9 @@ fn live_connector() -> Box<dyn Connector> {
     let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
         panic!(
             "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
-             Start one: {START_MYSQL}\n\
-             then re-run with -- --ignored (full recipe: docs/adr-002-connectors.md §4)"
+             {START_MYSQL}\n\
+             export {MYSQL_URL_ENV}={MYSQL_DSN}\n\
+             MariaDB: same, on port 3308. Exact command: docs/adr-002-connectors.md §4"
         );
     };
     let Some(config) = url_to_config(&url) else {
