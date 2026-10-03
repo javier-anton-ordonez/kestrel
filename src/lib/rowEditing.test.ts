@@ -473,6 +473,22 @@ test("the editor does not open on a column that cannot be written", () => {
     cells: ADA,
     columnIndex: 9,
   }), empty, "nor does a column the table does not have");
+  assert.equal(openDraft(empty, {
+    kind: "stored",
+    key: KEY,
+    object: VIEW,
+    cells: ADA,
+    columnIndex: 1,
+  }), empty, "nor a view, whose rows the backend would refuse to write");
+  assert.equal(
+    startNewRow(empty, KEY, VIEW),
+    empty,
+    "and a new row of a view has no INSERT either, so the walk has nothing to fill in",
+  );
+  assert.deepEqual(
+    walkableColumnIndexes(startNewRow(empty, KEY, VIEW), VIEW),
+    [],
+  );
 });
 
 test("the draft row shows the typed text, and the row's own text elsewhere", () => {
@@ -500,6 +516,34 @@ test("the draft row shows the typed text, and the row's own text elsewhere", () 
     draftOriginalCell(fresh, WITH_BLOB, 2),
     undefined,
     "and its binary column has reported no cell at all",
+  );
+});
+
+test("a row the grid cannot name is still recognised by what it holds", () => {
+  const unnameable = storedDraft(0, 0, KEYLESS, [ADA[1], ASSET[2]]);
+  assert.equal(unnameable.draft?.anchor, null, "a binary cell in its key leaves it unnameable");
+  assert.equal(
+    draftIsAt(unnameable, KEYLESS, [ADA[1], ASSET[2]]),
+    true,
+    "everything it holds is the identity left to it",
+  );
+  assert.equal(
+    draftIsAt(unnameable, KEYLESS, [ADA[2], ASSET[2]]),
+    false,
+    "another row is not the row it was opened on",
+  );
+  assert.equal(
+    draftIsAt(withDraftText(unnameable, KEYLESS, "renamed"), KEYLESS, [ADA[1], ASSET[2]]),
+    true,
+    "what has been typed does not change which row it is about",
+  );
+  assert.equal(
+    draftRowIndex(unnameable, KEYLESS, [
+      [ADA[2], ASSET[2]],
+      [ADA[1], ASSET[2]],
+    ]),
+    1,
+    "so the editor stays over the row the user clicked, not past the page",
   );
 });
 
@@ -825,6 +869,13 @@ test("a served page does not claim the in-flight write is over", () => {
   );
   assert.equal(pageServed(inFlight, OTHER_KEY).busy, true, "nor is a table switch");
   assert.deepEqual(pageServed(inFlight, KEY).selected, [], "the rest of the reset still applies");
+
+  const typed = writeStarted(withDraftText(startNewRowFor(), TABLE, "half"));
+  assert.deepEqual(
+    pageServed(typed, KEY).draft?.values,
+    { id: "half" },
+    "and a read landing mid-write drops no draft either: the write still needs what it holds",
+  );
 
   assert.equal(writeSucceeded(inFlight, "delete").state.busy, false);
   assert.equal(writeSettled(inFlight).busy, false);

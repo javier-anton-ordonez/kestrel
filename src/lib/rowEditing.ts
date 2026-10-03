@@ -263,11 +263,12 @@ export function canEditCell(
  * captured from them, so from here on the draft describes that row and no page
  * read can change where the write goes.
  *
- * A target that names no column, or a stored row's binary cell, opens nothing: an
- * editor on a cell the write would refuse is worse than no editor.
+ * A view, a target that names no column, and a stored row's binary cell open
+ * nothing: an editor on a cell the write would refuse is worse than no editor.
  */
 export function openDraft(state: RowEditingState, target: DraftTarget): RowEditingState {
   const { object, cells, columnIndex } = target;
+  if (!isWritable(object)) return state;
   if (object.columns[columnIndex] === undefined) return state;
   if (target.kind === "stored" && !canEditCell(object, cells, columnIndex)) return state;
   const originals: DraftOriginals = {};
@@ -429,9 +430,10 @@ export function draftOriginalCell(
 }
 
 /**
- * Whether the draft is about this row of the page: the same row by its key, never
- * by its index. It is what lets a draft recognise its row after a reload moved it,
- * and what keeps a write from being aimed at whatever happens to sit at that index.
+ * Whether the draft is about this row of the page: the same row by its key, or —
+ * for a row the grid has no key to call it by — by everything it holds. It is what
+ * lets a draft recognise its row after a reload moved it, and what keeps a write
+ * from being aimed at whatever happens to sit at that index.
  */
 export function draftIsAt(
   state: RowEditingState,
@@ -440,9 +442,32 @@ export function draftIsAt(
 ): boolean {
   const draft = state.draft;
   if (draft === null || draft.kind !== "stored" || cells === undefined) return false;
-  if (draft.anchor === null) return false;
+  if (draft.anchor === null) return sameRow(object, draft.originals, cells);
   const anchor = anchorFor(object, cells);
   return anchor !== null && sameValues(anchor, draft.anchor);
+}
+
+/**
+ * Whether a row holds exactly what the draft opened on — the only identity left to
+ * a row that cannot be named (a binary cell in its key).
+ *
+ * It answers where the editor is drawn and nothing else: such a row's write is
+ * refused for want of an anchor, so being recognised wrongly writes to nothing.
+ * Two rows holding the same values are indistinguishable here, and being
+ * indistinguishable costs nothing — they show the same text and neither is
+ * writable.
+ */
+function sameRow(
+  object: Pick<SchemaObject, "columns">,
+  originals: DraftOriginals,
+  cells: TableCell[],
+): boolean {
+  return object.columns.every((column, index) => {
+    const original = originals[column.name];
+    const cell = cells[index];
+    if (original === undefined || cell === undefined) return original === cell;
+    return sameValue(original, cell);
+  });
 }
 
 /**

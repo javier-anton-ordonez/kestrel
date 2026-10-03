@@ -109,7 +109,6 @@
     writeSettled,
     writeStarted,
     writeSucceeded,
-    type DraftKind,
   } from "../rowEditing";
   import {
     NO_SORT,
@@ -133,6 +132,14 @@
   const OVERSCAN = 8;
   const FILTER_DEBOUNCE_MS = 300;
   const CHECKBOX_GUTTER_PX = 22;
+
+  /**
+   * A switch the user has been asked to confirm. The stored row is held as the
+   * cells it had when it was clicked, not as the index it had: a page read that
+   * lands while the dialog is open replaces the rows, and an index would then name
+   * whatever took its place.
+   */
+  type PendingSwitch = { to: "new" } | { to: "stored"; cells: TableCell[]; columnIndex: number };
 
   let {
     connection,
@@ -165,9 +172,7 @@
   let deleteError = $state<string | null>(null);
   let deleteRequestRefused = $state(false);
   let selectEditorOnFocus = $state(false);
-  let pendingSwitch = $state<{ to: DraftKind; rowIndex: number; columnIndex: number } | null>(
-    null,
-  );
+  let pendingSwitch = $state<PendingSwitch | null>(null);
 
   let requestVersion = 0;
   let destroyed = false;
@@ -203,6 +208,11 @@
   // the rows, never a page size that has not been loaded.
   const pageCount = $derived(pageCountFor(page, view.draft.pageSize));
   const draftAt = $derived(draftRowIndex(editing, table, rows));
+  // Whether the page in front of the user holds the row the draft is about. A row
+  // that is not on it is drawn past the page — where the row number at that index
+  // would name a row on another page, so it is numbered and tickable only when it
+  // really is one of these rows.
+  const draftOnPage = $derived(draftIsAt(editing, table, rows[draftAt]));
   const bodyPlan = $derived(
     planBody({
       storedRowCount: rows.length,
@@ -253,7 +263,7 @@
       ? null
       : {
           rowIndex: bodyPlan.draft,
-          rowNumber: editing.draft?.kind === "new" ? 0 : (page?.offset ?? 0) + bodyPlan.draft + 1,
+          rowNumber: draftOnPage ? (page?.offset ?? 0) + bodyPlan.draft + 1 : null,
         },
   );
   const mountedCount = $derived(mountedRows.length + (draftRow === null ? 0 : 1));
@@ -513,9 +523,13 @@
       return;
     }
     if (editing.draft !== null && hasPendingChange(editing, table)) {
-      pendingSwitch = { to: "stored", rowIndex, columnIndex };
+      pendingSwitch = { to: "stored", cells, columnIndex };
       return;
     }
+    openStoredDraft(cells, columnIndex);
+  }
+
+  function openStoredDraft(cells: TableCell[], columnIndex: number) {
     editing = openDraft(editing, {
       kind: "stored",
       key: keyOfServed(),
@@ -591,7 +605,7 @@
       return;
     }
     if (editing.draft !== null && hasPendingChange(editing, table)) {
-      pendingSwitch = { to: "new", rowIndex: -1, columnIndex: -1 };
+      pendingSwitch = { to: "new" };
       return;
     }
     editing = startNewRow(editing, keyOfServed(), table);
@@ -615,7 +629,7 @@
       scrollToDraft();
       return;
     }
-    openEditor(request.rowIndex, request.columnIndex);
+    openStoredDraft(request.cells, request.columnIndex);
   }
 
   async function runInsert(request: InsertRowRequest) {
@@ -961,24 +975,22 @@
               style:grid-template-columns={gridTemplate}
               style:transform={`translateY(${draftRow.rowIndex * ROW_HEIGHT}px)`}
               role="row"
-              aria-rowindex={draftRow.rowNumber}
+              aria-rowindex={draftRow.rowNumber ?? undefined}
             >
               <div class="row-number" role="rowheader">
-                {#if writable}
-                  {#if newRow}
-                    <span class="new-row-mark" title="New row">✦</span>
-                  {:else}
-                    <input
-                      class="row-check"
-                      type="checkbox"
-                      checked={isSelected(editing, draftRow.rowIndex)}
-                      disabled={editing.busy}
-                      onchange={() => rowToggled(draftRow.rowIndex)}
-                      aria-label={`Select row ${draftRow.rowNumber}`}
-                    />
-                  {/if}
+                {#if newRow}
+                  <span class="new-row-mark" title="New row">✦</span>
+                {:else if writable && draftOnPage}
+                  <input
+                    class="row-check"
+                    type="checkbox"
+                    checked={isSelected(editing, draftRow.rowIndex)}
+                    disabled={editing.busy}
+                    onchange={() => rowToggled(draftRow.rowIndex)}
+                    aria-label={`Select row ${draftRow.rowNumber}`}
+                  />
                 {/if}
-                {#if !newRow}
+                {#if draftRow.rowNumber !== null}
                   <span class="row-number-label">{formatNumber(draftRow.rowNumber)}</span>
                 {/if}
               </div>
