@@ -104,19 +104,27 @@ fn e2e_config_store_workflow_like_ui() {
 #[test]
 #[ignore = "needs a live server: KESTREL_TEST_MYSQL_URL and the docker recipe in docs/adr-002-connectors.md §4"]
 fn e2e_mysql_live_connect_reports_version() {
-    let info = run_connection_test(&live_mysql_entry("mysql-live")).expect("mysql connects");
+    let (entry, expected) = live_mysql("mysql-live");
+    let info = run_connection_test(&entry).expect("mysql connects");
     assert_eq!(info.engine, "mysql");
     assert_reports_a_version(info.version.as_deref(), "mysql");
-    assert_eq!(info.database.as_deref(), Some("kestrel_test"));
+    assert_eq!(
+        info.database, expected,
+        "the connection reports the database the DSN named"
+    );
 }
 
 #[test]
 #[ignore = "needs a live server: KESTREL_TEST_REDIS_URL and the docker recipe in docs/adr-002-connectors.md §4"]
 fn e2e_redis_live_connect_reports_version() {
-    let info = run_connection_test(&live_redis_entry("redis-live")).expect("redis connects");
+    let (entry, expected) = live_redis("redis-live");
+    let info = run_connection_test(&entry).expect("redis connects");
     assert_eq!(info.engine, "redis");
     assert_reports_a_version(info.version.as_deref(), "redis");
-    assert_eq!(info.database.as_deref(), Some("0"));
+    assert_eq!(
+        info.database, expected,
+        "the connection reports the database the DSN named"
+    );
 }
 
 #[test]
@@ -124,7 +132,7 @@ fn e2e_redis_live_connect_reports_version() {
 fn e2e_mysql_live_through_db_layer() {
     // The connector path (list tables) behind a connection entry — proves the entry
     // maps onto the connector config correctly end-to-end.
-    let entry = live_mysql_entry("mysql-live");
+    let (entry, _) = live_mysql("mysql-live");
     let db_config = entry.to_db_config().expect("validated config");
     let mut conn = kestrel_lib::db::connect(db_config).expect("connect");
     let tables = conn.list_objects().expect("list tables");
@@ -176,12 +184,20 @@ fn redis_entry(name: &str) -> ConnectionEntry {
 
 /// The same entry, but a live test has no business falling back to a default: it
 /// would report a pass that says nothing about the DSN the operator configured.
-fn live_mysql_entry(name: &str) -> ConnectionEntry {
-    mysql_entry_from(name, &dsn_or_fail(MYSQL_URL_ENV, START_MYSQL))
+/// A live entry, plus the database its own DSN named.
+///
+/// The caller needs both: the entry to connect with, and the expectation to compare
+/// against, which is whatever the operator configured rather than the recipe's name.
+fn live_mysql(name: &str) -> (ConnectionEntry, Option<String>) {
+    let dsn = dsn_or_fail(MYSQL_URL_ENV, START_MYSQL);
+    let database = Dsn::parse(&dsn, "mysql://", 3306).database;
+    (mysql_entry_from(name, &dsn), database)
 }
 
-fn live_redis_entry(name: &str) -> ConnectionEntry {
-    redis_entry_from(name, &dsn_or_fail(REDIS_URL_ENV, START_REDIS))
+fn live_redis(name: &str) -> (ConnectionEntry, Option<String>) {
+    let dsn = dsn_or_fail(REDIS_URL_ENV, START_REDIS);
+    let database = Dsn::parse(&dsn, "redis://", 6379).database;
+    (redis_entry_from(name, &dsn), database)
 }
 
 fn dsn_or_recipe(var: &str, recipe: &str) -> String {
@@ -205,9 +221,9 @@ fn mysql_entry_from(name: &str, dsn: &str) -> ConnectionEntry {
         engine: EngineKind::MySql,
         host: dsn.host,
         port: Some(dsn.port),
-        username: Some(dsn.username.unwrap_or_default()),
-        password: Some(dsn.password.unwrap_or_default()),
-        database: Some(dsn.database.unwrap_or_default()),
+        username: dsn.username,
+        password: dsn.password,
+        database: dsn.database,
         path: None,
     }
 }
