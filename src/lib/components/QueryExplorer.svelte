@@ -173,6 +173,9 @@
         // it, and an explorer that leaves the new folder closed looks broken.
         if (node.kind === "folder") expanded = toggleExpanded(expanded, node.path);
         selected = node.path;
+        // A query the user just made is empty; opening it is what lets them fill it
+        // in, and the store is the one that reads it back.
+        if (node.kind === "query") await openQuery(node.path);
       } else {
         const node = await renameQueryNode(connection.id, draft.path, name);
         await load();
@@ -244,13 +247,13 @@
     }
   }
 
-  async function openQuery(row: TreeRow) {
+  async function openQuery(path: string) {
     if (busy || opening !== null) return;
-    selected = row.path;
-    opening = row.path;
+    selected = path;
+    opening = path;
     error = null;
     try {
-      const query = await readQuery(connection.id, row.path);
+      const query = await readQuery(connection.id, path);
       onOpen({ path: query.path, content: query.content });
     } catch (err) {
       error = describeInvokeError(err);
@@ -349,7 +352,8 @@
             class="row-label"
             type="button"
             style:padding-left={`${row.depth * 12}px`}
-            onclick={() => (row.kind === "query" ? void openQuery(row) : (selected = row.path))}
+            onclick={() =>
+              row.kind === "query" ? void openQuery(row.path) : (selected = row.path)}
           >
             <LineIcon name={row.kind === "folder" ? "folder" : "code"} size={14} />
             <span class="row-name">{row.name}</span>
