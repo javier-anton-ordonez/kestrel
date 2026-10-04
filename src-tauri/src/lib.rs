@@ -1,6 +1,7 @@
 pub mod config;
 pub mod db;
 pub mod python;
+pub mod queries;
 #[cfg(test)]
 pub(crate) mod test_env;
 
@@ -10,12 +11,15 @@ use tauri::Manager;
 ///
 /// - `config::ConfigStore` (the local `connections.json` store, CONTRACT in
 ///   KES-3) is created from the resolved config dir and managed as app state.
+/// - `queries::QueryStore` (saved queries as real files per connection, CONTRACT
+///   in KES-9) lives under the same config dir.
 /// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
 ///   managed as app state.
 /// - Commands: `list_connections`, `save_connection`, `delete_connection`,
 ///   `test_connection` (see `config.rs`), `get_schema` (see `db::schema`),
 ///   `get_table_page` (see `db::grid`), `insert_row`, `update_row`,
-///   `delete_rows` (see `db::write`) and
+///   `delete_rows` (see `db::write`), the seven `queries::*` commands (see
+///   `queries.rs`) and
 ///   `python::run_python_script`, `python::stop_python` (see `python.rs`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -25,6 +29,7 @@ pub fn run() {
             Ok(())
         })
         .manage(python::PythonState::new())
+        .manage(queries::QueryStore::new(queries::queries_dir()))
         .invoke_handler(tauri::generate_handler![
             config::list_connections,
             config::save_connection,
@@ -35,6 +40,13 @@ pub fn run() {
             db::write::insert_row,
             db::write::update_row,
             db::write::delete_rows,
+            queries::list_queries,
+            queries::read_query,
+            queries::save_query,
+            queries::create_query_node,
+            queries::rename_query_node,
+            queries::move_query_node,
+            queries::delete_query_node,
             python::run_python_script,
             python::stop_python,
         ])
