@@ -515,7 +515,7 @@
     {
       "id": "KES-27",
       "nombre": "Navegacion por teclado del grid: una sola parada y flechas",
-      "descripcion": "El grid se declara role='grid' y KES-6 le puso tabindex='0' a cada celda editable, de modo que una pagina de 500 filas expone del orden de 400 paradas de tabulacion. El patron ARIA de grid promete una sola parada y navegacion con flechas, de modo que hoy el marcado miente sobre su propio contrato. Decision del jefe 2026-10-01: una sola parada y flechas (roving tabindex). Esto no es solo adorno de accesibilidad: es lo que hace que dozens de teclas para recorrer una tabla deja de ser un fastidio. Depende de KES-5 (grid virtualizado) y de KES-6 (celdas editables).\n\nAnadido pm 2026-10-02: aqui cae la pregunta que dejo abierta KES-26 — con un borrador de fila pendiente el usuario puede escribir en una fila que ha salido de la ventana. La navegacion por teclado obliga a decidir la visibilidad (al mover el foco hay que bring it into view, o negarlo explicitamente), asi que la respuesta se decide aqui y no alli.",
+      "descripcion": "El grid se declara role='grid' y KES-6 le puso tabindex='0' a cada celda editable, de modo que una pagina de 500 filas expone del orden de 400 paradas de tabulacion. El patron ARIA de grid promete una sola parada y navegacion con flechas, de modo que hoy el marcado miente sobre su propio contrato. Decision del jefe 2026-10-01: una sola parada y flechas (roving tabindex). Esto no es solo adorno de accesibilidad: es lo que hace que dozens de teclas para recorrer una tabla deja de ser un fastidio. Depende de KES-5 (grid virtualizado) y de KES-6 (celdas editables).\n\nAnadido pm 2026-10-02: aqui cae la pregunta que dejo abierta KES-26 — con un borrador de fila pendiente el usuario puede escribir en una fila que ha salido de la ventana. La navegacion por teclado obliga a decidir la visibilidad (al mover el foco hay que bring it into view, o negarlo explicitamente), asi que la respuesta se decide aqui y no alli.\n\nReescrito pm 2026-10-04 tras cerrar KES-26. Dos cosas cambiaron y el texto de arriba ya no sirve. Primera: la cifra de 'del orden de 400 paradas de tabulacion' era de KES-5 y KES-6; KES-26 ha anadido despues una fila entera de paradas mas (el borrador), de modo que la cifra real es mayor y el numero exacto hay que medirlo antes de escribirlo en un informe. Segunda, y es la que decide el ticket: KES-26 hizo que Tab recorra las columnas del borrador con preventDefault, asi que hoy Tab NO sale del grid mientras hay un borrador abierto — y el criterio 4 de este ticket pide justamente que Tab salga. No es una contradicción que haya que elegir entre los dos: la peticion del jefe (Tab rellena la fila) y la de este ticket (Tab abandona el grid) son la misma tecla en situaciones distintas. El comportamiento unico que hay que escribir es: con un borrador abierto, Tab recorre sus columnas editables y se detiene en la ultima sin envolver; sin borrador, Tab sale del grid hacia el siguiente control y Shift+Tab vuelve a entrar por la celda enfocada. Ese caso es la prueba de que el estado de foco vive en un modulo puro y no repartido entre el componente y el teclado.\n\nAnadido pm 2026-10-04: la cifra de paradas de tabulacion que se cite en el informe se mide con la rama ya integrada, no se hereda de KES-5.",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
@@ -575,11 +575,11 @@
       "id": "KES-30",
       "nombre": "Las suites live de MySQL tienen que verse omitidas, no pasar",
       "descripcion": "Los cinco ficheros de tests live hacen return cuando KESTREL_TEST_MYSQL_URL no esta definida, imprimen SKIPPED por stderr y cuentan como PASSED: un cargo test verde no distingue 'no hay servidor' de 'la cobertura live paso'. La convencion es de todo el repo (grep de #[ignore] devuelve 0 en los cinco), mientras connections_e2e.rs ya lo hace bien con 6 ignored. El coste de esa ambiguedad esta pagado: dos tests live de KES-6 llevaban tiempo sin ejecutarse y no podian pasar (una primary key sin default que rechazaba el propio INSERT del grid), y su verde no lo delato. Desde 2026-10-01 hay un MySQL 8.4.11 disponible en docker para ejecutar la suite de verdad (ver KES-29 y el informe de KES-6).",
-      "estado": "Review",
+      "estado": "Done",
       "prioridad": "P1",
       "fecha_inicio": "2026-10-03",
-      "fecha_fin": "2026-10-03",
-      "commit": "acd2f6e34fad77e61df4318bfa8e411b9f387af2",
+      "fecha_fin": "2026-10-04",
+      "commit": "ca04d18",
       "criterios_aceptacion": [
         "Los tests live se marcan con el atributo #[ignore] y se ejecutan con --ignored; sin servidor, la corrida normal los cuenta como ignored y no como passed",
         "El diagnostico SKIP por stderr desaparece: si no hay servidor y alguien pide explicitamente correr la suite live, eso si es un fallo",
@@ -627,6 +627,61 @@
         "El cambio queda registrado en .opencode/CHANGELOG.md con fecha, que y por que",
         "Sin barrido de comentarios en el repositorio: la regla es no anadir mas y quitar los que se toquen",
         "El comentario de src/lib/components/DataGrid.svelte que explicaba la carrera entre una lectura en segundo plano y una escritura en vuelo se traslada a la cabecera del fichero, no se deja en el cuerpo de la funcion"
+      ]
+    },
+    {
+      "id": "KES-33",
+      "nombre": "Un UPDATE que no cambia nada se cuenta como fila no tocada en MySQL",
+      "descripcion": "Hallazgo de KES-26 (2026-10-04). El conector de MySQL construye su OptsBuilder sin CLIENT_FOUND_ROWS, y el crate mysql 28.0.2 no lo anade por su cuenta (conn/mod.rs, get_client_flags). Sin ese flag, OkPacket::affected_rows de un UPDATE cuenta filas CAMBIADAS, no filas QUE COINCIDEN con el WHERE. Consecuencia para el usuario: escribe 1.50 en una REAL que ya valia 1.5, la escritura es correcta y el motor devuelve 0, y el grid dice que no se guardo nada. SQLite no sufre esto (cuenta filas coincidentes), asi que el mismo fallo se reproduce en un motor y en otro no. KES-26 solo pudo mitigarlo en el texto del mensaje ('el motor no cambio ninguna fila: esa fila ya no esta, o ya tenia ese valor'), que es honesto pero deja al usuario sin poder distinguir los dos casos. La reparacion dura es una linea en el conector Rust, y por eso es un ticket de backend y no del frontend. Toca src-tauri/src/db/mysql.rs.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "src-tauri/src/db/mysql.rs pide CLIENT_FOUND_ROWS al construir el OptsBuilder, y el criterio queda escrito alli como contrato: un UPDATE informa de filas coincidentes, no de filas cambiadas",
+        "Un test live de MySQL demuestra el caso que hoy falla: escribir en una columna REAL un valor numericamente igual pero escrito distinto (1.50 sobre 1.5) y afirmar que affected_rows es 1",
+        "El mismo test pasa en MariaDB (11.4), que comparte protocolo pero no necesariamente el comportamiento por defecto del flag",
+        "El criterio de KES-26 writeSavedNothing se revisa a la luz del arreglo: si el motor ya distingue los dos casos, el texto del mensaje se simplifica o se retira el aviso que hoy disimula la limitacion",
+        "SQLite no cambia de comportamiento y su tests siguen en verde",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-34",
+      "nombre": "connections_e2e.rs apunta a un MySQL y un Redis que la receta no crea",
+      "descripcion": "Hallazgo de KES-30 (2026-10-04). El fichero src-tauri/tests/connections_e2e.rs tiene los DSN cableados en el codigo (port: Some(3306) en mysql_entry, Some(6379) en redis_entry) mientras que ADR-002 seccion 4 publica los contenedores en 3307 (mysql:8) y 3308 (mariadb:11.4). Sus mensajes de #[ignore] nombran contenedores que ninguna receta crea: kestrel-mysql y kestrel-redis. Medido el 2026-10-04 con los dos contenedores de ADR-002 levantados: cargo test --test connections_e2e -- --ignored da 3 passed y 3 failed. Ademas hay una segunda mitad: tres de sus seis tests NO necesitan servidor — e2e_config_store_workflow_like_ui solo usa un directorio temporal, y e2e_mysql_wrong_port_fails_with_clear_message (3399) y e2e_redis_wrong_port_fails_with_clear_message (6399) apuntan a puertos deliberadamente cerrados para probar el camino de error — y estan marcados #[ignore] igual, con lo que su verde nunca se ve en una corrida normal. Redis es ademas el unico sitio donde se ejercita el conector de Redis, y no hay receta de Redis en ningun sitio del repo.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Los tres tests que no necesitan servidor se destraban: corren en una corrida normal de cargo test y sin KESTREL_TEST_MYSQL_URL definido, y su verde se ve sin pedir --ignored",
+        "Los DSN de MySQL salen de una variable de entorno con el mismo nombre y valor que usan las cinco suites live de KES-30 (KESTREL_TEST_MYSQL_URL), en lugar de un 3306 cableado",
+        "Los mensajes de #[ignore] nombran los contenedores que la receta crea de verdad, o no nombran ninguno y dicen que hace falta el DSN",
+        "Redis tiene receta documentada en ADR-002 seccion 4 con su puerto published, o el test de Redis se marca como lo que es: cobertura que el repo todavia no puede ejecutar, con el motivo escrito",
+        "Con la receta de MySQL levantada, cargo test --test connections_e2e -- --ignored deja de dar fallos por DSN obsoleto, y su salida queda pegada en el informe",
+        "Ningun test se silencia para que la corrida salga verde: un test que no puede correr se explica, no se esconde",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-35",
+      "nombre": "Cinco copias divergentes del helper que levanta el MySQL de los tests live",
+      "descripcion": "Hallazgo de KES-30 (2026-10-04). Los cinco ficheros de tests live (connector_mysql_live, data_grid_mysql_live, data_grid_mysql_ordering_facts, row_editing_mysql_live, schema_mysql_live) llevan cada uno su propia copia de live_connector, url_to_config y START_MYSQL. No son copias identicas: el bloque url_to_config tiene tres versiones distintas entre los cinco ficheros, de modo que ya divergen en como se construye la configuracion y en que se hace la asercion de alcanzabilidad. Anyadir CLIENT_FOUND_ROWS (KES-33), cambiar la receta o el nombre de la variable obliga hoy a editar cinco ficheros y a acertar en los cinco. KES-30 ya unifico el mensaje de #[ignore] pero dejo las copias, porque centralizar era un segundo cambio de alcance.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "live_connector, url_to_config y la receta de arranque tienen una sola definicion, en un modulo compartido por los tests de integracion, y los cinco ficheros la importan",
+        "El motivo de #[ignore] es uno solo y lo produce el modulo compartido: el texto no puede divergir entre cinco ficheros porque ya no se escribe cinco veces",
+        "El DSN y su valor por defecto vienen de una definicion unica, de modo que un cambio de recipe (por ejemplo el CLIENT_FOUND_ROWS de KES-33, o un puerto) se hace en un sitio",
+        "grep de live_connector sobre src-tauri/tests devuelve una definicion y cinco usos",
+        "Ningun test cambia de nombre, de asercion ni de comportamiento al centralizar: la suite live sigue dando 14/14 en mysql:8 y 14/14 en mariadb:11.4",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     }
   ]
