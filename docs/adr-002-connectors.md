@@ -108,7 +108,7 @@ recipe que funciona hoy y que usa el harness de tests:
 | MySQL | `kestrel-mysql-test` | `mysql:8` (8.4.11) | 127.0.0.1:**3307** | `kestrel` / `kestrel` | `kestrel_test` |
 | MariaDB | `kestrel-mariadb-test` | `mariadb:11.4` (11.4.13) | 127.0.0.1:**3308** | `kestrel` / `kestrel` | `kestrel_test` |
 | SQLite | — (embebido, crate `rusqlite` bundled) | — | n/a | — | fichero |
-| Redis | opcional, solo para el spike | `redis:7` (7.4.11) | 127.0.0.1:6379 | — | 0 |
+| Redis | `kestrel-redis-test` | `redis:7-alpine` (7.4.11) | 127.0.0.1:**6379** | — | 0 |
 
 ```bash
 # MySQL 8.4 (imagen ya presente en el host)
@@ -122,6 +122,10 @@ docker run -d --name kestrel-mariadb-test \
   -e MARIADB_ROOT_PASSWORD=kestrel -e MARIADB_DATABASE=kestrel_test \
   -e MARIADB_USER=kestrel -e MARIADB_PASSWORD=kestrel \
   -p 3308:3306 mariadb:11.4
+
+# Redis 7.4 (imagen ya presente en el host). Sin password: los tests se conectan
+# como el usuario por defecto, que es lo que hace el conector.
+docker run -d --name kestrel-redis-test -p 6379:6379 redis:7-alpine
 
 # `docker run -d` vuelve antes de que el servidor acepte conexiones (10-20 s en
 # mysql:8): sin esta espera los tests live fallan con "connection refused".
@@ -161,16 +165,39 @@ unica evidencia de que la cobertura live paso de verdad. Verificada el
 2026-10-03 (KES-30) contra `mysql:8` 8.4.11 en 3307 y `mariadb:11.4` en 3308:
 las cinco suites en verde, 14 passed, exit 0 en ambos motores.
 
-`tests/connections_e2e.rs` tambien es `#[ignore]` y tambien necesita motores
-vivos, pero lleva sus DSN cableados en el propio test (3306 y Redis 6379, no la
-variable de entorno), asi que **no** lo cubre el comando de arriba. De sus 6
-tests, 3 exigen un motor: `e2e_mysql_live_connect_reports_version` y
-`e2e_mysql_live_through_db_layer` (MySQL), `e2e_redis_live_connect_reports_version`
-(Redis). Los otros 3 pasan sin servidor —`e2e_mysql_wrong_port_fails_with_clear_message`
-y `e2e_redis_wrong_port_fails_with_clear_message` apuntan a un puerto cerrado a
+`tests/connections_e2e.rs` se ejecuta en **dos** tramos. Tres de sus seis tests
+no necesitan servidor y salen en un `cargo test` normal, sin ninguna variable
+definida: `e2e_mysql_wrong_port_fails_with_clear_message` y
+`e2e_redis_wrong_port_fails_with_clear_message` apuntan a un puerto cerrado a
 proposito (3399/6399), y `e2e_config_store_workflow_like_ui` solo ejercita
-`ConfigStore` en un directorio temporal—, asi que hoy esa suite da
-`3 passed; 3 failed`.
+`ConfigStore` en un directorio temporal. Los otros tres si exigen un motor y
+estan `#[ignore]`: `e2e_mysql_live_connect_reports_version` y
+`e2e_mysql_live_through_db_layer` (MySQL) y `e2e_redis_live_connect_reports_version`
+(Redis).
+
+Los DSN vienen del entorno —`KESTREL_TEST_MYSQL_URL` y `KESTREL_TEST_REDIS_URL`,
+los mismos nombres que usan las cinco suites live— y no de un puerto cableado en
+el test: asi que el test verifica el servidor que se levanto, no el que el
+fichero de test suppose. Un `KESTREL_TEST_MYSQL_URL` ausente es un **fallo** con
+la receta de arriba, no un skip.
+
+```bash
+# Redis 7.4.11 — 1 test (el unico que ejercita el conector de Redis en todo el repo)
+KESTREL_TEST_REDIS_URL=redis://127.0.0.1:6379/0 \
+  cargo test --test connections_e2e -- --ignored
+
+# Los tres tests live de la suite, con MySQL o con MariaDB
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
+KESTREL_TEST_REDIS_URL=redis://127.0.0.1:6379/0 \
+  cargo test --test connections_e2e -- --ignored
+```
+
+Verificado el 2026-10-04 (KES-34): `3 passed; 0 failed; 3 ignored` sin ninguna
+variable, y `3 passed; 0 failed` con los motores vivos —las tres veces, contra
+`mysql:8` en 3307, `mariadb:11.4` en 3308 y `redis:7-alpine` en 6379. Antes de
+este cambio esa suite daba `3 passed; 3 failed` con los contenedores levantados:
+sus DSN apuntaban a 3306 y a un contenedor `kestrel-mysql` que ninguna receta
+crea.
 
 El example `spike_connectors` usa otras dos variables, `KESTREL_SPIKE_MYSQL_URL`
 y `KESTREL_SPIKE_REDIS_URL`; con la primera apuntando al mismo DSN de MySQL y la
