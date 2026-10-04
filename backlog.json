@@ -171,17 +171,17 @@
     {
       "id": "KES-9",
       "nombre": "Queries guardadas + carpetas (explorador por conexion)",
-      "descripcion": "Explorer tipo sistema de archivos de las consultas guardadas por conexion, visible en el workspace SQL (KES-7) y Python (KES-18) a la izquierda del editor (peticion del jefe 2026-09-26: 'un file explorer que muestra las queries que he guardado en esta BD'). Arbol con carpetas y archivos .sql/.py: crear, guardar, renombrar y eliminar consultas y carpetas, mover una consulta entre carpetas, abrirla en el editor con un clic y ejecutarla. Persistencia local en disco, versionada y separada por conexion, siguiendo el patron de connections.json (config::kestrel_config_dir()).",
-      "estado": "Todo",
+      "descripcion": "Explorer tipo sistema de archivos de las consultas guardadas por conexion, visible en el workspace SQL (KES-7) y Python (KES-18) a la izquierda del editor (peticion del jefe 2026-09-26: 'un file explorer que muestra las queries que he guardado en esta BD'). Arbol con carpetas y archivos .sql/.py: crear, guardar, renombrar y eliminar consultas y carpetas, mover una consulta entre carpetas, abrirla en el editor con un clic y ejecutarla. Persistencia local en disco, versionada y separada por conexion, siguiendo el patron de connections.json (config::kestrel_config_dir()).\n\nReescrito pm 2026-10-04 antes de implementarlo. Primera correccion: el criterio 4 pedia abrir la consulta en el editor y ejecutarla desde ahi, pero el editor es KES-7, que no existe todavia; el texto escondia una dependencia hacia adelante que hacia el criterio indemostrable. KES-9 entrega el explorador, el almacen y la peticion de apertura con su contenido y su ruta, y el atado al editor queda donde pertenece: KES-7 para .sql (su criterio 6 ya lo pide) y KES-18 para .py. Segunda correccion, y es la decision de almacenamiento: las consultas se guardan como ficheros reales en un directorio por conexion, no como un JSON con el contenido dentro. Lo pide la propia peticion del jefe —un file explorer de las queries que he guardado— y tiene tres ventajas que el JSON no da: el usuario puede respaldar y editar sus consultas con otras herramientas, mover y renombrar es el rename del sistema de ficheros, y un fallo al escribir afecta a una consulta en vez de a todas. Tercera correccion, y es donde el almacen se separa de connections.json: alli una version desconocida se resetea a vacio porque una configuracion se reescribe en un minuto; aqui un reset esconderia consultas reales del usuario en silencio, de modo que una version desconocida se rechaza y se dice, nunca se borra. Cuarta: el nombre de una consulta lo elige el usuario y se convierte en parte de una ruta, de modo que el camino que llega del frontend se valida componente a componente y se rechazan los enlaces simbolicos: leer una consulta no puede salir del directorio de su conexion.",
+      "estado": "Done",
       "prioridad": "P1",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-10-04",
+      "fecha_fin": "2026-10-04",
+      "commit": "9ddf308",
       "criterios_aceptacion": [
         "Arbol de carpetas/archivos por conexion en el panel izquierdo del workspace",
         "Crear, guardar, renombrar y eliminar consulta (.sql o .py segun el workspace)",
         "Crear, renombrar y eliminar carpetas, y mover consultas entre carpetas",
-        "Abrir una consulta en el editor con un clic y ejecutarla desde ahi",
+        "Un clic en una consulta pide su contenido y su ruta al workspace, que es lo que el editor consumira; KES-9 demuestra la peticion, el contenido devuelto y que el explorador no depende de que exista editor (el atado al editor de SQL lo anade KES-7 y el de Python KES-18)",
         "Persistencia local versionada e independiente por conexion (mismo patron que connections.json)",
         "Errores de persistencia visibles; no se pierde el contenido al guardar",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
