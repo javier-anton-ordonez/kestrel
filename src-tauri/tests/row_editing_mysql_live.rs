@@ -1,8 +1,15 @@
 //! Optional live coverage for the row-editing path on MySQL/MariaDB.
 //!
-//! Set `KESTREL_TEST_MYSQL_URL` to run; otherwise each test reports SKIP and the
-//! no-server baseline stays green — the same policy as
-//! `data_grid_mysql_live.rs` (docker recipe in `docs/adr-002-connectors.md` §4).
+//! These tests are `#[ignore]`d and opt-in — `cargo test` reports them as
+//! ignored, so a green baseline never stands for "the live coverage ran":
+//!
+//! ```sh
+//! cargo test --test row_editing_mysql_live -- --ignored
+//! ```
+//!
+//! `KESTREL_TEST_MYSQL_URL` must point at a reachable MySQL/MariaDB; without one
+//! the run fails instead of skipping. Container recipe:
+//! `docs/adr-002-connectors.md` §4.
 //!
 //! What only a live server can prove: that MySQL's `information_schema`
 //! reports a view as `VIEW` so the write is refused, that the driver hands back
@@ -17,6 +24,14 @@ use kestrel_lib::db::{
 };
 
 const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
+
+const START_MYSQL: &str = "\
+docker run -d --name kestrel-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
+  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
+  -p 3307:3306 mysql:8";
+
+const MYSQL_DSN: &str = "mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test";
 
 fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     let rest = url.strip_prefix("mysql://")?;
@@ -40,22 +55,38 @@ fn url_to_config(url: &str) -> Option<ConnectionConfig> {
     })
 }
 
-fn live_connector() -> Option<Box<dyn Connector>> {
+/// These DSNs end up in panic messages and, from there, in pasted bug reports,
+/// so a panic may echo the endpoint but never the credentials.
+fn redact_password(url: &str) -> String {
+    match url.rsplit_once('@') {
+        Some((_, endpoint)) => format!("mysql://***@{endpoint}"),
+        None => "no @ in it".to_string(),
+    }
+}
+
+/// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
+/// the caller explicitly asked for instead of quietly counting as a pass.
+fn live_connector() -> Box<dyn Connector> {
     let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
-        eprintln!("SKIPPED: {MYSQL_URL_ENV} not set (no live MySQL/MariaDB)");
-        return None;
+        panic!(
+            "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
+             {START_MYSQL}\n\
+             export {MYSQL_URL_ENV}={MYSQL_DSN}\n\
+             MariaDB: same, on port 3308. Exact command: docs/adr-002-connectors.md §4"
+        );
     };
     let Some(config) = url_to_config(&url) else {
-        eprintln!("SKIPPED: cannot parse {MYSQL_URL_ENV}");
-        return None;
+        panic!(
+            "cannot parse {MYSQL_URL_ENV} ({}): expected mysql://user:pass@host:port/db",
+            redact_password(&url)
+        );
     };
-    match connect(config) {
-        Ok(connector) => Some(connector),
-        Err(err) => {
-            eprintln!("SKIPPED: MySQL/MariaDB not reachable: {err}");
-            None
-        }
-    }
+    connect(config).unwrap_or_else(|err| {
+        panic!(
+            "MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}\n\
+             (a DSN without a port defaults to 3306; the containers of ADR-002 §4 are 3307 and 3308)"
+        )
+    })
 }
 
 fn values(pairs: &[(&str, EditValue)]) -> std::collections::BTreeMap<String, EditValue> {
@@ -89,10 +120,9 @@ fn display(cell: &TableCell) -> String {
 }
 
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_writes_are_anchored_to_the_primary_key() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes6_write_t";
     connector
         .execute(&format!("DROP TABLE IF EXISTS {table}"))
@@ -199,10 +229,9 @@ fn mysql_writes_are_anchored_to_the_primary_key() {
 }
 
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_reports_its_own_constraint_message_and_refuses_views() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes6_write_v";
     let view = "kes6_write_v_view";
     connector
@@ -298,10 +327,9 @@ fn mysql_reports_its_own_constraint_message_and_refuses_views() {
 }
 
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_keyless_rows_are_only_written_when_the_whole_row_is_unique() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes6_write_k";
     connector
         .execute(&format!("DROP TABLE IF EXISTS {table}"))
@@ -389,10 +417,9 @@ fn mysql_keyless_rows_are_only_written_when_the_whole_row_is_unique() {
 }
 
 #[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
-    let Some(mut connector) = live_connector() else {
-        return;
-    };
+    let mut connector = live_connector();
     let table = "kes6_write_t_types";
     let odd = "kes6_write_odd\"table";
     // The odd table and column names carry MySQL's own quote character: a name

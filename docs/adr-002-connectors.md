@@ -122,24 +122,55 @@ docker run -d --name kestrel-mariadb-test \
   -e MARIADB_ROOT_PASSWORD=kestrel -e MARIADB_DATABASE=kestrel_test \
   -e MARIADB_USER=kestrel -e MARIADB_PASSWORD=kestrel \
   -p 3308:3306 mariadb:11.4
+
+# `docker run -d` vuelve antes de que el servidor acepte conexiones (10-20 s en
+# mysql:8): sin esta espera los tests live fallan con "connection refused".
+docker logs kestrel-mysql-test 2>&1 | grep -m1 "ready for connections"
+docker logs kestrel-mariadb-test 2>&1 | grep -m1 "ready for connections"
 ```
 
-**Variable de entorno.** El harness de tests lee una sola variable,
-`KESTREL_TEST_MYSQL_URL`, y la usan `connector_mysql_live`, `schema_mysql_live`,
-`data_grid_mysql_live` y `data_grid_mysql_ordering_facts`; el mismo DSN sirve
-para MySQL y para MariaDB, porque el test habla el protocolo comun:
+**Variable de entorno.** Las cinco suites live (`connector_mysql_live`,
+`schema_mysql_live`, `data_grid_mysql_live`, `data_grid_mysql_ordering_facts` y
+`row_editing_mysql_live`) leen una sola variable, `KESTREL_TEST_MYSQL_URL`; el
+mismo DSN sirve para MySQL y para MariaDB, porque el test habla el protocolo
+comun.
+
+**Los tests live son `#[ignore]`** (igual que los de `connections_e2e`). Un
+`cargo test` normal no los ejecuta y los cuenta como *ignored*, nunca como
+*passed*: un baseline verde no puede querer decir "la cobertura live paso".
+Correrlos exige el `-- --ignored` explicito, y entonces un DSN ausente o un
+motor parado **es un fallo** — el helper `live_connector` de cada suite aborta
+con el comando para levantar el contenedor, no con un SKIP.
 
 ```bash
-# MySQL 8.4.11
+# MySQL 8.4.11 — 14 tests (2 + 2 + 5 + 1 + 4)
 KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
   cargo test --test connector_mysql_live --test schema_mysql_live \
-             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts
+             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
+             --test row_editing_mysql_live -- --ignored
 
-# MariaDB 11.4.13 (10 tests, los mismos)
+# MariaDB 11.4.13 — los mismos 14 tests
 KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3308/kestrel_test \
   cargo test --test connector_mysql_live --test schema_mysql_live \
-             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts
+             --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
+             --test row_editing_mysql_live -- --ignored
 ```
+
+La salida de esa corrida se pega tal cual en el informe del ticket: es la
+unica evidencia de que la cobertura live paso de verdad. Verificada el
+2026-10-03 (KES-30) contra `mysql:8` 8.4.11 en 3307 y `mariadb:11.4` en 3308:
+las cinco suites en verde, 14 passed, exit 0 en ambos motores.
+
+`tests/connections_e2e.rs` tambien es `#[ignore]` y tambien necesita motores
+vivos, pero lleva sus DSN cableados en el propio test (3306 y Redis 6379, no la
+variable de entorno), asi que **no** lo cubre el comando de arriba. De sus 6
+tests, 3 exigen un motor: `e2e_mysql_live_connect_reports_version` y
+`e2e_mysql_live_through_db_layer` (MySQL), `e2e_redis_live_connect_reports_version`
+(Redis). Los otros 3 pasan sin servidor —`e2e_mysql_wrong_port_fails_with_clear_message`
+y `e2e_redis_wrong_port_fails_with_clear_message` apuntan a un puerto cerrado a
+proposito (3399/6399), y `e2e_config_store_workflow_like_ui` solo ejercita
+`ConfigStore` en un directorio temporal—, asi que hoy esa suite da
+`3 passed; 3 failed`.
 
 El example `spike_connectors` usa otras dos variables, `KESTREL_SPIKE_MYSQL_URL`
 y `KESTREL_SPIKE_REDIS_URL`; con la primera apuntando al mismo DSN de MySQL y la
@@ -148,14 +179,21 @@ segunda a `redis://127.0.0.1:6379/0` el `SUMMARY` sale
 
 - **Sin seeding manual**: cada test live crea sus propias tablas y vistas con un
   prefijo propio y las dropea al terminar, asi que basta con que la BD exista.
-- **Un DSN sin definir o inalcanzable no rompe el baseline**: los tests live
-  reportan SKIP y pasan (exit 0), y el example se salta los daemons que no
-  esten en marcha. Solo SQLite es *required-verified*.
+- **Un DSN sin definir o inalcanzable no rompe el baseline, pero tampoco lo
+  valida**: los tests live llevan `#[ignore]`, asi que un `cargo test` normal
+  los cuenta como *ignored* y el baseline sigue verde; si se pide la suite live
+  con `-- --ignored` y no hay motor, eso **falla**. Antes (hasta KES-30,
+  2026-10-03) imprimian SKIP por stderr y contaban como *passed*: por eso dos
+  tests live de KES-6 llevaban tiempo sin ejecutarse, y no podian pasar, sin que
+  el verde lo delatara. El example `spike_connectors` si se salta los daemons que
+  no esten en marcha; solo SQLite es *required-verified*.
 - **Cuidado con los nombres copiados de una sesion vieja**: un contenedor parado
   sigue ocupando su nombre y hace fallar el `docker run` (p. ej. un
-  `kestrel-mysql-kes15` parado de KES-15), y un DSN antiguo como
-  `root:secret@127.0.0.1:3306/mydb` no corresponde a estos contenedores. Verifica
-  `docker ps` y la variable antes de fiarte de un nombre o un DSN de otro ADR.
+  `kestrel-mysql-kes15` parado de KES-15, o el `kestrel-mysql-test` de una
+  sesion anterior), y un DSN antiguo como `root:secret@127.0.0.1:3306/mydb` no
+  corresponde a estos contenedores. Verifica `docker ps` y la variable antes de
+  fiarte de un nombre o un DSN de otro ADR; si el contenedor parado ya es el de
+  esta receta, `docker start kestrel-mysql-test` lo revive sin recrearlo.
 - El test de error-path (`tests/connector_offline.rs`, puerto cerrado ->
   `ConnectorError` para MySQL/Redis) sigue siendo parte del baseline y no
   necesita servidor.
@@ -180,11 +218,12 @@ para poder correr MySQL y MariaDB a la vez.
   `ConnectorError::MySql`; el `affected_rows` se lee **antes** del drenado
   (mientras el estado es aun el OK packet) para que un error posterior no lo
   anule.
-- Test: `tests/connector_mysql_live.rs` (motor live requerido; skip si no hay
-  motor). Cubre: (1) `INSERT; SELECT * FROM missing` -> Err, nunca Ok con
-  affected_rows=0; (2) `SELECT 1; SELECT * FROM missing` -> Err (no Ok con
-  primer set y error silencioso); (3) `INSERT; SELECT` -> Ok conservando el
-  `affected_rows` del DML previo; (4) conexion usable tras un batch fallido.
+- Test: `tests/connector_mysql_live.rs` (motor live requerido; `#[ignore]`, o
+  sea que se corre con `-- --ignored` y sin motor falla). Cubre:
+  (1) `INSERT; SELECT * FROM missing` -> Err, nunca Ok con affected_rows=0;
+  (2) `SELECT 1; SELECT * FROM missing` -> Err (no Ok con primer set y error
+  silencioso); (3) `INSERT; SELECT` -> Ok conservando el `affected_rows` del DML
+  previo; (4) conexion usable tras un batch fallido.
 - Verificado live el 2026-09-24 contra `mysql:8` dockerizado (ver §4).
 
 ## Consecuencias
