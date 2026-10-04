@@ -651,9 +651,9 @@
       "id": "KES-34",
       "nombre": "connections_e2e.rs apunta a un MySQL y un Redis que la receta no crea",
       "descripcion": "Hallazgo de KES-30 (2026-10-04). El fichero src-tauri/tests/connections_e2e.rs tiene los DSN cableados en el codigo (port: Some(3306) en mysql_entry, Some(6379) en redis_entry) mientras que ADR-002 seccion 4 publica los contenedores en 3307 (mysql:8) y 3308 (mariadb:11.4). Sus mensajes de #[ignore] nombran contenedores que ninguna receta crea: kestrel-mysql y kestrel-redis. Medido el 2026-10-04 con los dos contenedores de ADR-002 levantados: cargo test --test connections_e2e -- --ignored da 3 passed y 3 failed. Ademas hay una segunda mitad: tres de sus seis tests NO necesitan servidor — e2e_config_store_workflow_like_ui solo usa un directorio temporal, y e2e_mysql_wrong_port_fails_with_clear_message (3399) y e2e_redis_wrong_port_fails_with_clear_message (6399) apuntan a puertos deliberadamente cerrados para probar el camino de error — y estan marcados #[ignore] igual, con lo que su verde nunca se ve en una corrida normal. Redis es ademas el unico sitio donde se ejercita el conector de Redis, y no hay receta de Redis en ningun sitio del repo.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-04",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
