@@ -58,7 +58,6 @@
   import { planBody } from "../gridBody";
   import {
     focusSurvives,
-    isTabStop,
     moveFocus,
     scrollToRevealRow,
     tabStop,
@@ -257,8 +256,9 @@
     pageSize: Math.max(1, Math.floor(Math.max(0, viewportHeight - HEADER_HEIGHT) / ROW_HEIGHT)),
   });
   // The one cell that carries `tabindex="0"`. Every other cell is reachable with
-  // the arrows but not with Tab, which is what `role="grid"` promises.
-  const focusStop = $derived(tabStop(focus, focusBounds));
+  // the arrows but not with Tab, which is what `role="grid"` promises. It is
+  // resolved against the mounted window so the grid is always enterable.
+  const focusStop = $derived(tabStop(focus, focusBounds, bodyPlan));
   const writable = $derived(isWritable(table));
   // A view has no write to make, so the row number column keeps no checkbox.
   const rowNumberWidth = $derived(
@@ -493,7 +493,9 @@
 
   /** The `tabindex` that keeps one cell the grid's only tab stop. */
   function cellTabIndex(rowIndex: number, columnIndex: number): 0 | -1 {
-    return isTabStop(focus, focusBounds, { rowIndex, columnIndex }) ? 0 : -1;
+    const cell = focusStop;
+    if (cell === null || cell.rowIndex !== rowIndex || cell.columnIndex !== columnIndex) return -1;
+    return 0;
   }
 
   async function load(targetPage: number = loadedPage) {

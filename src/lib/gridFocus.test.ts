@@ -6,7 +6,6 @@ import { planBody } from "./gridBody.ts";
 import {
   firstCell,
   focusSurvives,
-  isTabStop,
   moveFocus,
   scrollToRevealRow,
   tabStop,
@@ -43,15 +42,62 @@ test("only the focused cell is the tab stop, out of a page that has hundreds of 
   const page = bounds();
   assert.deepEqual(tabStop(focus, page), at(37, 2));
 
+  const stop = tabStop(focus, page);
   const stops = [];
   for (let rowIndex = 0; rowIndex < page.rowCount; rowIndex += 1) {
     for (let columnIndex = 0; columnIndex < page.columnCount; columnIndex += 1) {
-      if (isTabStop(focus, page, at(rowIndex, columnIndex))) stops.push(at(rowIndex, columnIndex));
+      const cell = at(rowIndex, columnIndex);
+      if (stop !== null && cell.rowIndex === stop.rowIndex && cell.columnIndex === stop.columnIndex) {
+        stops.push(cell);
+      }
     }
   }
   assert.deepEqual(stops, [at(37, 2)], "2000 cells, one tab stop");
-  assert.equal(isTabStop(focus, page, at(37, 1)), false);
-  assert.equal(isTabStop(focus, page, at(38, 2)), false);
+  assert.notDeepEqual(at(37, 1), stop);
+  assert.notDeepEqual(at(38, 2), stop);
+});
+
+test("the tab stop is never on a row the window does not have", () => {
+  const page = bounds();
+  const window = { first: 0, last: 26 };
+
+  assert.deepEqual(tabStop(at(9, 3), page, window), at(9, 3), "a mounted row keeps it");
+  assert.deepEqual(
+    tabStop(at(400, 3), page, window),
+    at(0, 3),
+    "a row the reload scrolled away from hands the stop to the first mounted row",
+  );
+  assert.deepEqual(
+    tabStop(at(400, 3), page, { first: 12, last: 40 }),
+    at(12, 3),
+    "the column is kept, so a user returns to the same field",
+  );
+  assert.deepEqual(
+    tabStop(at(80, 3), bounds({ rowCount: 100 }), { first: 480, last: 520 }),
+    at(99, 3),
+    "a window claiming rows past the end of the page still gets a real row",
+  );
+});
+
+test("the tab stop always lands on a row the window has, however the two disagree", () => {
+  const page = bounds();
+  for (const window of [
+    { first: 0, last: 26 },
+    { first: 30, last: 56 },
+    { first: 400, last: 426 },
+    { first: 474, last: 500 },
+  ]) {
+    for (const focus of [null, at(4, 1), at(37, 2), at(400, 3), at(499, 7)]) {
+      const stop = tabStop(focus, page, window);
+      assert.notEqual(stop, null, `a stop is published for ${JSON.stringify(focus)}`);
+      const cell = stop as CellPosition;
+      assert.ok(
+        cell.rowIndex >= window.first && cell.rowIndex < window.last,
+        `row ${cell.rowIndex} is outside the window ${JSON.stringify(window)} for ${JSON.stringify(focus)}`,
+      );
+      assert.ok(cell.columnIndex >= 0 && cell.columnIndex < page.columnCount);
+    }
+  }
 });
 
 test("a page with no cells publishes no tab stop at all", () => {

@@ -63,20 +63,24 @@ export function firstCell(bounds: FocusBounds): CellPosition | null {
  * A grid with no remembered focus still needs one way in, and it has to be a cell
  * that exists — publishing a tab stop on a cell outside the page is how a grid ends
  * up unreachable by keyboard.
+ *
+ * `mounted` is the range of rows the window has in the DOM, which only the component
+ * knows. A focus on a row outside it would leave the grid with no way in at all: the
+ * cell is not rendered, so Tab steps straight over the whole grid and Shift+Tab
+ * returns to nothing. The stop moves to the first mounted row, which is where the
+ * viewport already sits after the scroll that unmounted the focused row.
  */
-export function tabStop(focus: GridFocus, bounds: FocusBounds): CellPosition | null {
-  if (!reachable(bounds)) return null;
-  return focusInside(focus, bounds) ?? firstCell(bounds);
-}
-
-/** Whether this cell is the grid's one tab stop. */
-export function isTabStop(
+export function tabStop(
   focus: GridFocus,
   bounds: FocusBounds,
-  position: CellPosition,
-): boolean {
-  const stop = tabStop(focus, bounds);
-  return stop !== null && stop.rowIndex === position.rowIndex && stop.columnIndex === position.columnIndex;
+  mounted?: { first: number; last: number },
+): CellPosition | null {
+  if (!reachable(bounds)) return null;
+  const cell = focusInside(focus, bounds) ?? firstCell(bounds);
+  if (cell === null || mounted === undefined) return cell;
+  if (cell.rowIndex >= mounted.first && cell.rowIndex < mounted.last) return cell;
+  const first = clamp(mounted.first, 0, bounds.rowCount - 1);
+  return { rowIndex: first, columnIndex: cell.columnIndex };
 }
 
 /**
