@@ -797,8 +797,11 @@ test("a write the engine accepted and stored nothing is not reported as one that
   assert.equal(nothing.draft?.kind, "stored", "and the editor keeps the typing, which was never stored");
   assert.equal(draftText(nothing, TABLE, 1), "Ada Lovelace");
   assert.match(nothing.error ?? "", /^Nothing was saved:/, "the outcome is named, not left to be guessed");
-  assert.match(nothing.error ?? "", /That row is gone/, "and it says what a 0 count can mean for a row");
-  assert.match(nothing.error ?? "", /already held the value/, "both of them, because MySQL counts rows changed");
+  assert.match(
+    nothing.error ?? "",
+    /no row matched/,
+    "a 0 on an UPDATE can only be a row the anchor no longer names: every connector counts matched rows",
+  );
   assert.doesNotMatch(
     nothing.error ?? "",
     /error|failed|refused/i,

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use mysql::consts::CapabilityFlags;
 use mysql::params;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
@@ -69,6 +70,16 @@ impl MySqlConnector {
         })
     }
 
+    /// Opens a connection whose `UPDATE` reports **rows matched**, not rows
+    /// **changed**. That is the contract every write path in this connector relies
+    /// on, and `CLIENT_FOUND_ROWS` is what buys it: without the flag the server
+    /// counts a row as affected only when the new value differs from the old, so
+    /// writing `1.50` into a `DOUBLE` holding `1.5` saves correctly and still
+    /// answers 0 — which the UI has to render as a failed write.
+    ///
+    /// Only `UPDATE` changes meaning: `INSERT` and `DELETE` were already
+    /// matched-counted, and SQLite (which counts matched rows natively) is the
+    /// reference behaviour this restores.
     pub fn connect(
         host: &str,
         port: u16,
@@ -81,7 +92,8 @@ impl MySqlConnector {
             .tcp_port(port)
             .user(Some(user))
             .pass(Some(password))
-            .db_name(Some(database));
+            .db_name(Some(database))
+            .additional_capabilities(CapabilityFlags::CLIENT_FOUND_ROWS);
         let conn = Conn::new(opts)?;
         Ok(Self {
             conn,
