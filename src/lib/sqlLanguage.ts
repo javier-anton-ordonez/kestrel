@@ -238,7 +238,11 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
       });
     }
   }
-  return offers.sort((left, right) => left.label.length - right.label.length || left.label.localeCompare(right.label));
+  // A word the user has already finished in full has nothing to complete to, and
+  // offering it back is a popup with one entry that changes nothing when accepted.
+  return offers
+    .filter((offer) => offer.label.toLowerCase() !== prefix)
+    .sort((left, right) => left.label.length - right.label.length || left.label.localeCompare(right.label));
 }
 
 /** A 1-based line and column, which is how engines count and how the gutter shows it. */

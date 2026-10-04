@@ -166,3 +166,19 @@ test("a chosen completion replaces the word instead of piling onto it", () => {
   assert.equal(replaceRange("SELECT crea", 7, 11, "create"), "SELECT create");
   assert.equal(replaceRange("SELECT ", 7, 7, "count"), "SELECT count");
 });
+
+test("a word already typed in full is not offered back to the user", () => {
+  assert.ok(
+    !completionAt("SELECT", 6, SCHEMA).some((offer) => offer.label === "SELECT"),
+    "the keyword the user just finished is not in its own popup",
+  );
+  assert.ok(
+    !completionAt("select * from orders", 20, SCHEMA).some((offer) => offer.label === "orders"),
+    "nor is the table name",
+  );
+  assert.deepEqual(
+    completionAt("SELECT order", 12, SCHEMA).map((offer) => offer.label),
+    ["orders"],
+    "the keyword the word already spells is dropped and the table that extends it is not",
+  );
+});

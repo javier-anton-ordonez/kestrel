@@ -1,17 +1,20 @@
 <script lang="ts">
-  // SQL workspace: the saved-query explorer on the left, the query's text on the
-  // right — KES-9; the editor that runs what is written here arrives with KES-7.
+  // SQL workspace: the saved-query explorer on the left, the query's text and the
+  // editor that runs it on the right (KES-7).
   //
   // A query the user opens arrives here as a path and its text, which is all the
   // explorer knows: reading the file is the store's job, so the panel never holds
   // content it did not ask for, and this pane never fetches anything to show what
   // was clicked.
   //
-  // The textarea is not an editor and does not pretend to be one. It is here so
-  // that creating a query and filling it in is a complete loop today; KES-7
-  // replaces this pane, and keeps the save the loop already has.
+  // Running is the workspace's job and not the editor's: the editor owns the text
+  // and says which line the caret is on, and it is here that the run is asked for,
+  // because the run is a statement about the connection and not about a widget.
   import QueryExplorer from "../QueryExplorer.svelte";
-  import { describeInvokeError, saveQuery } from "../../api";
+  import SqlEditor from "../SqlEditor.svelte";
+  import QueryResults from "../QueryResults.svelte";
+  import { describeInvokeError, getSchema, runQuery, saveQuery } from "../../api";
+  import type { QueryRun, SchemaTree } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
 
   let { connection, entry }: WorkspaceProps = $props();
@@ -19,11 +22,18 @@
   let open = $state<{ path: string; content: string; saved: string } | null>(null);
   let saving = $state(false);
   let error = $state<string | null>(null);
+  let running = $state(false);
+  let run = $state<QueryRun | null>(null);
+  let failureLine = $state<number | null>(null);
+  let activeSet = $state(0);
+  let schema = $state<SchemaTree | null>(null);
 
   /** A query just created arrives empty, and the pane opens it for writing. */
   function opened(query: { path: string; content: string }) {
     open = { ...query, saved: query.content };
     error = null;
+    run = null;
+    failureLine = null;
   }
 
   const dirty = $derived(open !== null && open.content !== open.saved);
@@ -46,36 +56,102 @@
       saving = false;
     }
   }
+
+  // The completion popup offers the tables and columns of this connection, and a
+  // connection that cannot be introspected costs the popup its schema offers, not
+  // the script the user is writing.
+  $effect(() => {
+    let live = true;
+    void getSchema(connection)
+      .then((tree) => {
+        if (live) schema = tree;
+      })
+      .catch(() => {
+        if (live) schema = null;
+      });
+    return () => {
+      live = false;
+      schema = null;
+    };
+  });
+
+  async function execute(onlyLine: number | null) {
+    if (running || open === null) return;
+    running = true;
+    error = null;
+    failureLine = null;
+    const sql = open.content;
+    try {
+      const answer = await runQuery(connection, sql, onlyLine);
+      run = answer;
+      activeSet = answer.sets.length > 0 ? answer.sets.length - 1 : 0;
+      if (answer.failure !== null) {
+        failureLine = answer.failure.line;
+        error = answer.failure.message;
+      }
+    } catch (err) {
+      // A transport failure (the connection is gone, the engine refused the
+      // socket) arrives here instead of as a failed statement, and it says
+      // nothing about a line.
+      error = describeInvokeError(err);
+      run = null;
+    } finally {
+      running = false;
+    }
+  }
 </script>
 
 <section class="workspace" aria-label={`${entry.label} · ${connection.name}`}>
   <QueryExplorer {connection} onOpen={opened} />
-  <div class="text-pane">
+  <div class="editor-pane">
     {#if open === null}
-      <div class="text-empty">
+      <div class="editor-empty">
         <p class="empty-title">No query open</p>
         <p class="empty-copy">
-          Pick a saved query in the explorer to see its text here. Writing and running
-          queries lands in KES-7.
+          Pick a saved query in the explorer, or create one, to write and run it here.
         </p>
       </div>
     {:else}
-      <header class="text-head">
-        <span class="text-name">{open.path}</span>
-        {#if dirty}<span class="text-dirty" title="Unsaved changes">Unsaved</span>{/if}
+      <header class="editor-head">
+        <span class="editor-name">{open.path}</span>
+        {#if dirty}<span class="editor-dirty" title="Unsaved changes">Unsaved</span>{/if}
         <button class="btn" type="button" disabled={!dirty || saving} onclick={() => void save()}>
           {saving ? "Saving…" : "Save"}
         </button>
+        <button
+          class="btn btn-primary"
+          type="button"
+          disabled={running}
+          title="Run the whole script (Ctrl/⌘+Enter)"
+          onclick={() => void execute(null)}
+        >
+          {running ? "Running…" : "Run"}
+        </button>
       </header>
       {#if error !== null}
-        <p class="text-error" role="alert">{error}</p>
+        <p class="editor-error" role="alert">
+          {#if failureLine !== null}
+            <span class="editor-error-where">Line {failureLine}</span>
+          {/if}
+          {error}
+        </p>
       {/if}
-      <textarea
-        class="text-body"
-        aria-label={`Text of ${open.path}`}
-        spellcheck="false"
-        bind:value={open.content}
-      ></textarea>
+      <div class="editor-body">
+        <SqlEditor
+          text={open.content}
+          {schema}
+          {running}
+          onText={(next) => {
+            if (open !== null) open = { ...open, content: next };
+          }}
+          onRun={(onlyLine) => void execute(onlyLine)}
+        />
+        <QueryResults
+          sets={run?.sets ?? []}
+          active={activeSet}
+          onSelect={(index) => (activeSet = index)}
+        />
+      </div>
     {/if}
   </div>
 </section>
@@ -88,14 +164,14 @@
     min-width: 0;
   }
 
-  .text-pane {
+  .editor-pane {
     display: flex;
     flex: 1;
     min-width: 0;
     flex-direction: column;
   }
 
-  .text-head {
+  .editor-head {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -103,41 +179,42 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .text-name {
+  .editor-name {
     flex: 1;
     font-weight: var(--font-weight-strong);
     font-size: var(--font-size-body);
   }
 
-  .text-dirty {
+  .editor-dirty {
     color: var(--text-muted);
-    font-size: var(--font-size-small);
+    font-size: var(--font-size-body);
   }
 
-  .text-error {
+  .editor-error {
+    display: flex;
+    gap: 8px;
     margin: 0;
     padding: 8px 12px;
-    color: var(--danger, #d14343);
+    color: var(--error);
+    font-family: var(--font-code);
     font-size: var(--font-size-body);
   }
 
-  .text-body {
+  .editor-error-where {
+    flex: none;
+    color: var(--warning);
+  }
+
+  .editor-body {
+    display: flex;
     flex: 1;
-    width: 100%;
-    padding: 12px;
-    border: none;
-    resize: none;
-    font-family: var(--font-mono, monospace);
-    font-size: var(--font-size-body);
-    background: transparent;
-    color: var(--text-primary);
+    min-height: 0;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px;
   }
 
-  .text-body:focus-visible {
-    outline: none;
-  }
-
-  .text-empty {
+  .editor-empty {
     display: flex;
     flex: 1;
     flex-direction: column;

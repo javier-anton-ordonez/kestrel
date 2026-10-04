@@ -10,6 +10,7 @@ import type {
   QueryContent,
   QueryNode,
   QueryNodeKind,
+  QueryRun,
   SchemaTree,
   TablePage,
   TablePageRequest,
@@ -125,6 +126,17 @@ export function moveQueryNode(
 /** Delete a query, or a folder with its contents. */
 export function deleteQueryNode(connectionId: string, path: string): Promise<void> {
   return invoke("delete_query_node", { connectionId, path });
+}
+
+/** Run a SQL script against a connection. The backend splits it into
+ *  statements, stops at the first one that fails and reports the line where it
+ *  began, so `onlyLine` is a line number (1-based) and not a flag. */
+export function runQuery(
+  config: ConnectionEntry,
+  sql: string,
+  onlyLine: number | null,
+): Promise<QueryRun> {
+  return invoke("run_query", { config, sql, onlyLine });
 }
 
 /** Normalize a rejected invoke into a readable message. */

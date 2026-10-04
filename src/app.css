@@ -37,6 +37,15 @@
   --error: #e34b52;
   --warning: #d9a441;
 
+  /* Code tokens (KES-7). The editor is the only consumer; they live here with
+     the rest of the palette so no component carries its own colours. */
+  --code-keyword: #c792ea;
+  --code-string: #25c98a;
+  --code-number: #d9a441;
+  --code-comment: #73767f;
+  --code-punctuation: #a4a7ae;
+  --code-identifier: #e8e9ec;
+
   /* Radii (spec §7 / §21) */
   --radius-sm: 5px;
   --radius-md: 7px;
