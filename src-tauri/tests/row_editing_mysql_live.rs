@@ -230,6 +230,67 @@ fn mysql_writes_are_anchored_to_the_primary_key() {
 
 #[test]
 #[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+fn mysql_counts_the_rows_an_update_matched_not_the_rows_it_changed() {
+    let mut connector = live_connector();
+    let table = "kes33_found_rows";
+    connector
+        .execute(&format!("DROP TABLE IF EXISTS {table}"))
+        .expect("drop old table");
+    connector
+        .execute(&format!(
+            "CREATE TABLE {table} (
+                 id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                 ratio DOUBLE NOT NULL
+             )"
+        ))
+        .expect("create table");
+    connector
+        .execute(&format!("INSERT INTO {table} (ratio) VALUES (1.5)"))
+        .expect("seed row");
+
+    // The same number written another way. The write is correct and the stored
+    // value is untouched, so a server counting *changed* rows answers 0 here —
+    // and a 0 is what the UI turns into "nothing was saved".
+    let updated = connector
+        .update_row(&UpdateRowRequest {
+            table: table.to_string(),
+            values: values(&[("ratio", text("1.50"))]),
+            anchor: values(&[("id", EditValue::Integer(1))]),
+        })
+        .expect("update a row to the value it already holds");
+    assert_eq!(
+        updated, 1,
+        "an UPDATE reports the rows it matched, so re-writing the same value still counts"
+    );
+    assert_eq!(
+        count(
+            &mut *connector,
+            &format!("SELECT COUNT(*) FROM {table} WHERE ratio = 1.5")
+        ),
+        1,
+        "the write really did store the value: a 0 above must not be a silent no-op"
+    );
+
+    // A row the anchor names nothing for is still a 0, which is what lets the UI
+    // tell "the row is gone" apart from "the write did not land".
+    assert_eq!(
+        connector
+            .update_row(&UpdateRowRequest {
+                table: table.to_string(),
+                values: values(&[("ratio", text("2.5"))]),
+                anchor: values(&[("id", EditValue::Integer(404))]),
+            })
+            .expect("update of an absent row"),
+        0
+    );
+
+    connector
+        .execute(&format!("DROP TABLE {table}"))
+        .expect("drop table");
+}
+
+#[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
 fn mysql_reports_its_own_constraint_message_and_refuses_views() {
     let mut connector = live_connector();
     let table = "kes6_write_v";

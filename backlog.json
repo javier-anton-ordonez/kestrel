@@ -633,9 +633,9 @@
       "id": "KES-33",
       "nombre": "Un UPDATE que no cambia nada se cuenta como fila no tocada en MySQL",
       "descripcion": "Hallazgo de KES-26 (2026-10-04). El conector de MySQL construye su OptsBuilder sin CLIENT_FOUND_ROWS, y el crate mysql 28.0.2 no lo anade por su cuenta (conn/mod.rs, get_client_flags). Sin ese flag, OkPacket::affected_rows de un UPDATE cuenta filas CAMBIADAS, no filas QUE COINCIDEN con el WHERE. Consecuencia para el usuario: escribe 1.50 en una REAL que ya valia 1.5, la escritura es correcta y el motor devuelve 0, y el grid dice que no se guardo nada. SQLite no sufre esto (cuenta filas coincidentes), asi que el mismo fallo se reproduce en un motor y en otro no. KES-26 solo pudo mitigarlo en el texto del mensaje ('el motor no cambio ninguna fila: esa fila ya no esta, o ya tenia ese valor'), que es honesto pero deja al usuario sin poder distinguir los dos casos. La reparacion dura es una linea en el conector Rust, y por eso es un ticket de backend y no del frontend. Toca src-tauri/src/db/mysql.rs.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-04",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [

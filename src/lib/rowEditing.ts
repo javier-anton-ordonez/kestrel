@@ -761,10 +761,12 @@ function deletedRowMatches(draft: RowDraft | null, deleted: EditValues[]): boole
  *
  * Nothing was stored, so the draft stays — the typing is still what the user wants —
  * and the selection goes with the page, which is about to be re-read. The message is
- * what the count is: a fact about rows, not an engine fault. An UPDATE that reports
- * no row can mean the row is gone *or* that the engine stored what it already held —
- * MySQL counts rows it changed, not rows it matched — so both are named rather than
- * guessing one.
+ * what the count is: a fact about rows, not an engine fault.
+ *
+ * A count of zero on an UPDATE can only mean the anchor named no row, because every
+ * connector here reports rows *matched* (MySQL needs `CLIENT_FOUND_ROWS` for it, and
+ * has it — see `db/mysql.rs`), so the message no longer offers the second cause it
+ * used to name.
  */
 export function writeSavedNothing(
   state: RowEditingState,
@@ -774,7 +776,7 @@ export function writeSavedNothing(
     wrote === "insert"
       ? "Nothing was inserted: the engine stored no row."
       : wrote === "update"
-        ? "Nothing was saved: the engine changed no row. That row is gone, or it already held the value."
+        ? "Nothing was saved: no row matched that row anymore."
         : "Nothing was deleted: those rows were already gone.";
   return { ...writeSettled(state), selected: [], error };
 }
