@@ -57,6 +57,16 @@
   import { rowNumberColumnWidth } from "../gridLayout";
   import { planBody } from "../gridBody";
   import {
+    focusSurvives,
+    isTabStop,
+    moveFocus,
+    scrollToRevealRow,
+    tabStop,
+    type FocusBounds,
+    type FocusStep,
+    type GridFocus,
+  } from "../gridFocus";
+  import {
     appliedSort,
     applyFilterInput,
     applyFilterRequest,
@@ -185,6 +195,8 @@
   let deleteRequestRefused = $state(false);
   let selectEditorOnFocus = $state(false);
   let pendingSwitch = $state<PendingSwitch | null>(null);
+  let focus: GridFocus = $state(null);
+  let focusPending = $state(false);
 
   let requestVersion = 0;
   let destroyed = false;
@@ -237,6 +249,16 @@
     }),
   );
   const bodyHeight = $derived(bodyPlan.count * ROW_HEIGHT);
+  // What the keyboard can move across: the rows of the page that is loaded, the
+  // columns the table has, and a screen measured from the window on screen.
+  const focusBounds = $derived<FocusBounds>({
+    rowCount: rows.length,
+    columnCount: columns.length,
+    pageSize: Math.max(1, Math.floor(Math.max(0, viewportHeight - HEADER_HEIGHT) / ROW_HEIGHT)),
+  });
+  // The one cell that carries `tabindex="0"`. Every other cell is reachable with
+  // the arrows but not with Tab, which is what `role="grid"` promises.
+  const focusStop = $derived(tabStop(focus, focusBounds));
   const writable = $derived(isWritable(table));
   // A view has no write to make, so the row number column keeps no checkbox.
   const rowNumberWidth = $derived(
@@ -367,6 +389,112 @@
       box.setSelectionRange(box.value.length, box.value.length);
     });
   });
+
+  /**
+   * A focus that a reload, a re-sort, a filter or a page-size change left pointing
+   * at a cell the page no longer has is moved onto the nearest one it does have.
+   *
+   * The alternative is a tab stop on a row nobody renders, which is how a grid ends
+   * up with no way in at all. Clamping rather than clearing is what makes the focus
+   * survive a reload instead of being thrown away by one.
+   */
+  $effect(() => {
+    const kept = focusSurvives(focus, focusBounds);
+    if (kept === null) return;
+    if (kept.rowIndex === focus?.rowIndex && kept.columnIndex === focus?.columnIndex) return;
+    focus = kept;
+  });
+
+  /**
+   * Hand DOM focus to the cell the state says holds it.
+   *
+   * The row the arrows reached can be outside the window, in which case the cell
+   * does not exist yet: the effect is left pending and the scroll below re-runs it
+   * once the window has mounted the row.
+   */
+  $effect(() => {
+    const cell = focusStop;
+    const mounted = mountedRows.length;
+    const box = viewport;
+    if (!focusPending || cell === null || box === null || mounted === 0) return;
+    const node = box.querySelector<HTMLElement>(`[data-cell="${cell.rowIndex}:${cell.columnIndex}"]`);
+    if (node === null) return;
+    focusPending = false;
+    node.focus();
+  });
+
+  /**
+   * Move the focus one step and bring the row it landed on into the window.
+   *
+   * The scroll is left alone when the row is already visible, so arrowing down a
+   * page does not jump under the pointer every few rows.
+   */
+  function moveCellFocus(step: FocusStep) {
+    if (editing.busy) return;
+    focus = moveFocus(focus, step, focusBounds);
+    focusPending = true;
+    if (focus === null || viewport === null) return;
+    const next = scrollToRevealRow(focus.rowIndex, {
+      scrollTop,
+      headerHeight: HEADER_HEIGHT,
+      rowHeight: ROW_HEIGHT,
+      viewportHeight,
+    });
+    if (next !== scrollTop) viewport.scrollTop = next;
+  }
+
+  /** The focus step a key asks for, or `null` for a key the grid does not take. */
+  function focusStepFor(event: KeyboardEvent): FocusStep | null {
+    if (event.altKey) return null;
+    switch (event.key) {
+      case "ArrowUp":
+        return "up";
+      case "ArrowDown":
+        return "down";
+      case "ArrowLeft":
+        return "left";
+      case "ArrowRight":
+        return "right";
+      case "Home":
+        return event.ctrlKey ? "pageStart" : "rowStart";
+      case "End":
+        return event.ctrlKey ? "pageEnd" : "rowEnd";
+      case "PageUp":
+        return "screenUp";
+      case "PageDown":
+        return "screenDown";
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * A cell takes the key: Enter opens the editor where the cell can take one, and
+   * every navigation key moves the focus instead of scrolling the page under it.
+   */
+  function cellKeydown(event: KeyboardEvent, rowIndex: number, columnIndex: number) {
+    if (editing.busy) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      focus = { rowIndex, columnIndex };
+      openEditor(rowIndex, columnIndex);
+      return;
+    }
+    const step = focusStepFor(event);
+    if (step === null) return;
+    event.preventDefault();
+    moveCellFocus(step);
+  }
+
+  /** A click moves the tab stop to the cell it landed on. */
+  function cellClicked(rowIndex: number, columnIndex: number) {
+    focus = { rowIndex, columnIndex };
+  }
+
+  /** The `tabindex` that keeps one cell the grid's only tab stop. */
+  function cellTabIndex(rowIndex: number, columnIndex: number): 0 | -1 {
+    return isTabStop(focus, focusBounds, { rowIndex, columnIndex }) ? 0 : -1;
+  }
 
   async function load(targetPage: number = loadedPage) {
     const version = ++requestVersion;
@@ -972,14 +1100,11 @@
                   class:data-cell--editable={row.editable && canEditCell(table, row.cells, columnIndex)}
                   role="gridcell"
                   title={cellText(row.cells[columnIndex])}
-                  tabindex={writable ? 0 : undefined}
+                  tabindex={cellTabIndex(row.rowIndex, columnIndex)}
+                  data-cell={`${row.rowIndex}:${columnIndex}`}
+                  onclick={() => cellClicked(row.rowIndex, columnIndex)}
                   ondblclick={() => openEditor(row.rowIndex, columnIndex)}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      openEditor(row.rowIndex, columnIndex);
-                    }
-                  }}
+                  onkeydown={(event) => cellKeydown(event, row.rowIndex, columnIndex)}
                 >
                   {cellText(row.cells[columnIndex])}
                 </div>
@@ -1042,7 +1167,7 @@
                     class:data-cell--editable={isDraftColumnEditable(editing, table, columnIndex)}
                     role="gridcell"
                     title={draftCellText(columnIndex)}
-                    tabindex="0"
+                    tabindex={editing.draft?.columnIndex === columnIndex ? 0 : -1}
                     onclick={() => draftColumnFocused(columnIndex)}
                     onkeydown={(event) => {
                       if (event.key !== "Enter") return;

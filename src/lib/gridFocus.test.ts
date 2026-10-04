@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { planBody } from "./gridBody.ts";
 import {
   firstCell,
   focusSurvives,
@@ -163,6 +164,27 @@ test("reaching a row with the arrows brings it on screen, and an already visible
 test("revealing a row never scrolls past the top of the page", () => {
   assert.equal(scrollToRevealRow(0, viewport(0)), 0);
   assert.equal(scrollToRevealRow(0, viewport(ROW_HEIGHT)), 0);
+});
+
+test("a row reached with the arrows is mounted without mounting the page around it", () => {
+  const page = bounds();
+  const revealed = scrollToRevealRow(400, viewport(0));
+  const plan = planBody({
+    storedRowCount: page.rowCount,
+    scrollTop: revealed,
+    viewportHeight: VIEWPORT_HEIGHT,
+    headerHeight: HEADER_HEIGHT,
+    rowHeight: ROW_HEIGHT,
+    overscan: 8,
+    draftIndex: -1,
+  });
+
+  assert.ok(plan.first <= 400 && 400 < plan.last, "the row the arrows reached is inside the window");
+  assert.ok(
+    plan.last - plan.first <= 10 + 8 * 2,
+    `the window is the screen and its overscan, not the 500 rows of the page (got ${plan.last - plan.first})`,
+  );
+  assert.equal(plan.count, 500, "the body stays tall enough for the whole page");
 });
 
 test("a viewport of no height has no row inside it, so the row goes to the top edge", () => {
