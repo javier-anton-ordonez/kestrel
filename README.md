@@ -64,6 +64,9 @@ docker run -d --name kestrel-mariadb-test \
 docker logs kestrel-mysql-test 2>&1 | grep -m1 "ready for connections"
 docker logs kestrel-mariadb-test 2>&1 | grep -m1 "ready for connections"
 
+# Redis 7.4 en 127.0.0.1:6379, para el test de conexión de Redis
+docker run -d --name kestrel-redis-test -p 6379:6379 redis:7-alpine
+
 # Las cinco suites live (14 tests) — MySQL:
 KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
   cargo test --test connector_mysql_live --test schema_mysql_live \
@@ -76,6 +79,12 @@ KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3308/kestrel_test \
              --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
              --test row_editing_mysql_live -- --ignored
 ```
+
+`tests/connections_e2e.rs` corre en dos tramos: sus tres tests que no necesitan
+servidor (dos puertos cerrados a propósito y el CRUD de `ConfigStore`) salen en un
+`cargo test` normal, y los tres que sí necesitan motor se piden con `-- --ignored`,
+con el mismo DSN por variable de entorno (`KESTREL_TEST_MYSQL_URL`,
+`KESTREL_TEST_REDIS_URL`) y el mismo criterio: sin servidor es un fallo.
 
 La salida de esa corrida (los `test result: ok. ... N passed` de cada suite) es la
 evidencia que se pega en el informe del ticket.
