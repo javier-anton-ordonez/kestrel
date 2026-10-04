@@ -13,6 +13,7 @@
   import type { ConnectionEntry } from "./types";
   import DataWorkspace from "./components/workspaces/DataWorkspace.svelte";
   import PlaceholderWorkspace from "./components/workspaces/PlaceholderWorkspace.svelte";
+  import QueryWorkspace from "./components/workspaces/QueryWorkspace.svelte";
   import PythonWorkspace from "./components/workspaces/PythonWorkspace.svelte";
 
   /** Props every workspace component gets from the shell's single mount point. */
@@ -51,8 +52,8 @@
       id: "sql",
       label: "SQL",
       icon: "code",
-      component: PlaceholderWorkspace,
-      summary: "Query editor and saved-query explorer.",
+      component: QueryWorkspace,
+      summary: "Saved queries per connection; the editor lands with KES-7.",
       plannedIn: "KES-7",
     },
     {

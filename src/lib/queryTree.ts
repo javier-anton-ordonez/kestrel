@@ -1,3 +1,5 @@
+import type { QueryNode, QueryNodeKind } from "./types";
+
 /**
  * The saved-query tree the explorer renders — KES-9.
  *
@@ -7,20 +9,7 @@
  * a disk, a Tauri or a browser. The component draws rows and calls the store.
  */
 
-/** `folder` | `query`, as the backend spells it. */
-export type QueryNodeKind = "folder" | "query";
-
-/** One entry of the flat list the backend sends. */
-export interface QueryNode {
-  name: string;
-  /** Relative to the connection's root, always with `/`. Empty means the root. */
-  path: string;
-  kind: QueryNodeKind;
-  /** `"sql"` or `"py"` for a query, `null` for a folder. */
-  extension: string | null;
-  sizeBytes: number | null;
-  modifiedMs: number | null;
-}
+export type { QueryNode, QueryNodeKind } from "./types";
 
 /** A node placed in its tree, with everything a row needs to draw itself. */
 export interface TreeNode {

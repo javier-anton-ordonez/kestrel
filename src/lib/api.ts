@@ -7,6 +7,9 @@ import type {
   ConnectionTestInfo,
   DeleteRowsRequest,
   InsertRowRequest,
+  QueryContent,
+  QueryNode,
+  QueryNodeKind,
   SchemaTree,
   TablePage,
   TablePageRequest,
@@ -70,6 +73,58 @@ export function deleteRows(
   request: DeleteRowsRequest,
 ): Promise<number> {
   return invoke("delete_rows", { config, request });
+}
+
+/** Every folder and saved query of a connection, as flat relative paths. */
+export function listQueries(connectionId: string): Promise<QueryNode[]> {
+  return invoke("list_queries", { connectionId });
+}
+
+/** The text of one saved query. */
+export function readQuery(connectionId: string, path: string): Promise<QueryContent> {
+  return invoke("read_query", { connectionId, path });
+}
+
+/** Write a query's text, creating it when it is new. */
+export function saveQuery(
+  connectionId: string,
+  path: string,
+  content: string,
+): Promise<QueryNode> {
+  return invoke("save_query", { connectionId, path, content });
+}
+
+/** Create an empty folder or an empty query. */
+export function createQueryNode(
+  connectionId: string,
+  parent: string,
+  name: string,
+  kind: QueryNodeKind,
+): Promise<QueryNode> {
+  return invoke("create_query_node", { connectionId, parent, name, kind });
+}
+
+/** Rename a folder or a query where it is. */
+export function renameQueryNode(
+  connectionId: string,
+  path: string,
+  name: string,
+): Promise<QueryNode> {
+  return invoke("rename_query_node", { connectionId, path, name });
+}
+
+/** Move a folder or a query under another folder of the same connection. */
+export function moveQueryNode(
+  connectionId: string,
+  path: string,
+  newParent: string,
+): Promise<QueryNode> {
+  return invoke("move_query_node", { connectionId, path, newParent });
+}
+
+/** Delete a query, or a folder with its contents. */
+export function deleteQueryNode(connectionId: string, path: string): Promise<void> {
+  return invoke("delete_query_node", { connectionId, path });
 }
 
 /** Normalize a rejected invoke into a readable message. */

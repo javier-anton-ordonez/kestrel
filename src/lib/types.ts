@@ -158,3 +158,24 @@ export interface DeleteRowsRequest {
   table: string;
   anchors: Record<string, EditValue>[];
 }
+
+// Saved queries and folders — mirror src-tauri/src/queries.rs (`QueryNode`,
+// `QueryNodeKind`, `QueryContent`). Paths are relative to the connection's
+// directory and always use `/`, whatever separator the OS uses.
+
+export type QueryNodeKind = "folder" | "query";
+
+export interface QueryNode {
+  name: string;
+  path: string;
+  kind: QueryNodeKind;
+  /** "sql" or "py" for a query, null for a folder. */
+  extension: string | null;
+  sizeBytes: number | null;
+  modifiedMs: number | null;
+}
+
+export interface QueryContent {
+  path: string;
+  content: string;
+}
