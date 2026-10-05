@@ -8,8 +8,15 @@
  * comment forms because those are what decide whether a word is code, and it
  * stops there: a construct it does not understand is left as ordinary text
  * rather than guessed at, and the engine gets to be the one that reports it.
+ *
+ * The caret arithmetic and the `EditorLanguage` contract live in
+ * `editorLanguage.ts`, which SQL shares with Python.
  */
+import type { Completion, EditorLanguage } from "./editorLanguage.ts";
+import { isWordChar, tokenAt, wordAt } from "./editorLanguage.ts";
 import type { SchemaTree } from "./types.ts";
+
+export { lineColumnAt, lineStarts, replaceRange, wordAt } from "./editorLanguage.ts";
 
 export type SqlTokenKind =
   | "keyword"
@@ -48,10 +55,6 @@ const OPERATOR_WORDS = new Set([
 ]);
 
 const KEYWORDS = new Set<string>(SQL_KEYWORDS);
-
-function isWordChar(char: string): boolean {
-  return /[\p{L}\p{N}_$]/u.test(char);
-}
 
 function isDigit(char: string): boolean {
   return char >= "0" && char <= "9";
@@ -142,55 +145,14 @@ export function tokenize(text: string): SqlToken[] {
   return tokens;
 }
 
-export type CompletionKind = "keyword" | "table" | "column" | "qualified";
-
-export interface Completion {
-  /** What gets inserted, verbatim. */
-  label: string;
-  kind: CompletionKind;
-  /** Where it comes from, for the popup's second column. */
-  detail?: string;
-}
-
-/**
- * The word the caret sits at the end of, or `null` when it is not at one.
- *
- * `caret` is an offset; the result is the half-open range the word occupies,
- * which is what both replacement and prefix filtering need.
- */
-export function wordAt(text: string, caret: number): { word: string; start: number } | null {
-  let start = caret;
-  while (start > 0 && isWordChar(text[start - 1])) start -= 1;
-  if (start === caret) return null;
-  return { word: text.slice(start, caret), start };
-}
-
 /**
  * Whether a literal or comment closes itself, as opposed to running because the
- * text ran out.
- *
- * The difference decides what a caret sitting at the token's last offset means:
- * after `'abc'` the next character is code, after `'abc` the next character is
- * still string. A line comment never closes itself, so its end is always inside
- * it, which is what makes a caret at the end of a `--` line a comment.
+ * text ran out: a caret at the end of `'abc` is still inside the string, a
+ * caret at the end of `'abc'` is already in the code after it.
  */
-function closesItself(token: SqlToken): boolean {
-  if (token.kind === "string") return token.text.endsWith("'") || token.text.endsWith('"');
-  if (token.kind !== "comment") return true;
-  return token.text.startsWith("/*") && token.text.endsWith("*/");
-}
-
-/** True when `offset` falls inside a literal or a comment, where a word is not a word. */
 export function insideLiteral(text: string, offset: number): boolean {
-  for (const token of tokenize(text)) {
-    if (token.start > offset) break;
-    if (token.kind !== "string" && token.kind !== "comment") continue;
-    const end = token.start + token.text.length;
-    if (offset <= token.start) continue;
-    if (offset < end) return true;
-    if (offset === end && !closesItself(token)) return true;
-  }
-  return false;
+  const token = tokenAt(tokenize(text), offset);
+  return token !== null && (token.kind === "string" || token.kind === "comment");
 }
 
 /**
@@ -245,28 +207,4 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
     .sort((left, right) => left.label.length - right.label.length || left.label.localeCompare(right.label));
 }
 
-/** A 1-based line and column, which is how engines count and how the gutter shows it. */
-export function lineColumnAt(text: string, offset: number): { line: number; column: number } {
-  const upTo = text.slice(0, Math.max(0, Math.min(offset, text.length)));
-  const lineBreaks = upTo.split("\n");
-  return { line: lineBreaks.length, column: (lineBreaks[lineBreaks.length - 1]?.length ?? 0) + 1 };
-}
-
-/** Every line's start offset, so the gutter can number lines without re-scanning. */
-export function lineStarts(text: string): number[] {
-  const starts = [0];
-  for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === "\n") starts.push(index + 1);
-  }
-  return starts;
-}
-
-/**
- * Replace the word at `[start, end)` with `insertion`.
- *
- * Completion replaces the word rather than appending to it: the user asked what
- * matches, so the match they chose takes its place whole.
- */
-export function replaceRange(text: string, start: number, end: number, insertion: string): string {
-  return text.slice(0, start) + insertion + text.slice(end);
-}
+export const sqlLanguage: EditorLanguage = { tokenize, completionAt };

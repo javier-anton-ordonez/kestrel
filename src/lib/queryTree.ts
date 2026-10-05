@@ -87,6 +87,32 @@ export function buildTree(
   return roots;
 }
 
+/**
+ * Keep only the files of one extension, plus the folders that still hold one.
+ *
+ * One store serves both the SQL and the Python workspace, and the panel asks for
+ * its own kind. The folders are decided by their contents: one that holds only
+ * the other kind would render as an empty row, and an empty row reads as a bug.
+ * With no extension the list is passed through — the SQL panel must not pay for
+ * a filter it never asked for.
+ */
+export function filterByExtension(
+  nodes: readonly QueryNode[],
+  extension?: "sql" | "py",
+): QueryNode[] {
+  if (extension === undefined) return [...nodes];
+  const folders = new Set<string>();
+  for (const node of nodes) {
+    if (node.kind !== "query" || node.extension !== extension) continue;
+    for (let parent = parentOf(node.path); parent !== ""; parent = parentOf(parent)) {
+      folders.add(parent);
+    }
+  }
+  return nodes.filter((node) =>
+    node.kind === "folder" ? folders.has(node.path) : node.extension === extension,
+  );
+}
+
 /** The longest prefix of `parent` that is in `known`, or `null` if there is none. */
 function closestKnownParent(parent: string, known: ReadonlySet<string>): string | null {
   let candidate = parent;

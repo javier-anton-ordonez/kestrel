@@ -648,7 +648,11 @@ mod tests {
             .expect("empty query file");
 
         let nodes = store.list(&c).expect("list");
-        let paths: Vec<&str> = nodes.iter().map(|n| n.path.as_str()).collect();
+        // The store hands back whatever order the filesystem lists a directory
+        // in, which is not an order it owns; what this checks is which nodes
+        // come back, not in what sequence.
+        let mut paths: Vec<&str> = nodes.iter().map(|n| n.path.as_str()).collect();
+        paths.sort_unstable();
         assert_eq!(
             paths,
             vec!["reports", "reports/daily.sql", "reports/nightly.py"]

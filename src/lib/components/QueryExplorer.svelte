@@ -25,6 +25,7 @@
   import {
     buildTree,
     expandTo,
+    filterByExtension,
     isSameFolder,
     moveTargets,
     nameError,
@@ -38,11 +39,21 @@
   let {
     connection,
     onOpen,
+    extension,
   }: {
     connection: ConnectionEntry;
     /** A query the user chose: its path and its text, as the store returned them. */
     onOpen: (query: { path: string; content: string }) => void;
+    /** Only files of this extension are listed. One store serves both
+     *  workspaces, so the Python panel must ask for `py` to hide the SQL. */
+    extension?: "sql" | "py";
   } = $props();
+
+  const isScripts = $derived(extension === "py");
+  const defaultExtension = $derived(extension ?? "sql");
+  const title = $derived(isScripts ? "Saved scripts" : "Saved queries");
+  const fileWord = $derived(isScripts ? "script" : "query");
+  const filesWord = $derived(isScripts ? "scripts" : "queries");
 
   let nodes = $state<QueryNode[]>([]);
   let loading = $state(false);
@@ -76,7 +87,7 @@
   let pendingDelete = $state<{ path: string; name: string; isFolder: boolean } | null>(null);
   let moveTo = $state<string>("");
 
-  const tree = $derived(buildTree(nodes, expanded));
+  const tree = $derived(buildTree(filterByExtension(nodes, extension), expanded));
   const rows = $derived(visibleRows(tree));
   const selectedRow = $derived(rows.find((row) => row.path === selected) ?? null);
   const draftError = $derived(
@@ -86,7 +97,7 @@
           draft.name,
           draft.kind,
           siblingsOf(draft.mode === "create" ? draft.parent : parentOf(draft.path)),
-          draft.kind === "query" ? extensionOf(draft.name) : undefined,
+          draft.kind === "query" ? extensionOf(draft.name) ?? defaultExtension : undefined,
         ),
   );
   const targets = $derived(selected === null ? [] : moveTargets(tree, selected));
@@ -263,9 +274,9 @@
   }
 </script>
 
-<section class="explorer" aria-label="Saved queries">
+<section class="explorer" aria-label={title}>
   <header class="explorer-head">
-    <h2 class="explorer-title">Saved queries</h2>
+    <h2 class="explorer-title">{title}</h2>
     <div class="head-actions">
       <button
         class="btn btn-ghost"
@@ -278,10 +289,10 @@
       <button
         class="btn btn-ghost"
         type="button"
-        title="New query"
+        title={`New ${fileWord}`}
         onclick={() => startCreate("query")}
       >
-        New query
+        New {fileWord}
       </button>
       <button
         class="btn btn-ghost"
@@ -308,7 +319,7 @@
         type="text"
         bind:this={draftInput}
         bind:value={draft.name}
-        placeholder={draft.kind === "query" ? "name.sql" : "folder name"}
+        placeholder={draft.kind === "query" ? `name.${defaultExtension}` : "folder name"}
         aria-label={draft.mode === "create" ? "New name" : "New name for the rename"}
       />
       <button class="btn" type="submit" disabled={draftError !== null || busy}>
@@ -326,10 +337,10 @@
   {/if}
 
   {#if loading && nodes.length === 0}
-    <p class="tree-note">Loading saved queries…</p>
+    <p class="tree-note">Loading saved {filesWord}…</p>
   {:else if rows.length === 0}
     <p class="tree-note">
-      Nothing saved yet. A query you save lands here, in this connection's own folder.
+      Nothing saved yet. A {fileWord} you save lands here, in this connection's own folder.
     </p>
   {:else}
     <ul class="tree">
@@ -399,7 +410,7 @@
 
 {#if pendingDelete !== null}
   <ConfirmDialog
-    title={pendingDelete.isFolder ? "Delete folder" : "Delete query"}
+    title={pendingDelete.isFolder ? "Delete folder" : `Delete ${fileWord}`}
     body={
       pendingDelete.isFolder
         ? `Delete "${pendingDelete.name}" and everything inside it? This cannot be undone.`
