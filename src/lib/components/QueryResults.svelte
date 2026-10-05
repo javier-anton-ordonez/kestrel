@@ -7,9 +7,17 @@
   editing them would mean editing a result set that no table backs.
 -->
 <script lang="ts">
+  import { exportGrid } from "../api";
+  import {
+    buildGridExportRequest,
+    errorFeedback,
+    exportFeedback,
+    type TransferNotice,
+  } from "../importExport";
+  import NoticeBanner from "./NoticeBanner.svelte";
   import { planBody } from "../gridBody";
   import { cellText } from "../rowEditing";
-  import type { QuerySet } from "../types";
+  import type { FileFormat, QuerySet } from "../types";
 
   const ROW_HEIGHT = 30;
   const HEADER_HEIGHT = 34;
@@ -20,18 +28,24 @@
     sets,
     active,
     onSelect,
+    context,
   }: {
     sets: QuerySet[];
     active: number;
     onSelect: (index: number) => void;
+    /** Names the export file: the path of the query these results come from. */
+    context: string;
   } = $props();
 
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewport: HTMLDivElement | undefined = $state();
+  let exporting = $state(false);
+  let notice = $state<TransferNotice | null>(null);
 
   const set = $derived(sets[active] ?? null);
   const rows = $derived(set?.rows ?? []);
+  const exportable = $derived(set !== null && set.columns.length > 0);
   const bodyPlan = $derived(
     planBody({
       storedRowCount: rows.length,
@@ -45,28 +59,72 @@
   );
   const bodyHeight = $derived(bodyPlan.count * ROW_HEIGHT);
   const columns = $derived(set?.columns ?? []);
+
+  async function runExport(format: FileFormat) {
+    if (exporting || set === null || set.columns.length === 0) return;
+    exporting = true;
+    notice = null;
+    try {
+      const result = await exportGrid(
+        buildGridExportRequest(format, context, set.columns, set.rows),
+      );
+      notice = exportFeedback(result);
+    } catch (err) {
+      notice = errorFeedback(err);
+    } finally {
+      exporting = false;
+    }
+  }
 </script>
 
 <div class="results">
-  <div class="results__tabs" role="tablist" aria-label="Result sets">
-    {#each sets as item, index (index)}
+  <div class="results__bar">
+    <div class="results__tabs" role="tablist" aria-label="Result sets">
+      {#each sets as item, index (index)}
+        <button
+          class="results__tab"
+          class:is-active={index === active}
+          role="tab"
+          aria-selected={index === active}
+          type="button"
+          onclick={() => onSelect(index)}
+        >
+          {index + 1}
+          <span class="results__tab-detail">
+            {item.columns.length === 0
+              ? `${item.affected_rows} affected`
+              : `${item.rows.length} rows`}
+          </span>
+        </button>
+      {/each}
+    </div>
+    <div class="results__export">
       <button
-        class="results__tab"
-        class:is-active={index === active}
-        role="tab"
-        aria-selected={index === active}
+        class="btn btn-secondary"
         type="button"
-        onclick={() => onSelect(index)}
+        onclick={() => void runExport("csv")}
+        disabled={exporting || !exportable}
+        title="Export this result set to CSV"
       >
-        {index + 1}
-        <span class="results__tab-detail">
-          {item.columns.length === 0
-            ? `${item.affected_rows} affected`
-            : `${item.rows.length} rows`}
-        </span>
+        Export CSV
       </button>
-    {/each}
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={() => void runExport("json")}
+        disabled={exporting || !exportable}
+        title="Export this result set to JSON"
+      >
+        Export JSON
+      </button>
+    </div>
   </div>
+
+  {#if notice !== null}
+    <div class="results__notice">
+      <NoticeBanner {notice} onDismiss={() => (notice = null)} />
+    </div>
+  {/if}
 
   {#if set === null}
     <p class="results__empty">Nothing ran yet.</p>
@@ -130,6 +188,28 @@
     min-height: 0;
     height: 100%;
     gap: 8px;
+  }
+
+  .results__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: none;
+  }
+
+  .results__export {
+    display: flex;
+    gap: 6px;
+  }
+
+  .results__export .btn {
+    height: 28px;
+    padding: 0 10px;
+  }
+
+  .results__notice {
+    flex: none;
   }
 
   .results__tabs {
