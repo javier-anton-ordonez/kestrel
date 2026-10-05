@@ -8,10 +8,16 @@
 //!
 //! Resumen del modelo:
 //!
-//! - `run_python_script` (comando Tauri) escribe el script y el helper
-//!   `kestrel.py` en un directorio temporal, lanza `python3 -u <file>` en un
-//!   **nuevo grupo de procesos** (Unix) y mueve toda la espera/lectura a
+//! - `run_python_script` (comando Tauri) escribe el script del usuario **tal
+//!   cual**, un launcher fijo ([`LAUNCHER`]) y el helper `kestrel.py` en un
+//!   directorio temporal, lanza `python3 -u launcher.py` en un **nuevo grupo de
+//!   procesos** (Unix) y mueve toda la espera/lectura a
 //!   `tauri::async_runtime::spawn_blocking`: la UI nunca se bloquea.
+//! - El launcher monta el contexto —el módulo `kestrel` y la conexión activa
+//!   como `db`— y ejecuta el script con `runpy`. El texto del usuario nunca
+//!   entra en el código Python que se ejecuta, así que no hay nada que
+//!   interpolar ni escapar, y `script.py` conserva los números de línea que el
+//!   traceback necesita para señalar el error (KES-18).
 //! - La salida (stdout y stderr) se lee línea a línea en hilos propios y se
 //!   emite en tiempo real como eventos `python://output`
 //!   `{stream: "stdout"|"stderr", line}`; al terminar se emite `python://exit`
@@ -28,8 +34,12 @@
 //!   KES-17) y se la pasa al hijo tal cual: `KESTREL_CONFIG` es **salida**
 //!   hacia el subproceso, no un override de entrada para el runner. `kestrel.py`
 //!   la usa como override de su fallback standalone (ver `kestrel.py`).
-//! - `PYTHONPATH` → directorio temporal donde se escribe el helper
-//!   `kestrel.py` (embebido en el binario vía `include_str!`).
+//! - `PYTHONPATH` → directorio temporal donde se escriben el helper
+//!   `kestrel.py` (embebido en el binario vía `include_str!`) y `launcher.py`.
+//! - `KESTREL_SCRIPT` → ruta de `script.py`: qué archivo ejecuta el launcher.
+//! - `KESTREL_CONNECTION_ID` → id de la conexión a montar como `db`; se
+//!   suprime cuando no hay conexión activa, y entonces el script falla al
+//!   usar `db` con `NameError` (KES-18).
 
 use std::{
     fs,
@@ -43,6 +53,8 @@ use std::{
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
+
+use crate::config::ConnectionEntry;
 
 /// Líneas máximas emitidas por stream y ejecución (antirrebosadero).
 const MAX_LINES_PER_STREAM: usize = 20_000;
@@ -147,9 +159,7 @@ pub fn find_python3_from(path_env: &std::ffi::OsStr) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-// ---------------------------------------------------------------------------
 // Núcleo puro (sin Tauri) — testeable en unit/integration tests
-// ---------------------------------------------------------------------------
 
 fn unique_run_dir() -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -161,35 +171,99 @@ fn unique_run_dir() -> PathBuf {
     std::env::temp_dir().join(format!("kestrel-py-{}-{nanos}-{n}", std::process::id()))
 }
 
-/// Crea el directorio temporal con `script.py` y el helper `kestrel.py`.
-pub fn prepare_run_dir(script: &str) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+/// Launcher que se ejecuta en lugar del script del usuario: monta `kestrel` y
+/// la conexión activa como `db`, y lanza el script con `runpy`.
+///
+/// No es una plantilla porque no tiene nada que parametrizar —el script y la
+/// conexión viajan por `KESTREL_SCRIPT` y `KESTREL_CONNECTION_ID`—, y ser una
+/// const hace imposible que lo escrito se desincronice de lo ejecutado. El
+/// texto del usuario nunca entra en el código Python que se ejecuta: no hay
+/// nada que interpolar ni que escapar, y `run_path` compila `script.py` tal
+/// cual, de modo que un traceback señala su fichero y su línea reales.
+///
+/// `db` solo se inyecta si hay conexión: sin ella el script falla con
+/// `NameError: name 'db' is not defined`, que dice lo que falta, en vez de un
+/// `AttributeError` sobre `None`.
+pub const LAUNCHER: &str = r#"
+import os
+import runpy
+
+import kestrel
+
+_globals = {"kestrel": kestrel}
+_connection_id = os.environ.get("KESTREL_CONNECTION_ID")
+if _connection_id:
+    _globals["db"] = kestrel.connect(kestrel.find_connection(_connection_id))
+
+runpy.run_path(os.environ["KESTREL_SCRIPT"], init_globals=_globals, run_name="__main__")
+"#;
+
+/// Los tres ficheros de una ejecución, todos en el mismo directorio temporal
+/// (el que va en `PYTHONPATH`, de modo que el launcher importe el helper de al
+/// lado).
+pub struct PreparedRun {
+    pub dir: PathBuf,
+    pub script_path: PathBuf,
+    pub launcher_path: PathBuf,
+    pub helper_path: PathBuf,
+}
+
+/// Escribe `script.py` (verbatim), `launcher.py` y `kestrel.py` en un directorio
+/// temporal nuevo.
+pub fn prepare_run_dir(script: &str) -> Result<PreparedRun, String> {
     let dir = unique_run_dir();
     fs::create_dir_all(&dir)
         .map_err(|e| format!("no se pudo crear el directorio temporal: {e}"))?;
-    let script_path = dir.join("script.py");
-    fs::write(&script_path, script)
-        .map_err(|e| format!("no se pudo escribir el script temporal: {e}"))?;
-    let helper_path = dir.join("kestrel.py");
-    fs::write(&helper_path, include_str!("python/kestrel.py"))
-        .map_err(|e| format!("no se pudo escribir el helper kestrel.py: {e}"))?;
-    Ok((dir, script_path, helper_path))
+    let script_path = write_run_file(&dir, "script.py", script, "el script temporal")?;
+    let launcher_path = write_run_file(&dir, "launcher.py", LAUNCHER, "el launcher")?;
+    let helper_path = write_run_file(
+        &dir,
+        "kestrel.py",
+        include_str!("python/kestrel.py"),
+        "el helper kestrel.py",
+    )?;
+    Ok(PreparedRun {
+        dir,
+        script_path,
+        launcher_path,
+        helper_path,
+    })
 }
 
-/// Lanza `python3 -u <script>` con `KESTREL_CONFIG` y `PYTHONPATH` en env.
+fn write_run_file(dir: &Path, name: &str, contents: &str, what: &str) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    fs::write(&path, contents).map_err(|e| format!("no se pudo escribir {what}: {e}"))?;
+    Ok(path)
+}
+
+/// Lanza `python3 -u launcher.py` con el contexto de la ejecución en el entorno.
+///
+/// `connection_id` es el de la conexión activa: se exporta como
+/// `KESTREL_CONNECTION_ID` y, si falta o está vacío, se **suprime** del entorno
+/// del hijo para que un valor heredado no pueda montar una conexión fantasma.
 pub fn spawn_python(
     python: &Path,
-    script: &Path,
-    run_dir: &Path,
+    run: &PreparedRun,
     config: &Path,
+    connection_id: Option<&str>,
 ) -> Result<Child, String> {
     let mut cmd = Command::new(python);
     cmd.arg("-u")
-        .arg(script)
+        .arg(&run.launcher_path)
         .env("KESTREL_CONFIG", config)
-        .env("PYTHONPATH", run_dir)
+        .env("KESTREL_SCRIPT", &run.script_path)
+        .env("PYTHONPATH", &run.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    match connection_id.filter(|id| !id.trim().is_empty()) {
+        Some(id) => {
+            cmd.env("KESTREL_CONNECTION_ID", id);
+        }
+        None => {
+            cmd.env_remove("KESTREL_CONNECTION_ID");
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -249,25 +323,30 @@ fn run_prepared(mut child: Child, emit: Arc<Emit>) -> Result<i32, String> {
 }
 
 /// Ejecuta un script con el `python3` resuelto del PATH (sin Tauri).
-pub fn run_script(script: &str, emit: Arc<Emit>) -> Result<i32, String> {
+pub fn run_script(
+    script: &str,
+    connection_id: Option<&str>,
+    emit: Arc<Emit>,
+) -> Result<i32, String> {
     let python = find_python3().ok_or_else(|| MISSING_PYTHON_MSG.to_string())?;
-    run_script_with(&python, script, &config_path(), emit)
+    run_script_with(&python, script, &config_path(), connection_id, emit)
 }
 
 /// Ejecuta un script con un `python3` explícito (inyectable para tests).
+///
+/// `connection_id` es la conexión a montar como `db`; `None` deja el script sin
+/// contexto.
 pub fn run_script_with(
     python: &Path,
     script: &str,
     config: &Path,
+    connection_id: Option<&str>,
     emit: Arc<Emit>,
 ) -> Result<i32, String> {
-    let (run_dir, script_path, _helper) = prepare_run_dir(script)?;
-    let result = match spawn_python(python, &script_path, &run_dir, config) {
-        Ok(child) => run_prepared(child, emit),
-        Err(e) => Err(e),
-    };
-    // Limpieza best-effort del directorio temporal.
-    let _ = fs::remove_dir_all(&run_dir);
+    let run = prepare_run_dir(script)?;
+    let result = spawn_python(python, &run, config, connection_id)
+        .and_then(|child| run_prepared(child, emit));
+    let _ = fs::remove_dir_all(&run.dir);
     result
 }
 
@@ -284,21 +363,26 @@ fn kill_process_group(_pid: u32) {
     // v1 es Linux (AGENTS.md); en otras plataformas stop queda sin efecto.
 }
 
-// ---------------------------------------------------------------------------
 // Comandos Tauri
-// ---------------------------------------------------------------------------
 
-/// Comando Tauri: lanza `python3 -u <script>` y transmite la salida por eventos.
+/// Comando Tauri: lanza `python3 -u launcher.py` y transmite la salida por
+/// eventos.
 ///
 /// Devuelve inmediatamente; la ejecución sigue en `spawn_blocking` y la UI
 /// recibe `python://start`, `python://output` y `python://exit`.
+///
+/// `connection` es la conexión activa de la UI y se monta como `db` antes de
+/// ejecutar el script (KES-18): quien cambia de conexión en el visor cambia lo
+/// que viaja en esta llamada, no un fichero. Es opcional también en el IPC —
+/// si el payload no trae la clave, llega como `None` y el script corre sin `db`
+/// (y falla con `NameError` si lo usa).
 #[tauri::command]
 pub fn run_python_script(
     script: String,
+    connection: Option<ConnectionEntry>,
     app: AppHandle,
     state: State<'_, PythonState>,
 ) -> Result<(), String> {
-    // 1. Reservar el slot de ejecución (uno a la vez).
     let running_arc = Arc::clone(&state.running);
     {
         let running = running_arc.lock().map_err(lock_err)?;
@@ -307,22 +391,19 @@ pub fn run_python_script(
         }
     }
 
-    // 2. Resolver python3 y preparar el directorio temporal.
     let python = find_python3().ok_or_else(|| MISSING_PYTHON_MSG.to_string())?;
-    let (run_dir, script_path, _helper) = prepare_run_dir(&script)?;
+    let run = prepare_run_dir(&script)?;
+    let connection_id = connection.map(|entry| entry.id);
 
-    // 3. Lanzar el subproceso (grupo propio en Unix para poder matarlo entero).
-    let config = config_path();
-    let mut child = match spawn_python(&python, &script_path, &run_dir, &config) {
+    let mut child = match spawn_python(&python, &run, &config_path(), connection_id.as_deref()) {
         Ok(child) => child,
         Err(e) => {
-            let _ = fs::remove_dir_all(&run_dir);
+            let _ = fs::remove_dir_all(&run.dir);
             return Err(e);
         }
     };
     let pid = child.id();
 
-    // 4. Registrar el proceso en el estado global.
     {
         let mut running = running_arc.lock().map_err(lock_err)?;
         *running = Some(Running { pid });
@@ -332,9 +413,9 @@ pub fn run_python_script(
     let stdout = child.stdout.take().expect("stdout pipe configurada");
     let stderr = child.stderr.take().expect("stderr pipe configurada");
 
-    // 5. Espera + lectura en un hilo de bloqueo de Tauri: la UI nunca se bloquea.
     let app_emit = app.clone();
     let app_exit = app.clone();
+    let run_dir = run.dir;
     let running_arc = Arc::clone(&running_arc);
     tauri::async_runtime::spawn_blocking(move || {
         let emit: Arc<Emit> = Arc::new(move |stream, line| {
@@ -386,9 +467,7 @@ pub fn stop_python(state: State<'_, PythonState>) -> Result<bool, String> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Tests unitarios (núcleo puro; los de integración viven en tests/)
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -473,13 +552,13 @@ mod tests {
     /// test es paralelo-safe sin tocar el entorno del proceso de tests.
     #[test]
     fn kestrel_py_default_config_mirrors_kestrel_resolution() {
-        let (run_dir, _script, _helper) = prepare_run_dir("").unwrap();
+        let run = prepare_run_dir("").unwrap();
         let python = python3();
         let default_config = |override_dir: Option<&str>, xdg: Option<&str>| -> String {
             let mut cmd = Command::new(&python);
             cmd.arg("-c")
                 .arg("import kestrel; print(kestrel.config_path())")
-                .env("PYTHONPATH", &run_dir)
+                .env("PYTHONPATH", &run.dir)
                 .env("HOME", "/tmp/kestrel-py-default-home")
                 .env_remove("KESTREL_CONFIG");
             match override_dir {
@@ -525,13 +604,14 @@ mod tests {
             "/tmp/kestrel-py-override/connections.json"
         );
 
-        let _ = fs::remove_dir_all(&run_dir);
+        let _ = fs::remove_dir_all(&run.dir);
     }
 
     #[test]
     fn trivial_script_prints_stdout_and_exits_zero() {
         let (events, emit) = collector();
-        let code = run_script_with(&python3(), "print('hola')", &config_path(), emit).unwrap();
+        let code =
+            run_script_with(&python3(), "print('hola')", &config_path(), None, emit).unwrap();
         assert_eq!(code, 0);
         let events = events.lock().unwrap();
         assert!(
@@ -548,6 +628,7 @@ mod tests {
             &python3(),
             "raise RuntimeError('boom-kes12')",
             &config_path(),
+            None,
             emit,
         )
         .unwrap();
@@ -565,7 +646,7 @@ mod tests {
         let (events, emit) = collector();
         let cfg = std::env::temp_dir().join("kestrel-config-env-test.json");
         let script = "import os; print(os.environ['KESTREL_CONFIG'])";
-        let code = run_script_with(&python3(), script, &cfg, emit).unwrap();
+        let code = run_script_with(&python3(), script, &cfg, None, emit).unwrap();
         assert_eq!(code, 0);
         let events = events.lock().unwrap();
         assert!(events.iter().any(|(_s, l)| *l == cfg.to_string_lossy()));
@@ -576,7 +657,7 @@ mod tests {
         let (events, emit) = collector();
         let script = "for i in range(MAX + 5000)".replace("MAX", &MAX_LINES_PER_STREAM.to_string());
         let script = format!("{script}:\n    print('x' * 10)");
-        let code = run_script_with(&python3(), &script, &config_path(), emit).unwrap();
+        let code = run_script_with(&python3(), &script, &config_path(), None, emit).unwrap();
         assert_eq!(code, 0);
         let events = events.lock().unwrap();
         let notice_count = events
@@ -601,6 +682,7 @@ mod tests {
             Path::new("/no-existe/python3"),
             "print('x')",
             &config_path(),
+            None,
             Arc::new(|_stream, _line| {}),
         )
         .unwrap_err();
@@ -616,9 +698,8 @@ mod tests {
         // un python3 que duerme 60s y verificamos que kill_process_group lo
         // termina antes de tiempo (exit por señal, no código 0).
         let python = python3();
-        let (run_dir, script_path, _helper) =
-            prepare_run_dir("import time; time.sleep(60)").unwrap();
-        let mut child = spawn_python(&python, &script_path, &run_dir, &config_path()).unwrap();
+        let run = prepare_run_dir("import time; time.sleep(60)").unwrap();
+        let mut child = spawn_python(&python, &run, &config_path(), None).unwrap();
         let pid = child.id();
         let waiter = thread::spawn(move || child.wait().expect("wait del hijo"));
         thread::sleep(std::time::Duration::from_millis(600));
@@ -629,6 +710,6 @@ mod tests {
             Some(0),
             "el proceso debe morir por la señal del kill, no salir normalmente"
         );
-        let _ = fs::remove_dir_all(&run_dir);
+        let _ = fs::remove_dir_all(&run.dir);
     }
 }
