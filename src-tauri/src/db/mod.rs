@@ -7,6 +7,7 @@
 pub mod connector;
 pub mod grid;
 pub mod mysql;
+pub mod query;
 pub mod redis;
 pub mod schema;
 pub mod sqlite;
@@ -17,6 +18,7 @@ pub use connector::{
     MAX_TABLE_PAGE_SIZE, QueryResult, TableCell, TableFilter, TablePage, TablePageRequest,
     TableSort, connect,
 };
+pub use query::{QueryFailure, QueryRun, QuerySet, run_query_script};
 pub use schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };

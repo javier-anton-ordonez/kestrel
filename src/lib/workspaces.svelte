@@ -53,8 +53,8 @@
       label: "SQL",
       icon: "code",
       component: QueryWorkspace,
-      summary: "Saved queries per connection; the editor lands with KES-7.",
-      plannedIn: "KES-7",
+      summary: "Write, run and keep SQL queries per connection.",
+      plannedIn: undefined,
     },
     {
       id: "python",

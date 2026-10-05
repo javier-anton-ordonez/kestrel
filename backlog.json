@@ -137,9 +137,9 @@
       "id": "KES-7",
       "nombre": "SQL editor (workspace con editor y LSP simple)",
       "descripcion": "Workspace de ejecucion SQL dentro del shell de KES-22: a la izquierda el explorador de consultas guardadas de la conexion (KES-9) y a la derecha el editor SQL, con resaltado de sintaxis y un LSP simple (resaltado + autocompletado de palabras clave, tablas y columnas de la conexion activa) sin salir de la app (peticion del jefe 2026-09-26: 'un file explorer con las queries guardadas y un editor con resaltado de sintaxis, muy importante un LSP simple'). Boton Run y atajo Ctrl/Cmd+Enter ejecutan la sentencia o el script; los resultados se muestran en el grid virtualizado de KES-5 (reutilizado, con paginacion), en pestanas separadas cuando hay varios result sets, y los errores del motor se muestran junto al editor.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-04",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
@@ -701,6 +701,26 @@
         "El foco no salta de la celda enfocada al operar la seleccion: seleccionar una fila con la teclado deja el foco donde estaba y no abre ni cierra el editor",
         "Las pruebas de frontend cubren la tecla sobre la celda enfocada en su modulo puro, no solo en el componente",
         "Baseline verde: npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-37",
+      "nombre": "Editor tipo vim con LSP real, para SQL y para Python",
+      "descripcion": "Peticion del jefe 2026-10-04: 'quiero que los editores tanto el de sql como el de python sean como vim con lsp, a ver si me entiendo que sea algo util de verdad que si le doy a tab se haga un tab en el texto que si abro parentesis comillas o corchetes se cierren que hay un lsp y lo basico de vim lo de las vim motions'. Es decir cuatro cosas, no una: (1) Tab inserta un tabulador de verdad en el texto; (2) al abrir parentesis, comilla o corchete, se cierra solo; (3) LSP de verdad, no el autocompletado de palabras clave que KES-7 hace; (4) los movimientos basicos de vim. Vale para los dos editores del producto (KES-7 SQL y KES-18 Python), no para uno solo.\n\nNota pm sobre el punto 1: Tab escribiendo es lo que se pide, y es una trampa de foco conocida, porque un Tab que siempre inserta deja al teclado sin salida del area de texto. Se resuelve con la puerta de salida estandar de los editores de este tipo: Escape saca el foco del area y devuelve el control al documento, y ahi Tab vuelve a moverse. El criterio lo escribe para que la decision sea explicita y no un accidente.\n\nNota pm sobre el alcance: 'lo basico de vim' se interpreta como el nucleo navegacional y de edicion — hjkl, w/b/e, 0/$, gg/G, ciw/dd/yy, u/Ctrl-r, y los modos normal/insercion — y no como el lenguaje completo de vim. El criterio 1 de esta lista es el que acota eso, yampliable si el jefe lo pide.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El nucleo de vim que se declara soportado esta escrito y enumerated en el ticket antes de implementarse: navegacion (hjkl, w, b, e, 0, $, gg, G), edicion (x, dd, yy, ciw, cw, dd) y dos modos (normal e insercion) con Escape y Ctrl-[ para volver a normal. Lo que no este en esa lista no se considera criterio, y ampliarla es cosa del jefe",
+        "Tab inserta un tabulador en el texto en los dos editores, y Escape devuelve el control al documento de modo que Tab vuelve a moverse y el teclado no queda atrapado en el area de texto",
+        "Al escribir ( \" ' [ { se inserta la pareja, y el cursor queda entre los dos; al teclear el cierre o Enter sobre la pareja ya cerrada, la salta en vez de duplicarla",
+        "El LSP es real y no autocompletado de palabras clave: el cliente se habla con el servidor de lenguaje del lenguaje, con diagnosticos que aparecen bajo el editor y con lossymbols del documento. Si el servidor no esta disponible, el editor lo dice y sigue editando en vez de fingir que hay LSP",
+        "El servidor de lenguaje se lanza y se manda parar como el de Python de KES-18 (que ya es un subprocess gestionado), no como un proceso que se queda huerfano al cerrar la app",
+        "Los dos editores (KES-7 SQL y KES-18 Python) comparten el nucleo de edicion: un modulo puro con las pruebas y las dos superficies lo consumen. El LSP se resuelve por lenguaje, pero los movimientos y las parejas no se duplican por editor",
+        "Lo comprobable sin webview esta en el modulo puro con pruebas: movimientos, pares que se abren y se saltan, y la transformacion de texto. Lo que solo se ve en el webview queda enumerado en el informe de revision como verificacion manual pendiente",
+        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     }
   ]

@@ -40,6 +40,7 @@ pub fn run() {
             db::write::insert_row,
             db::write::update_row,
             db::write::delete_rows,
+            db::query::run_query,
             queries::list_queries,
             queries::read_query,
             queries::save_query,

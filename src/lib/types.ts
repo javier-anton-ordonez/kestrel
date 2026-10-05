@@ -179,3 +179,24 @@ export interface QueryContent {
   path: string;
   content: string;
 }
+
+export interface QuerySet {
+  columns: string[];
+  rows: TableCell[][];
+  affected_rows: number;
+  line: number;
+  column: number;
+}
+
+export interface QueryFailure {
+  message: string;
+  line: number;
+  column: number;
+  statement_index: number;
+}
+
+/** A run stops at the first statement that fails, so `sets` is a prefix. */
+export interface QueryRun {
+  sets: QuerySet[];
+  failure: QueryFailure | null;
+}

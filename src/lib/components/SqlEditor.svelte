@@ -1,0 +1,381 @@
+<!--
+  The SQL editing surface: a textarea whose text is transparent over a coloured
+  copy of itself, plus the completion popup and the gutter.
+
+  The overlay is the only way to colour code inside a native textarea, and it
+  only works if both layers have identical box metrics. That is why the textarea
+  and the highlight layer share one class instead of each declaring their own
+  font, padding and wrapping: two rule sets that only look the same are two rule
+  sets that will stop looking the same the next time someone edits one of them.
+
+  All the decisions that can be tested without a webview (what colour a token
+  gets, what the popup offers, where a key goes) live in `../sqlLanguage`.
+-->
+<script lang="ts">
+  import {
+    completionAt,
+    insideLiteral,
+    lineColumnAt,
+    replaceRange,
+    tokenize,
+    wordAt,
+    type Completion,
+  } from "../sqlLanguage";
+  import type { SchemaTree } from "../types";
+
+  /**
+   * The height of one line, in pixels. The gutter and the popup are positioned by
+   * multiplying a line index by this, and the editor's own `line-height` is set to
+   * the same value below. Two numbers that must agree cannot both live in TS, so
+   * this one is the copy CSS follows.
+   */
+  const LINE_HEIGHT = 20;
+  const GUTTER_WIDTH = 44;
+  const POPUP_MAX = 8;
+
+  let {
+    text,
+    schema,
+    running,
+    onText,
+    onRun,
+  }: {
+    text: string;
+    schema: SchemaTree | null;
+    running: boolean;
+    onText: (next: string, caret: number) => void;
+    onRun: (onlyLine: number | null) => void;
+  } = $props();
+
+  let caret = $state(0);
+  let scrollTop = $state(0);
+  let scrollLeft = $state(0);
+  let active = $state(0);
+  let dismissedAt = $state(-1);
+  let input: HTMLTextAreaElement | undefined = $state();
+
+  const tokens = $derived(tokenize(text));
+  const lineCount = $derived(text.split("\n").length);
+  const caretLine = $derived(lineColumnAt(text, caret).line);
+
+  /**
+ * The popup asks for completions only while a word is being written. With nothing
+ * under the caret the answer would be every keyword and every column of the
+ * connection, which is a list nobody reads and a popup that opens on every space.
+ */
+const offers = $derived<Completion[]>(
+  insideLiteral(text, caret) || caret === dismissedAt || (wordAt(text, caret)?.word ?? "") === ""
+    ? []
+    : completionAt(text, caret, schema).slice(0, POPUP_MAX),
+);
+
+  /**
+   * The popup follows the caret's line by arithmetic, not by measuring the DOM.
+   * It sits on the text column's left edge because that edge is known without
+   * measuring, and a bar under the line being written reads as belonging to it.
+   */
+  const popupTop = $derived(LINE_HEIGHT * (caretLine - 1) - scrollTop + 4);
+
+  $effect(() => {
+    if (active < offers.length) return;
+    active = 0;
+  });
+
+  function edited() {
+    if (input === undefined) return;
+    caret = input.selectionStart;
+    dismissedAt = -1;
+    onText(text, caret);
+  }
+
+  function scrolled() {
+    if (input === undefined) return;
+    scrollTop = input.scrollTop;
+    scrollLeft = input.scrollLeft;
+  }
+
+  /**
+   * The DOM selection has to be told where the caret is, because the text just
+   * changed underneath it and the browser's guess is not the caret the user is
+   * typing at.
+   */
+  function focusCaret(offset: number) {
+    if (input === undefined) return;
+    input.focus();
+    input.setSelectionRange(offset, offset);
+  }
+
+  /** Replace the word under the caret with the chosen completion. */
+  function accept(item: Completion) {
+    const found = wordAt(text, caret);
+    if (found === null) return;
+    const at = found.start + item.label.length;
+    onText(replaceRange(text, found.start, caret, item.label), at);
+    caret = at;
+    dismissedAt = -1;
+    focusCaret(at);
+  }
+
+  function accepted() {
+    const item = offers[active];
+    if (item === undefined) return false;
+    accept(item);
+    return true;
+  }
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      dismissedAt = caret;
+      return;
+    }
+    if (offers.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        active = (active + 1) % offers.length;
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        active = (active - 1 + offers.length) % offers.length;
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        if (accepted()) event.preventDefault();
+        return;
+      }
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      onRun(event.shiftKey ? lineColumnAt(text, caret).line : null);
+    }
+  }
+</script>
+
+<div class="sql-editor" class:is-running={running} aria-busy={running}>
+  <div class="sql-editor__gutter" style:width={`${GUTTER_WIDTH}px`} aria-hidden="true">
+    <div class="sql-editor__gutter-inner" style:transform={`translateY(${-scrollTop}px)`}>
+      {#each Array.from({ length: lineCount }, (_, index) => index + 1) as number (number)}
+        <div class="sql-editor__line-number" class:is-active={number === caretLine}>
+          {number}
+        </div>
+      {/each}
+    </div>
+  </div>
+
+  <div class="sql-editor__body">
+    <pre class="sql-editor__layer sql-editor__layer--highlight" aria-hidden="true"
+      ><span style:transform={`translate(${-scrollLeft}px, ${-scrollTop}px)`}>{#each tokens as token (token.start)}<span
+          class={`sql-token sql-token--${token.kind}`}>{token.text}</span
+        >{/each}</span
+      ></pre
+    >
+
+    <textarea
+      bind:this={input}
+      class="sql-editor__layer sql-editor__layer--input"
+      spellcheck="false"
+      autocomplete="off"
+      autocapitalize="off"
+      aria-label="SQL script"
+      aria-describedby="sql-editor-hint"
+      value={text}
+      oninput={edited}
+      onscroll={scrolled}
+      onkeydown={onKeydown}
+      onclick={() => (caret = input?.selectionStart ?? caret)}
+    ></textarea>
+
+    {#if offers.length > 0}
+      <div
+        class="sql-editor__popup"
+        style:top={`${popupTop}px`}
+        role="listbox"
+        aria-label="Completions"
+      >
+        {#each offers as item, index (item.label)}
+          <button
+            class="sql-editor__offer"
+            class:is-active={index === active}
+            role="option"
+            aria-selected={index === active}
+            type="button"
+            tabindex="-1"
+            onmousedown={(event) => {
+              event.preventDefault();
+              accept(item);
+            }}
+          >
+            <span class="sql-editor__offer-label">{item.label}</span>
+            {#if item.detail !== undefined}
+              <span class="sql-editor__offer-detail">{item.detail}</span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<p id="sql-editor-hint" class="sql-editor__hint">
+  Ctrl/&#8984;+Enter runs the script, Ctrl/&#8984;+Shift+Enter the statement on this line.
+</p>
+
+<style>
+  .sql-editor {
+    display: flex;
+    min-height: 0;
+    height: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .sql-editor.is-running {
+    border-color: var(--accent);
+  }
+
+  .sql-editor__gutter {
+    flex: none;
+    padding: 10px 8px 10px 0;
+    border-right: 1px solid var(--border);
+    background: var(--bg-sidebar);
+    color: var(--text-muted);
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
+    overflow: hidden;
+    text-align: right;
+    user-select: none;
+  }
+
+  .sql-editor__gutter-inner {
+    line-height: 20px;
+  }
+
+  .sql-editor__line-number {
+    height: 20px;
+  }
+
+  .sql-editor__line-number.is-active {
+    color: var(--text-secondary);
+  }
+
+  .sql-editor__body {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* The two layers must agree on every metric that moves a glyph, so they share
+     one class and neither may add a font, padding or wrapping of its own. */
+  .sql-editor__layer {
+    margin: 0;
+    padding: 10px 12px;
+    border: 0;
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
+    line-height: 20px;
+    letter-spacing: normal;
+    tab-size: 2;
+    /* One visual row per logical line, and never a soft wrap: the gutter counts
+       lines by newline, and the popup's vertical position is a multiple of the
+       line height. A wrapped line would make both of them wrong. */
+    white-space: pre;
+  }
+
+  .sql-editor__layer--highlight {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: var(--code-identifier);
+    pointer-events: none;
+  }
+
+  .sql-editor__layer--input {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 120px;
+    resize: none;
+    overflow: auto;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--accent);
+  }
+
+  .sql-editor__layer--input::selection {
+    background: var(--accent-pressed);
+  }
+
+  .sql-token--keyword {
+    color: var(--code-keyword);
+  }
+
+  .sql-token--string {
+    color: var(--code-string);
+  }
+
+  .sql-token--number {
+    color: var(--code-number);
+  }
+
+  .sql-token--comment {
+    color: var(--code-comment);
+    font-style: italic;
+  }
+
+  .sql-token--punctuation {
+    color: var(--code-punctuation);
+  }
+
+  .sql-editor__popup {
+    position: absolute;
+    left: 12px;
+    z-index: 5;
+    min-width: 220px;
+    max-height: 200px;
+    overflow-y: auto;
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .sql-editor__offer {
+    display: flex;
+    gap: var(--space-2, 8px);
+    align-items: baseline;
+    width: 100%;
+    padding: 4px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .sql-editor__offer.is-active {
+    background: var(--surface-selected);
+  }
+
+  .sql-editor__offer-label {
+    flex: none;
+  }
+
+  .sql-editor__offer-detail {
+    color: var(--text-muted);
+    font-family: var(--font-ui);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sql-editor__hint {
+    margin: 6px 0 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-body);
+  }
+</style>
