@@ -26,7 +26,7 @@
 // walks the object tree, so `page` and `applied` describe *a table*: on a change
 // of table they go with it ({@link switchTable}), because a stale page under
 // another table's title is a data-integrity failure, not a visual one.
-import type { TablePage, TablePageRequest, TableSort } from "./types";
+import type { TableFilter, TablePage, TablePageRequest, TableSort } from "./types";
 // The extension is spelled out because this is the first *value* import between
 // two pure modules here, and `node --test` resolves it: a type-only import is
 // erased before the runner ever sees the specifier.
@@ -152,6 +152,20 @@ export function appliedSort(state: GridViewState): TableSort | null {
   const sort = state.applied;
   if (sort === null || sort.sortColumn === null) return null;
   return { column: sort.sortColumn, ascending: sort.sortAscending };
+}
+
+/**
+ * The filter the loaded rows are really filtered by, as {@link buildPageRequest}
+ * would carry it. `applied` and not `draft`, for the same reason as
+ * {@link appliedSort}: a consumer that describes the rows on screen (a
+ * full-table export) must not pick up text that was typed but never served.
+ */
+export function appliedFilter(state: GridViewState): TableFilter | null {
+  const controls = state.applied;
+  if (controls === null) return null;
+  const query = normalizeFilter(controls.filterQuery);
+  if (query === "" || controls.filterColumn === "") return null;
+  return { column: controls.filterColumn, query };
 }
 
 /**
