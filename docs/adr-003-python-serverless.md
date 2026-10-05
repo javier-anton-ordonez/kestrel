@@ -3,7 +3,7 @@
 - **Fecha:** 2026-09-23
 - **Estado:** Propuesto (pendiente de revisión en KES-12)
 - **Decisor:** desarrollador (validado por reviewer/tester en KES-12)
-- **Relacionado:** [ADR-001](./adr-001-stack.md) §5 (Python "serverless" por subproceso externo), [ADR-002](./adr-002-connectors.md) (conectores v1), KES-3 (contrato `connections.json`), KES-13 (cifrado pendiente)
+- **Relacionado:** [ADR-001](./adr-001-stack.md) §5 (Python "serverless" por subproceso externo), [ADR-002](./adr-002-connectors.md) (conectores v1), KES-3 (contrato `connections.json`), KES-13 (cifrado pendiente), KES-18 (workspace Python: editor, autocompletado y contexto por conexión)
 
 ## Contexto
 
@@ -123,15 +123,51 @@ puede revisarse si el usuario quiere drivers incluidos).
 - En plataformas no-Unix `stop` queda sin efecto (documentado); v1 es Linux
   (ADR-001 §6).
 
-### 9. UI: overlay con editor + consola (sin dependencia pesada)
+### 9. UI: workspace con explorador, editor resaltado y consola (KES-18)
 
-- `PythonPanel.svelte` (overlay modal): editor = `<textarea>` mono (v1,
-  explícitamente **sin** editor pesado tipo CodeMirror/Monaco), botones Run/Stop,
-  consola de salida mono con auto-scroll y línea de estado
-  (en ejecución PID x / terminado código n), estética DBPro (tokens de
-  `app.css`: superficies, bordes hairline 1px, radios 5/7/9/12, azul sólido).
-- Se abre desde **un único botón** añadido al clúster derecho de la topbar
-  (junto al gear existente). La home/sidebar no se tocan (KES-3/KES-14).
+- La superficie vive en el **workspace Python** del shell (KES-22), no en un
+  overlay: a la izquierda el explorador de scripts `.py` guardados (KES-9,
+  `QueryExplorer` con filtro de extensión) y a la derecha editor + consola.
+- El editor es `CodeEditor.svelte`, el mismo componente con el que corre el
+  SQL (KES-7): una capa de resaltado sobre un `<textarea>` (v1, explícitamente
+  **sin** editor pesado tipo CodeMirror/Monaco). El conocimiento de lenguaje
+  está detrás del contrato `editorLanguage.ts`; `sqlLanguage.ts` y
+  `pythonLanguage.ts` lo implementan, de modo que lo que el popup ofrece y lo
+  que el resaltado pinta salen de la misma función y no pueden divergir.
+- El autocompletado de Python ofrece keywords y builtins, `kestrel.` (la API
+  del helper), `db.` (los métodos del handle) y las tablas del esquema activo
+  dentro de la cadena de un `db.query("…")` que se está escribiendo.
+- La consola es `PythonConsole.svelte`: se suscribe a los eventos de §4, mantiene
+  las últimas 5 000 líneas (FIFO, §6) y una línea de estado (listo / en
+  ejecución con PID / código de salida). El workspace vacía la consola en cada
+  Run, que es quien sabe cuándo empieza uno.
+- Run, Stop y el guardia de conexión viven en el workspace: ver §10.
+
+> Nota histórica: en KES-12 esta superficie era `PythonPanel.svelte`, un panel
+> con `<textarea>` propio abierto desde un botón de la topbar. KES-18 la
+> reemplaza por el workspace y borra el panel.
+
+### 10. Contexto Python por conexión (KES-18)
+
+- **El script del usuario no lleva setup**: ni imports de drivers, ni venv, ni
+  requirements, ni credenciales — solo lógica sobre el helper. Es la promesa
+  del ticket ("mini entorno embebido") y la razón de que el launcher exista.
+- **El contexto se re-monta por ejecución.** El frontend llama a
+  `run_python_script` con `{ script, connection }` en cada Run, donde
+  `connection` es la `ConnectionEntry` completa de la UI (o `null`): lo que
+  cambia al cambiar de conexión es esta llamada, nunca el fichero en disco.
+- De esa entrada el runner se queda solo con el `id` y lo exporta como
+  `KESTREL_CONNECTION_ID`; el launcher monta
+  `db = kestrel.connect(kestrel.find_connection(id))`, que **relee el config**.
+  Por eso las credenciales nunca viajan por el IPC: sale del `connections.json`
+  que KES-13 cifrará, y el mismo script corre contra otra BD sin reescribirse.
+- **Sin conexión no hay `db`.** Con `connection: null` (o id vacía) el launcher
+  no inyecta nada y el primer uso de `db` falla con
+  `NameError: name 'db' is not defined`, que dice lo que falta mejor que un
+  `AttributeError` sobre `None`. La UI prefiere **bloquear** el Run en ese caso
+  y avisar, en vez de lanzar un script que fallará a ciegas.
+- Los scripts `.py` viven en la carpeta de la conexión (store de KES-9), así
+  que explorador, aperturas y guardados son por conexión también.
 
 ## Pruebas
 
@@ -144,6 +180,15 @@ puede revisarse si el usuario quiere drivers incluidos).
   (crea BD temporal, DML + SELECT), despacho `connect()` por engine con config
   JSON, errores elegantes de MySQL/Redis sin driver, config ausente, y
   "python3 ausente" (PATH vacío, con candado para no pisar otros tests).
+- Frontend (KES-18, `node --test`): `pythonLanguage.test.ts` — tokenizado
+  (comentarios, literales, números) y los tres contextos de autocompletado,
+  más los **test anti-deriva** que leen `kestrel.py` y `python.rs` y comparan
+  `__all__` ↔ `KEYSTREL_MEMBERS` en ambas direcciones, los métodos públicos del
+  handle SQLite ↔ `DB_MEMBERS`, y `_globals` del launcher ↔ `CONTEXT_GLOBALS`:
+  añadir una función al helper sin ofrecerla (o al revés) rompe la suite.
+  `api.test.ts` — el payload de `run_python_script` lleva
+  `{ script, connection }`; `pythonConsole.test.ts` — tope FIFO y línea de
+  estado; `queryTree.test.ts` — el filtro de extensión del explorador.
 - E2E manual: ver sección de resultados del ticket.
 
 ## Consecuencias
@@ -155,5 +200,6 @@ puede revisarse si el usuario quiere drivers incluidos).
   quedan huérfanos.
 - Una ejecución a la vez es intencional en v1 (sencillez y predictibilidad);
   colas/múltiples runners pueden reevaluarse si el usuario lo pide.
-- Pendiente (fuera de alcance): cifrado de credenciales (KES-13), edición con
-  resaltado de sintaxis, persistencia de scripts entre sesiones.
+- Pendiente (fuera de alcance): cifrado de credenciales (KES-13). Cubierto ya:
+  resaltado de sintaxis y autocompletado (KES-18) y persistencia de scripts
+  entre sesiones (store de KES-9, con `.py` en la carpeta de la conexión).
