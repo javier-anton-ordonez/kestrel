@@ -145,15 +145,30 @@ pub fn statement_on_line(statements: &[QueryStatement], line: usize) -> Option<&
     if statements.is_empty() {
         return None;
     }
-    // The statement that owns a line is the first one starting on it or after it,
-    // so a caret on the blank line under a statement runs that statement and not
-    // the finished one above — pressing the shortcut there means "run what I am
-    // about to write". Past the last statement the last one is the best answer,
+    // The statement whose own text covers the line owns the caret, which is what
+    // makes the shortcut run the statement the caret is sitting inside rather than
+    // the one that happens to start next.
+    if let Some(owner) = statements.iter().find(|s| owns_line(s, line)) {
+        return Some(owner);
+    }
+    // No statement covers it, so the line is whitespace between statements and the
+    // user is writing the next one: pressing the shortcut there means "run what I
+    // am about to write". Past the last statement the last one is the best answer,
     // because a trailing blank line still belongs to the script.
     statements
         .iter()
-        .find(|statement| statement.line >= line)
+        .find(|statement| statement.line > line)
         .or_else(|| statements.last())
+}
+
+/// The statement's text is trimmed of its separators, so its last line is where
+/// its own text ends — not where the next statement starts. A blank line between
+/// two statements therefore belongs to neither, which is what lets the caller tell
+/// "inside the statement" from "about to write the next one" without looking at
+/// whether the line happens to be empty.
+fn owns_line(statement: &QueryStatement, line: usize) -> bool {
+    let last = statement.line + statement.text.lines().count().saturating_sub(1);
+    statement.line <= line && line <= last
 }
 
 /// Cut `sql[start..end]` into a statement, unless it holds nothing runnable.
@@ -523,6 +538,34 @@ mod tests {
         // Past the end of the script the last statement is the best answer.
         assert_eq!(statement_on_line(&statements, 99).unwrap().line, 4);
         assert!(statement_on_line(&[], 1).is_none());
+    }
+
+    #[test]
+    fn a_caret_inside_a_multiline_statement_runs_that_statement_not_the_next_one() {
+        let sql = "SELECT\n  id,\n  name\nFROM orders\nWHERE id = 1;\nSELECT 2;";
+        let statements = split_script(ScriptDialect::Sqlite, sql);
+        assert_eq!(statements.len(), 2);
+        assert_eq!(statements[1].line, 6);
+
+        for line in 1..=5 {
+            assert_eq!(
+                statement_on_line(&statements, line).unwrap().line,
+                1,
+                "line {line} is inside the first statement, so that is the one to run",
+            );
+        }
+        // The blank line inside the statement is still inside it, which is why the
+        // rule asks the text where the statement ends instead of asking whether the
+        // line is empty.
+        assert_eq!(statement_on_line(&statements, 6).unwrap().line, 6);
+    }
+
+    #[test]
+    fn a_blank_line_inside_a_statement_is_not_taken_for_the_gap_before_the_next_one() {
+        let sql = "SELECT\n\n  id\nFROM orders;";
+        let statements = split_script(ScriptDialect::Sqlite, sql);
+        assert_eq!(statements.len(), 1);
+        assert_eq!(statement_on_line(&statements, 2).unwrap().line, 1);
     }
 
     #[test]

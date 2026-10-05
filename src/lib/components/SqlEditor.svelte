@@ -277,9 +277,10 @@ const offers = $derived<Completion[]>(
     line-height: 20px;
     letter-spacing: normal;
     tab-size: 2;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-    word-break: normal;
+    /* One visual row per logical line, and never a soft wrap: the gutter counts
+       lines by newline, and the popup's vertical position is a multiple of the
+       line height. A wrapped line would make both of them wrong. */
+    white-space: pre;
   }
 
   .sql-editor__layer--highlight {
