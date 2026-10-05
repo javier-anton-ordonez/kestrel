@@ -31,6 +31,15 @@ thiserror = "2"
 # via tauri, so this adds no new transitive deps; the CONTRACT pins "<uuid>".
 uuid = { version = "1", features = ["v4"] }
 
+# CSV in both directions (KES-10, ADR-007): RFC 4180 quoting/parsing is an
+# acceptance criterion ("escaped correctly", C5) and `csv` does the hard half
+# (reading) maturely; hand-rolled parsing of doubled quotes, embedded
+# newlines and CRLF is a subtle-bug factory.
+csv = "1"
+# export filenames carry a local timestamp (KES-10, ADR-007): chrono is already
+# in the tree via tauri/serde_with, so this adds no new transitive dependency
+# (same argument as uuid/getrandom in KES-3).
+chrono = "0.4"
 
 # Production asset serving (Tauri v2): without this feature the standalone
 # binary cannot serve the embedded frontend (tauri://localhost) -> white
