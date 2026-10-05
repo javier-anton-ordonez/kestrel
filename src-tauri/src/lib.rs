@@ -1,5 +1,6 @@
 pub mod config;
 pub mod db;
+pub mod import_export;
 pub mod python;
 pub mod queries;
 #[cfg(test)]
@@ -19,8 +20,10 @@ use tauri::Manager;
 ///   `test_connection` (see `config.rs`), `get_schema` (see `db::schema`),
 ///   `get_table_page` (see `db::grid`), `insert_row`, `update_row`,
 ///   `delete_rows` (see `db::write`), the seven `queries::*` commands (see
-///   `queries.rs`) and
-///   `python::run_python_script`, `python::stop_python` (see `python.rs`).
+///   `queries.rs`),
+///   `python::run_python_script`, `python::stop_python` (see `python.rs`) and
+///   the four import/export commands `export_grid`, `export_table`,
+///   `preview_import`, `import_rows` (see `import_export`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -50,6 +53,10 @@ pub fn run() {
             queries::delete_query_node,
             python::run_python_script,
             python::stop_python,
+            import_export::export::export_grid,
+            import_export::export::export_table,
+            import_export::import::preview_import,
+            import_export::import::import_rows,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
