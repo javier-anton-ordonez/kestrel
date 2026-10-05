@@ -5,6 +5,7 @@ import {
   buildTree,
   childPath,
   expandTo,
+  filterByExtension,
   isSameFolder,
   moveTargets,
   nameError,
@@ -189,4 +190,33 @@ test("the folders a node may be dropped into exclude itself and its own contents
 
   const others = moveTargets(roots, "b/c.sql").map((node) => node.path).sort();
   assert.deepEqual(others, ["a", "a/inner", "b"], "a query can go anywhere");
+});
+
+test("with no extension asked for, the whole list passes through", () => {
+  assert.deepEqual(filterByExtension(FLAT), FLAT);
+});
+
+test("the SQL explorer hides the .py files and keeps a folder that still has SQL", () => {
+  const kept = filterByExtension(FLAT, "sql");
+  assert.deepEqual(
+    kept.map((node) => node.path).sort(),
+    ["archive", "archive/old.sql", "reports", "reports/daily.sql", "top.sql"],
+  );
+});
+
+test("the Python explorer hides the .sql files and the folders left empty by it", () => {
+  const kept = filterByExtension(FLAT, "py");
+  assert.deepEqual(
+    kept.map((node) => node.path).sort(),
+    ["reports", "reports/nightly.py"],
+    "archive and top.sql are gone, so an empty folder would be a row leading nowhere",
+  );
+});
+
+test("a folder with no file of that extension anywhere below it is pruned", () => {
+  const kept = filterByExtension(
+    [folder("only-sql", "only-sql"), query("a.sql", "only-sql/a.sql")],
+    "py",
+  );
+  assert.deepEqual(kept, []);
 });
