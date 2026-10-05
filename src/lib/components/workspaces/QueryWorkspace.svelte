@@ -24,7 +24,7 @@
   let error = $state<string | null>(null);
   let running = $state(false);
   let run = $state<QueryRun | null>(null);
-  let failureLine = $state<number | null>(null);
+  let failure = $state<{ line: number; column: number } | null>(null);
   let activeSet = $state(0);
   let schema = $state<SchemaTree | null>(null);
 
@@ -33,7 +33,7 @@
     open = { ...query, saved: query.content };
     error = null;
     run = null;
-    failureLine = null;
+    failure = null;
   }
 
   const dirty = $derived(open !== null && open.content !== open.saved);
@@ -79,14 +79,14 @@
     if (running || open === null) return;
     running = true;
     error = null;
-    failureLine = null;
+    failure = null;
     const sql = open.content;
     try {
       const answer = await runQuery(connection, sql, onlyLine);
       run = answer;
       activeSet = answer.sets.length > 0 ? answer.sets.length - 1 : 0;
       if (answer.failure !== null) {
-        failureLine = answer.failure.line;
+        failure = { line: answer.failure.line, column: answer.failure.column };
         error = answer.failure.message;
       }
     } catch (err) {
@@ -130,8 +130,8 @@
       </header>
       {#if error !== null}
         <p class="editor-error" role="alert">
-          {#if failureLine !== null}
-            <span class="editor-error-where">Line {failureLine}</span>
+          {#if failure !== null}
+            <span class="editor-error-where">Line {failure.line}, column {failure.column}</span>
           {/if}
           {error}
         </p>
