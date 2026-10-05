@@ -139,6 +139,22 @@ export function runQuery(
   return invoke("run_query", { config, sql, onlyLine });
 }
 
+/** Run a Python script with the active connection already mounted. The script
+ *  carries no setup of its own — the backend injects `kestrel` and, when
+ *  `connection` is given, `db` — so every run re-mounts the context of the
+ *  connection it is sent, without the file ever changing. */
+export function runPythonScript(
+  script: string,
+  connection: ConnectionEntry | null,
+): Promise<void> {
+  return invoke("run_python_script", { script, connection });
+}
+
+/** Ask the Python runner to kill the current script; false when none runs. */
+export function stopPython(): Promise<boolean> {
+  return invoke("stop_python");
+}
+
 /** Normalize a rejected invoke into a readable message. */
 export function describeInvokeError(err: unknown): string {
   if (err instanceof Error) return err.message;
