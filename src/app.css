@@ -45,6 +45,7 @@
   --code-comment: #73767f;
   --code-punctuation: #a4a7ae;
   --code-identifier: #e8e9ec;
+  --code-function: #82aaff;
 
   /* Radii (spec §7 / §21) */
   --radius-sm: 5px;

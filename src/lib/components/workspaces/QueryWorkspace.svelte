@@ -11,9 +11,10 @@
   // and says which line the caret is on, and it is here that the run is asked for,
   // because the run is a statement about the connection and not about a widget.
   import QueryExplorer from "../QueryExplorer.svelte";
-  import SqlEditor from "../SqlEditor.svelte";
+  import CodeEditor from "../CodeEditor.svelte";
   import QueryResults from "../QueryResults.svelte";
   import { describeInvokeError, getSchema, runQuery, saveQuery } from "../../api";
+  import { sqlLanguage } from "../../sqlLanguage";
   import type { QueryRun, SchemaTree } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
 
@@ -137,7 +138,10 @@
         </p>
       {/if}
       <div class="editor-body">
-        <SqlEditor
+        <CodeEditor
+          language={sqlLanguage}
+          label="SQL script"
+          hint="Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line."
           text={open.content}
           {schema}
           {running}

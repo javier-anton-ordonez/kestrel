@@ -1,5 +1,5 @@
 <!--
-  The SQL editing surface: a textarea whose text is transparent over a coloured
+  The code editing surface: a textarea whose text is transparent over a coloured
   copy of itself, plus the completion popup and the gutter.
 
   The overlay is the only way to colour code inside a native textarea, and it
@@ -8,19 +8,19 @@
   font, padding and wrapping: two rule sets that only look the same are two rule
   sets that will stop looking the same the next time someone edits one of them.
 
-  All the decisions that can be tested without a webview (what colour a token
-  gets, what the popup offers, where a key goes) live in `../sqlLanguage`.
+  Nothing here knows SQL or Python: what colour a token gets, what the popup
+  offers and where a word starts live behind the `language` prop, whose
+  contract is `../editorLanguage` (`sqlLanguage` and `pythonLanguage` implement
+  it), so what one layer draws and the other offers cannot drift apart.
 -->
 <script lang="ts">
   import {
-    completionAt,
-    insideLiteral,
     lineColumnAt,
     replaceRange,
-    tokenize,
     wordAt,
     type Completion,
-  } from "../sqlLanguage";
+    type EditorLanguage,
+  } from "../editorLanguage";
   import type { SchemaTree } from "../types";
 
   /**
@@ -35,16 +35,27 @@
 
   let {
     text,
+    language,
     schema,
     running,
+    label,
+    hint,
     onText,
     onRun,
+    onSave,
   }: {
     text: string;
+    language: EditorLanguage;
     schema: SchemaTree | null;
     running: boolean;
+    /** What the textarea is, for assistive tech: "SQL script", "Python script". */
+    label: string;
+    /** The shortcut line drawn under the editor. */
+    hint: string;
     onText: (next: string, caret: number) => void;
     onRun: (onlyLine: number | null) => void;
+    /** Ctrl/⌘+S, offered by workspaces that own a file to write. */
+    onSave?: () => void;
   } = $props();
 
   let caret = $state(0);
@@ -54,20 +65,25 @@
   let dismissedAt = $state(-1);
   let input: HTMLTextAreaElement | undefined = $state();
 
-  const tokens = $derived(tokenize(text));
+  const tokens = $derived(language.tokenize(text));
   const lineCount = $derived(text.split("\n").length);
   const caretLine = $derived(lineColumnAt(text, caret).line);
+  const hintId = $derived(
+    `code-editor-hint-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+  );
 
   /**
- * The popup asks for completions only while a word is being written. With nothing
- * under the caret the answer would be every keyword and every column of the
- * connection, which is a list nobody reads and a popup that opens on every space.
- */
-const offers = $derived<Completion[]>(
-  insideLiteral(text, caret) || caret === dismissedAt || (wordAt(text, caret)?.word ?? "") === ""
-    ? []
-    : completionAt(text, caret, schema).slice(0, POPUP_MAX),
-);
+   * The popup asks for completions only while a word is being written. With
+   * nothing under the caret the answer would be every keyword and every name of
+   * the connection, which is a list nobody reads and a popup that opens on
+   * every space; what belongs inside a literal is the language's call, not the
+   * component's.
+   */
+  const offers = $derived<Completion[]>(
+    caret === dismissedAt || (wordAt(text, caret)?.word ?? "") === ""
+      ? []
+      : language.completionAt(text, caret, schema).slice(0, POPUP_MAX),
+  );
 
   /**
    * The popup follows the caret's line by arithmetic, not by measuring the DOM.
@@ -124,6 +140,13 @@ const offers = $derived<Completion[]>(
   }
 
   function onKeydown(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key === "s") {
+      if (onSave !== undefined) {
+        event.preventDefault();
+        onSave();
+      }
+      return;
+    }
     if (event.key === "Escape") {
       dismissedAt = caret;
       return;
@@ -151,33 +174,33 @@ const offers = $derived<Completion[]>(
   }
 </script>
 
-<div class="sql-editor" class:is-running={running} aria-busy={running}>
-  <div class="sql-editor__gutter" style:width={`${GUTTER_WIDTH}px`} aria-hidden="true">
-    <div class="sql-editor__gutter-inner" style:transform={`translateY(${-scrollTop}px)`}>
+<div class="code-editor" class:is-running={running} aria-busy={running}>
+  <div class="code-editor__gutter" style:width={`${GUTTER_WIDTH}px`} aria-hidden="true">
+    <div class="code-editor__gutter-inner" style:transform={`translateY(${-scrollTop}px)`}>
       {#each Array.from({ length: lineCount }, (_, index) => index + 1) as number (number)}
-        <div class="sql-editor__line-number" class:is-active={number === caretLine}>
+        <div class="code-editor__line-number" class:is-active={number === caretLine}>
           {number}
         </div>
       {/each}
     </div>
   </div>
 
-  <div class="sql-editor__body">
-    <pre class="sql-editor__layer sql-editor__layer--highlight" aria-hidden="true"
+  <div class="code-editor__body">
+    <pre class="code-editor__layer code-editor__layer--highlight" aria-hidden="true"
       ><span style:transform={`translate(${-scrollLeft}px, ${-scrollTop}px)`}>{#each tokens as token (token.start)}<span
-          class={`sql-token sql-token--${token.kind}`}>{token.text}</span
+          class={`code-token code-token--${token.kind}`}>{token.text}</span
         >{/each}</span
       ></pre
     >
 
     <textarea
       bind:this={input}
-      class="sql-editor__layer sql-editor__layer--input"
+      class="code-editor__layer code-editor__layer--input"
       spellcheck="false"
       autocomplete="off"
       autocapitalize="off"
-      aria-label="SQL script"
-      aria-describedby="sql-editor-hint"
+      aria-label={label}
+      aria-describedby={hintId}
       value={text}
       oninput={edited}
       onscroll={scrolled}
@@ -187,14 +210,14 @@ const offers = $derived<Completion[]>(
 
     {#if offers.length > 0}
       <div
-        class="sql-editor__popup"
+        class="code-editor__popup"
         style:top={`${popupTop}px`}
         role="listbox"
         aria-label="Completions"
       >
         {#each offers as item, index (item.label)}
           <button
-            class="sql-editor__offer"
+            class="code-editor__offer"
             class:is-active={index === active}
             role="option"
             aria-selected={index === active}
@@ -205,9 +228,9 @@ const offers = $derived<Completion[]>(
               accept(item);
             }}
           >
-            <span class="sql-editor__offer-label">{item.label}</span>
+            <span class="code-editor__offer-label">{item.label}</span>
             {#if item.detail !== undefined}
-              <span class="sql-editor__offer-detail">{item.detail}</span>
+              <span class="code-editor__offer-detail">{item.detail}</span>
             {/if}
           </button>
         {/each}
@@ -216,12 +239,10 @@ const offers = $derived<Completion[]>(
   </div>
 </div>
 
-<p id="sql-editor-hint" class="sql-editor__hint">
-  Ctrl/&#8984;+Enter runs the script, Ctrl/&#8984;+Shift+Enter the statement on this line.
-</p>
+<p id={hintId} class="code-editor__hint">{hint}</p>
 
 <style>
-  .sql-editor {
+  .code-editor {
     display: flex;
     min-height: 0;
     height: 100%;
@@ -231,11 +252,11 @@ const offers = $derived<Completion[]>(
     overflow: hidden;
   }
 
-  .sql-editor.is-running {
+  .code-editor.is-running {
     border-color: var(--accent);
   }
 
-  .sql-editor__gutter {
+  .code-editor__gutter {
     flex: none;
     padding: 10px 8px 10px 0;
     border-right: 1px solid var(--border);
@@ -248,19 +269,19 @@ const offers = $derived<Completion[]>(
     user-select: none;
   }
 
-  .sql-editor__gutter-inner {
+  .code-editor__gutter-inner {
     line-height: 20px;
   }
 
-  .sql-editor__line-number {
+  .code-editor__line-number {
     height: 20px;
   }
 
-  .sql-editor__line-number.is-active {
+  .code-editor__line-number.is-active {
     color: var(--text-secondary);
   }
 
-  .sql-editor__body {
+  .code-editor__body {
     position: relative;
     flex: 1;
     min-width: 0;
@@ -268,7 +289,7 @@ const offers = $derived<Completion[]>(
 
   /* The two layers must agree on every metric that moves a glyph, so they share
      one class and neither may add a font, padding or wrapping of its own. */
-  .sql-editor__layer {
+  .code-editor__layer {
     margin: 0;
     padding: 10px 12px;
     border: 0;
@@ -283,7 +304,7 @@ const offers = $derived<Completion[]>(
     white-space: pre;
   }
 
-  .sql-editor__layer--highlight {
+  .code-editor__layer--highlight {
     position: absolute;
     inset: 0;
     overflow: hidden;
@@ -291,7 +312,7 @@ const offers = $derived<Completion[]>(
     pointer-events: none;
   }
 
-  .sql-editor__layer--input {
+  .code-editor__layer--input {
     position: relative;
     display: block;
     width: 100%;
@@ -304,32 +325,36 @@ const offers = $derived<Completion[]>(
     caret-color: var(--accent);
   }
 
-  .sql-editor__layer--input::selection {
+  .code-editor__layer--input::selection {
     background: var(--accent-pressed);
   }
 
-  .sql-token--keyword {
+  .code-token--keyword {
     color: var(--code-keyword);
   }
 
-  .sql-token--string {
+  .code-token--string {
     color: var(--code-string);
   }
 
-  .sql-token--number {
+  .code-token--number {
     color: var(--code-number);
   }
 
-  .sql-token--comment {
+  .code-token--comment {
     color: var(--code-comment);
     font-style: italic;
   }
 
-  .sql-token--punctuation {
+  .code-token--punctuation {
     color: var(--code-punctuation);
   }
 
-  .sql-editor__popup {
+  .code-token--builtin {
+    color: var(--code-function);
+  }
+
+  .code-editor__popup {
     position: absolute;
     left: 12px;
     z-index: 5;
@@ -342,7 +367,7 @@ const offers = $derived<Completion[]>(
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
 
-  .sql-editor__offer {
+  .code-editor__offer {
     display: flex;
     gap: var(--space-2, 8px);
     align-items: baseline;
@@ -357,15 +382,15 @@ const offers = $derived<Completion[]>(
     cursor: pointer;
   }
 
-  .sql-editor__offer.is-active {
+  .code-editor__offer.is-active {
     background: var(--surface-selected);
   }
 
-  .sql-editor__offer-label {
+  .code-editor__offer-label {
     flex: none;
   }
 
-  .sql-editor__offer-detail {
+  .code-editor__offer-detail {
     color: var(--text-muted);
     font-family: var(--font-ui);
     overflow: hidden;
@@ -373,7 +398,7 @@ const offers = $derived<Completion[]>(
     white-space: nowrap;
   }
 
-  .sql-editor__hint {
+  .code-editor__hint {
     margin: 6px 0 0;
     color: var(--text-muted);
     font-size: var(--font-size-body);
