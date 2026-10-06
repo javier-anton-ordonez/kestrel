@@ -509,12 +509,10 @@ fn escaped_like(value: &str) -> String {
     escaped
 }
 
-/// A literal contains-pattern: `%` + escaped value + `%`.
 pub(crate) fn contains_like_pattern(value: &str) -> String {
     format!("%{}%", escaped_like(value))
 }
 
-/// A literal starts-with pattern: escaped value + `%`.
 pub(crate) fn starts_with_like_pattern(value: &str) -> String {
     format!("{}%", escaped_like(value))
 }
@@ -1070,8 +1068,6 @@ mod tests {
 
     #[test]
     fn contains_and_starts_with_escape_like_wildcards_literally() {
-        // The KES-5 contains behavior, unchanged, through the generalized
-        // escape: `!` is escaped first, then `%` and `_`.
         assert_eq!(contains_like_pattern("100%_done!ok"), "%100!%!_done!!ok%");
         assert_eq!(contains_like_pattern(""), "%%");
         // starts-with shares the same escape and only drops the leading `%`.

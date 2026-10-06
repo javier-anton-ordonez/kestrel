@@ -9,7 +9,6 @@
 //! [`crate::db::connector`] uses it to validate the operator a filter asks for
 //! and to read the filter value.
 
-/// The kind of value a declared SQL type holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColumnFamily {
     Integer,
@@ -51,8 +50,6 @@ const REAL_TYPES: &[&str] = &[
 /// Base type names that store a date and/or a clock time.
 const DATE_TYPES: &[&str] = &["date", "datetime", "timestamp", "timestamptz", "time"];
 
-/// The family a declared type belongs to.
-///
 /// The base name is matched whole, never as a substring: `POINT` contains "int"
 /// and a spatial column is not an integer. A type outside every list is text,
 /// the safe reading — SQLite re-applies the column's own affinity to a bound
