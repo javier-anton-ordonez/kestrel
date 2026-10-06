@@ -369,6 +369,56 @@ fn filters_reject_operators_and_values_the_column_cannot_hold() {
 }
 
 #[test]
+fn a_non_finite_real_filter_is_rejected_before_sqlite_silently_matches_nothing() {
+    let path = temp_db_path("non-finite-real");
+    let seed = Connection::open(&path).expect("open non-finite database");
+    seed.execute_batch(
+        "CREATE TABLE measures (
+             id INTEGER PRIMARY KEY,
+             score REAL NOT NULL
+         );
+         INSERT INTO measures(id, score) VALUES (1, 1.5), (2, 2.5);",
+    )
+    .expect("seed measures");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    for value in ["NaN", "inf", "-inf", "Infinity", "1e400"] {
+        let mut request = page_request("measures", 0, 10);
+        request.filters = vec![ColumnFilter {
+            column: "score".to_string(),
+            operator: FilterOperator::Eq,
+            value: Some(value.to_string()),
+        }];
+        let err = connector
+            .table_page(&request)
+            .expect_err("a non-finite real must be an error, not an empty page");
+        assert!(
+            err.to_string().contains(&format!(
+                "'{value}' is not a valid number for column 'score'"
+            )),
+            "{err}"
+        );
+    }
+
+    let mut finite = page_request("measures", 0, 10);
+    finite.filters = vec![ColumnFilter {
+        column: "score".to_string(),
+        operator: FilterOperator::Gte,
+        value: Some("2.5".to_string()),
+    }];
+    let page = connector
+        .table_page(&finite)
+        .expect("a finite real still filters");
+    assert_eq!(page.total_rows, 1);
+    assert_eq!(page.rows.len(), 1);
+
+    cleanup(&path);
+}
+
+#[test]
 fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
     let path = temp_db_path("edge-cases");
     let seed_conn = Connection::open(&path).expect("open edge-case database");

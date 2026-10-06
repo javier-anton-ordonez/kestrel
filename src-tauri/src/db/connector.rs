@@ -680,11 +680,21 @@ fn bind_filter_value(
             .parse::<i64>()
             .map(BindValue::Integer)
             .map_err(|_| filter_value_error(column, value, "a valid integer")),
-        ColumnFamily::Real => value
-            .trim()
-            .parse::<f64>()
-            .map(BindValue::Real)
-            .map_err(|_| filter_value_error(column, value, "a valid number")),
+        ColumnFamily::Real => {
+            // A non-finite `f64` (`NaN`, `±inf`, or an overflow that folds to
+            // one) is a valid parse, but binding it is not a filter: SQLite
+            // stores `NaN` as `NULL`, so the query would match zero rows and
+            // report success. MySQL/MariaDB reject it, so the same input would
+            // be an error there. Refused here, both engines fail the same way.
+            let parsed = value
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| filter_value_error(column, value, "a valid number"))?;
+            if !parsed.is_finite() {
+                return Err(filter_value_error(column, value, "a valid number"));
+            }
+            Ok(BindValue::Real(parsed))
+        }
         ColumnFamily::Date => {
             if parse_filter_date(value).is_none() {
                 return Err(filter_value_error(column, value, "a valid date"));
@@ -1257,6 +1267,42 @@ mod tests {
             err.to_string().contains("filter column is required"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn real_filter_values_must_be_finite() {
+        let columns = [column("score", "REAL")];
+        for value in [
+            "NaN",
+            "nan",
+            "inf",
+            "-inf",
+            "Infinity",
+            "-Infinity",
+            "1e400",
+            "-1e400",
+        ] {
+            let err = table_filter_clause(
+                SqlDialect::Sqlite,
+                &[filter("score", FilterOperator::Eq, Some(value))],
+                &columns,
+            )
+            .expect_err("a non-finite number is not a filter value");
+            assert!(
+                err.to_string().contains(&format!(
+                    "'{value}' is not a valid number for column 'score'"
+                )),
+                "{err}"
+            );
+        }
+
+        let clause = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter("score", FilterOperator::Eq, Some("-2.5e3"))],
+            &columns,
+        )
+        .expect("a finite real still passes");
+        assert_eq!(clause.values, vec![BindValue::Real(-2500.0)]);
     }
 
     #[test]
