@@ -51,9 +51,26 @@
   //   its rows still there. Every write's own reload runs after it settled, so
   //   nothing owed there is skipped.
   import { onDestroy, tick, untrack } from "svelte";
-  import { deleteRows, describeInvokeError, getTablePage, insertRow, updateRow } from "../api";
+  import {
+    deleteRows,
+    describeInvokeError,
+    exportGrid,
+    exportTable,
+    getTablePage,
+    insertRow,
+    updateRow,
+  } from "../api";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import ImportDialog from "./ImportDialog.svelte";
   import LineIcon from "./LineIcon.svelte";
+  import NoticeBanner from "./NoticeBanner.svelte";
+  import {
+    buildGridExportRequest,
+    buildTableExportRequest,
+    errorFeedback,
+    exportFeedback,
+    type TransferNotice,
+  } from "../importExport";
   import { rowNumberColumnWidth } from "../gridLayout";
   import { planBody } from "../gridBody";
   import {
@@ -66,6 +83,7 @@
     type GridFocus,
   } from "../gridFocus";
   import {
+    appliedFilter,
     appliedSort,
     applyFilterInput,
     applyFilterRequest,
@@ -137,6 +155,8 @@
   } from "../schemaTree";
   import type {
     ConnectionEntry,
+    ExportResult,
+    FileFormat,
     InsertRowRequest,
     SchemaObject,
     TableCell,
@@ -196,6 +216,9 @@
   let pendingSwitch = $state<PendingSwitch | null>(null);
   let focus: GridFocus = $state(null);
   let focusPending = $state(false);
+  let transfer = $state<TransferNotice | null>(null);
+  let exporting = $state(false);
+  let importOpen = $state(false);
 
   let requestVersion = 0;
   let destroyed = false;
@@ -606,6 +629,49 @@
     void load(bounded);
   }
 
+  async function runExport(send: () => Promise<ExportResult>) {
+    if (exporting) return;
+    exporting = true;
+    transfer = null;
+    try {
+      transfer = exportFeedback(await send());
+    } catch (err) {
+      transfer = errorFeedback(err);
+    } finally {
+      exporting = false;
+    }
+  }
+
+  /** The rows on screen, as they are on screen — no second query that could
+   *  drift from the page, filter and order the backend already served. */
+  function exportVisibleRows() {
+    if (page === null) return;
+    void runExport(() =>
+      exportGrid(buildGridExportRequest("csv", table.name, page.columns, page.rows)),
+    );
+  }
+
+  function exportWholeTable(format: FileFormat) {
+    void runExport(() =>
+      exportTable(
+        connection,
+        buildTableExportRequest(
+          table.name,
+          format,
+          table.name,
+          appliedSort(view),
+          appliedFilter(view),
+        ),
+      ),
+    );
+  }
+
+  function importLanded(notice: TransferNotice) {
+    importOpen = false;
+    transfer = notice;
+    void load(loadedPage);
+  }
+
   function handleScroll(event: Event) {
     scrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
   }
@@ -994,10 +1060,56 @@
         </button>
       </div>
     {/if}
+    <div class="transfer-actions">
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={exportVisibleRows}
+        disabled={page === null || exporting}
+        title="Export the rows on screen — current page, filter and sort applied — to CSV"
+      >
+        Export CSV
+      </button>
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={() => exportWholeTable("csv")}
+        disabled={exporting}
+        title="Export the whole table to CSV, with the current sort and filter"
+      >
+        Table CSV
+      </button>
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={() => exportWholeTable("json")}
+        disabled={exporting}
+        title="Export the whole table to JSON, with the current sort and filter"
+      >
+        Table JSON
+      </button>
+      {#if writable}
+        <button
+          class="btn btn-secondary"
+          type="button"
+          onclick={() => (importOpen = true)}
+          disabled={exporting}
+          title="Import a CSV or JSON file into this table, mapping its columns"
+        >
+          Import…
+        </button>
+      {/if}
+    </div>
     <span class="virtual-note">
       Virtualized · {mountedCount} rows mounted
     </span>
   </div>
+
+  {#if transfer !== null}
+    <div class="transfer-notice">
+      <NoticeBanner notice={transfer} onDismiss={() => (transfer = null)} />
+    </div>
+  {/if}
 
   {#if writable}
     <p class="grid-hint">
@@ -1231,6 +1343,15 @@
     />
   {/if}
 
+  {#if importOpen}
+    <ImportDialog
+      {connection}
+      {table}
+      onClose={() => (importOpen = false)}
+      onLanded={importLanded}
+    />
+  {/if}
+
   <footer class="pagination-bar">
     <span class="row-range">
       {#if totalRows === 0}
@@ -1377,6 +1498,7 @@
 
   .grid-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     min-height: 42px;
@@ -1385,7 +1507,8 @@
     border-bottom: 1px solid var(--divider);
   }
 
-  .write-actions {
+  .write-actions,
+  .transfer-actions {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1393,11 +1516,20 @@
     border-left: 1px solid var(--divider);
   }
 
-  .write-actions .btn {
+  .transfer-notice {
+    margin: 8px 12px 0;
+  }
+
+  .write-actions .btn,
+  .transfer-actions .btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     height: 28px;
+  }
+
+  .transfer-actions .btn {
+    padding: 0 10px;
   }
 
   .selected-count {

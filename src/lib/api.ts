@@ -6,12 +6,19 @@ import type {
   ConnectionEntry,
   ConnectionTestInfo,
   DeleteRowsRequest,
+  ExportResult,
+  FileFormat,
+  GridExportRequest,
+  ImportPreview,
+  ImportRequest,
+  ImportSummary,
   InsertRowRequest,
   QueryContent,
   QueryNode,
   QueryNodeKind,
   QueryRun,
   SchemaTree,
+  TableExportRequest,
   TablePage,
   TablePageRequest,
   UpdateRowRequest,
@@ -153,6 +160,34 @@ export function runPythonScript(
 /** Ask the Python runner to kill the current script; false when none runs. */
 export function stopPython(): Promise<boolean> {
   return invoke("stop_python");
+}
+
+/** Write the rows the webview holds (a grid page or a query result) to
+ *  `<config dir>/exports/`, resolving with the absolute path it wrote. */
+export function exportGrid(request: GridExportRequest): Promise<ExportResult> {
+  return invoke("export_grid", { request });
+}
+
+/** Read a whole table back through bounded pages and write it out, keeping
+ *  the grid's sort/filter when given. */
+export function exportTable(
+  config: ConnectionEntry,
+  request: TableExportRequest,
+): Promise<ExportResult> {
+  return invoke("export_table", { config, request });
+}
+
+/** Parse a file's text without writing anything, for the mapping UI. */
+export function previewImport(format: FileFormat, content: string): Promise<ImportPreview> {
+  return invoke("preview_import", { format, content });
+}
+
+/** Insert a file's rows through the grid's write path, one row at a time. */
+export function importRows(
+  config: ConnectionEntry,
+  request: ImportRequest,
+): Promise<ImportSummary> {
+  return invoke("import_rows", { config, request });
 }
 
 /** Normalize a rejected invoke into a readable message. */

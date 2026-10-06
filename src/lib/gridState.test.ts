@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import type { TablePage } from "./types";
 import {
   DEFAULT_PAGE_SIZE,
+  appliedFilter,
   appliedSort,
   appliedSortRequest,
   applyFilterInput,
@@ -603,4 +604,32 @@ test("a failed filter-column change keeps the box, and a failed filter restores 
   assert.equal(firstFailure.draft.filterQuery, "on");
   assert.equal(firstFailure.filterInput, "on");
   assert.equal(firstFailure.error, "cannot open database");
+});
+
+test("the filter a consumer of the on-screen rows asks for is the served one", () => {
+  assert.equal(appliedFilter(createGridState(["id", "name"])), null, "nothing is applied yet");
+
+  // A filter the user typed but the debounce never committed is not one the
+  // rows obey, so a full-table export must not pick it up.
+  const typed = withFilterInput(
+    withControls(createGridState(["id", "name"]), { filterColumn: "name" }),
+    "on",
+  );
+  assert.equal(appliedFilter(typed), null, "still only a draft");
+
+  assert.deepEqual(appliedFilter(filteredGrid()), { column: "name", query: "on" });
+
+  // Whitespace never reaches the backend as a filter, applied or not.
+  const blank = filteredGrid();
+  assert.equal(
+    appliedFilter({ ...blank, applied: { ...blank.applied!, filterQuery: "   " } }),
+    null,
+    "a blank applied query is no filter",
+  );
+
+  const cleared = requestSucceeded(
+    requestStarted(clearFilterInput(filteredGrid()), 1),
+    page({ rows: [] }),
+  );
+  assert.equal(appliedFilter(cleared), null, "a cleared and served filter is none");
 });

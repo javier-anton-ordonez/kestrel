@@ -159,6 +159,70 @@ export interface DeleteRowsRequest {
   anchors: Record<string, EditValue>[];
 }
 
+// Import/export types — mirror src-tauri/src/import_export (serde camelCase,
+// `FileFormat` lowercase). The builders and the feedback messages live in
+// `importExport.ts`; the wrappers that send these in `api.ts`.
+
+/** The file format, spelled the way the IPC payload spells it. */
+export type FileFormat = "csv" | "json";
+
+/** A finished export: the absolute path of the file and the rows it holds. */
+export interface ExportResult {
+  path: string;
+  rowCount: number;
+}
+
+/** The rows the webview already shows, ready to be written to a file. */
+export interface GridExportRequest {
+  format: FileFormat;
+  /** Names the file: a slug of it plus a timestamp becomes the file name. */
+  context: string;
+  columns: string[];
+  rows: TableCell[][];
+}
+
+/** A whole table for the backend to read back and write out. */
+export interface TableExportRequest {
+  table: string;
+  format: FileFormat;
+  context: string;
+  sort?: TableSort | null;
+  filter?: TableFilter | null;
+}
+
+/** One file column and the table column it feeds; `target` null skips it. */
+export interface ImportColumnMap {
+  source: string;
+  target: string | null;
+}
+
+/** The file's own columns and data-row count — what the mapping UI needs. */
+export interface ImportPreview {
+  columns: string[];
+  rowCount: number;
+}
+
+/** A file's whole text plus the explicit mapping, for `import_rows`. */
+export interface ImportRequest {
+  table: string;
+  format: FileFormat;
+  content: string;
+  mapping: ImportColumnMap[];
+}
+
+/**
+ * How the import ended. `failedRow` is 1-based among the file's data rows; on
+ * a partial import `importedRows` rows are already in the table (each row
+ * commits on its own — there is no transaction across them).
+ */
+export interface ImportSummary {
+  table: string;
+  totalRows: number;
+  importedRows: number;
+  failedRow: number | null;
+  error: string | null;
+}
+
 // Saved queries and folders — mirror src-tauri/src/queries.rs (`QueryNode`,
 // `QueryNodeKind`, `QueryContent`). Paths are relative to the connection's
 // directory and always use `/`, whatever separator the OS uses.

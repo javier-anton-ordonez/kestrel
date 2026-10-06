@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { runPythonScript, stopPython } from "./api.ts";
-import type { ConnectionEntry } from "./types.ts";
+import {
+  exportGrid,
+  exportTable,
+  importRows,
+  previewImport,
+  runPythonScript,
+  stopPython,
+} from "./api.ts";
+import type { ConnectionEntry, ImportRequest } from "./types.ts";
 
 /**
  * The runner mounts `db` from what this call carries, so the payload is the
@@ -56,4 +63,76 @@ test("stop asks the runner to kill the script", async () => {
   calls.length = 0;
   await stopPython();
   assert.deepEqual(calls, [{ command: "stop_python", args: {} }]);
+});
+
+test("a grid export sends only the rows the webview holds, no connection", async () => {
+  calls.length = 0;
+  await exportGrid({
+    format: "csv",
+    context: "clientes",
+    columns: ["id"],
+    rows: [[{ type: "integer", value: "1" }]],
+  });
+  assert.deepEqual(calls, [
+    {
+      command: "export_grid",
+      args: {
+        request: {
+          format: "csv",
+          context: "clientes",
+          columns: ["id"],
+          rows: [[{ type: "integer", value: "1" }]],
+        },
+      },
+    },
+  ]);
+});
+
+test("a table export sends the connection, the table and its sort and filter", async () => {
+  calls.length = 0;
+  await exportTable(CONNECTION, {
+    table: "clientes",
+    format: "json",
+    context: "clientes",
+    sort: { column: "id", ascending: true },
+    filter: null,
+  });
+  assert.deepEqual(calls, [
+    {
+      command: "export_table",
+      args: {
+        config: CONNECTION,
+        request: {
+          table: "clientes",
+          format: "json",
+          context: "clientes",
+          sort: { column: "id", ascending: true },
+          filter: null,
+        },
+      },
+    },
+  ]);
+});
+
+test("a preview sends the format and the text, and writes nothing", async () => {
+  calls.length = 0;
+  await previewImport("csv", "id,nombre\n1,ana\n");
+  assert.deepEqual(calls, [
+    { command: "preview_import", args: { format: "csv", content: "id,nombre\n1,ana\n" } },
+  ]);
+});
+
+test("an import sends the table, the whole text and the explicit mapping", async () => {
+  calls.length = 0;
+  const request: ImportRequest = {
+    table: "clientes",
+    format: "json",
+    content: '[{"id":1}]',
+    mapping: [
+      { source: "id", target: "id" },
+      { source: "extra", target: null },
+    ],
+  };
+  await importRows(CONNECTION, request);
+  assert.deepEqual(calls, [{ command: "import_rows", args: { config: CONNECTION, request } }]);
 });

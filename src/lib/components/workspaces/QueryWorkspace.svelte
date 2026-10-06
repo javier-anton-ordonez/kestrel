@@ -153,6 +153,7 @@
         <QueryResults
           sets={run?.sets ?? []}
           active={activeSet}
+          context={open.path}
           onSelect={(index) => (activeSet = index)}
         />
       </div>
