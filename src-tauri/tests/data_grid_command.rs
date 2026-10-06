@@ -61,7 +61,7 @@ fn get_table_page_yields_while_blocking_database_work_is_locked() {
         offset: 0,
         limit: 100,
         sort: None,
-        filter: None,
+        filters: Vec::new(),
     };
     let mut future = pin!(get_table_page(connection_entry(&path), request));
     let waker = Waker::noop();

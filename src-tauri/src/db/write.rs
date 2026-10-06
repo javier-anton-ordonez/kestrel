@@ -34,6 +34,7 @@ use crate::db::connector::{
     real_cell_text, serialize_integer_cell, serialize_real_cell, validate_table_identifier,
 };
 use crate::db::schema::{SchemaColumn, SchemaObjectKind};
+use crate::db::type_family::{ColumnFamily, column_family};
 
 /// One value the user typed, encoded exactly as the grid sends a cell.
 ///
@@ -446,16 +447,16 @@ pub fn bind_column_value(
         EditValue::Blob { byte_length } => Err(binary_value_error(byte_length)),
         value => {
             let text = value.text();
-            match numeric_family(&column.data_type) {
-                NumericFamily::Integer => text
+            match column_family(&column.data_type) {
+                ColumnFamily::Integer => text
                     .parse::<i64>()
                     .map(BindValue::Integer)
                     .map_err(|err| not_a_number(column, &text, "an integer", err)),
-                NumericFamily::Real => text
+                ColumnFamily::Real => text
                     .parse::<f64>()
                     .map(BindValue::Real)
                     .map_err(|err| not_a_number(column, &text, "a number", err)),
-                NumericFamily::Text => Ok(BindValue::Text(text)),
+                ColumnFamily::Date | ColumnFamily::Text => Ok(BindValue::Text(text)),
             }
         }
     }
@@ -498,75 +499,6 @@ fn not_a_number(
         "column '{}' expects {expected}, got '{text}': {err}",
         column.name
     ))
-}
-
-/// The numeric family of a declared SQL type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NumericFamily {
-    Integer,
-    Real,
-    Text,
-}
-
-/// Base type names that store a whole number, across the spellings both engines
-/// accept (`INTEGER`, `bigint(20) unsigned`, `int8`).
-const INTEGER_TYPES: &[&str] = &[
-    "bigint",
-    "bigserial",
-    "int",
-    "int1",
-    "int2",
-    "int3",
-    "int4",
-    "int8",
-    "integer",
-    "mediumint",
-    "serial",
-    "serial2",
-    "serial4",
-    "serial8",
-    "smallint",
-    "smallserial",
-    "tinyint",
-    "year",
-];
-
-/// Base type names that store a fraction.
-const REAL_TYPES: &[&str] = &[
-    "dec", "decimal", "double", "fixed", "float", "float4", "float8", "numeric", "real",
-];
-
-/// The numeric family a declared type belongs to.
-///
-/// The base name is matched whole, never as a substring: `POINT` contains "int" and
-/// a spatial column is not an integer. A type outside the two lists is text, which
-/// is the safe reading — SQLite re-applies the column's own affinity to a bound
-/// string, and MySQL/MariaDB in its default strict mode refuses a string that does
-/// not fit the column instead of coercing it. That refusal is the better outcome
-/// and reaches the user verbatim, engine label and all.
-fn numeric_family(data_type: &str) -> NumericFamily {
-    let base = base_type_name(data_type);
-    if INTEGER_TYPES.contains(&base.as_str()) {
-        NumericFamily::Integer
-    } else if REAL_TYPES.contains(&base.as_str()) {
-        NumericFamily::Real
-    } else {
-        NumericFamily::Text
-    }
-}
-
-/// The type name without its modifier: `int(11) unsigned` is `int`, and
-/// `double precision` is `double`.
-fn base_type_name(data_type: &str) -> String {
-    let lowered = data_type.trim().to_ascii_lowercase();
-    let head = match lowered.find('(') {
-        Some(index) => &lowered[..index],
-        None => lowered.as_str(),
-    };
-    head.split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// Open a saved connection and insert one row.
@@ -729,38 +661,6 @@ mod tests {
         let blob = bind_column_value(&integer, EditValue::Blob { byte_length: 4096 })
             .expect_err("a binary cell has no bytes to write back");
         assert!(blob.to_string().contains("4096"), "{blob}");
-    }
-
-    #[test]
-    fn only_whole_base_type_names_count_as_numbers() {
-        for name in [
-            "INTEGER",
-            "int(11) unsigned",
-            "bigint",
-            "smallint",
-            "serial",
-            "int8",
-            "yeaR",
-        ] {
-            assert_eq!(numeric_family(name), NumericFamily::Integer, "{name}");
-        }
-        for name in ["REAL", "double", "DECIMAL(10,2)", "numeric", "float8"] {
-            assert_eq!(numeric_family(name), NumericFamily::Real, "{name}");
-        }
-        for name in [
-            "TEXT",
-            "varchar(255)",
-            "POINT",
-            "datetime",
-            "",
-            "unsigned big int",
-        ] {
-            assert_eq!(
-                numeric_family(name),
-                NumericFamily::Text,
-                "{name} is in neither numeric family"
-            );
-        }
     }
 
     #[test]

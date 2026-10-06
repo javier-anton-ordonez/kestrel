@@ -94,9 +94,37 @@ export interface TableSort {
   ascending: boolean;
 }
 
-export interface TableFilter {
+/**
+ * Every comparison a {@link ColumnFilter} may ask for, spelled the way the IPC
+ * payload spells it (`FilterOperator` in `connector.rs`). The array is the
+ * single source of the {@link FilterOperator} union *and* of its runtime list:
+ * `gridFilters.test.ts` reads the Rust literal of each variant and fails if the
+ * two sides ever drift, so this is a mirror with a guard rather than a copy.
+ */
+export const FILTER_OPERATORS = [
+  "eq",
+  "notEq",
+  "contains",
+  "startsWith",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "isNull",
+  "isNotNull",
+] as const;
+
+export type FilterOperator = (typeof FILTER_OPERATORS)[number];
+
+/**
+ * One `column operator value` filter. `value` is absent for the null
+ * operators, which take no comparison value; the backend ignores a value sent
+ * with them, so a stale chip value cannot block the filter.
+ */
+export interface ColumnFilter {
   column: string;
-  query: string;
+  operator: FilterOperator;
+  value?: string;
 }
 
 export interface TablePageRequest {
@@ -104,7 +132,8 @@ export interface TablePageRequest {
   offset: number;
   limit: number;
   sort: TableSort | null;
-  filter: TableFilter | null;
+  /** Combined with `AND`; an empty list is an unfiltered page. */
+  filters: ColumnFilter[];
 }
 
 /**
@@ -187,7 +216,7 @@ export interface TableExportRequest {
   format: FileFormat;
   context: string;
   sort?: TableSort | null;
-  filter?: TableFilter | null;
+  filters?: ColumnFilter[];
 }
 
 /** One file column and the table column it feeds; `target` null skips it. */

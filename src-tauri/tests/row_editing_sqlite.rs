@@ -110,7 +110,7 @@ fn page_request(table: &str) -> TablePageRequest {
         offset: 0,
         limit: 100,
         sort: None,
-        filter: None,
+        filters: Vec::new(),
     }
 }
 

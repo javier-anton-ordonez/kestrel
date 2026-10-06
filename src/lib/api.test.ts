@@ -88,14 +88,14 @@ test("a grid export sends only the rows the webview holds, no connection", async
   ]);
 });
 
-test("a table export sends the connection, the table and its sort and filter", async () => {
+test("a table export sends the connection, the table and its sort and filters", async () => {
   calls.length = 0;
   await exportTable(CONNECTION, {
     table: "clientes",
     format: "json",
     context: "clientes",
     sort: { column: "id", ascending: true },
-    filter: null,
+    filters: [],
   });
   assert.deepEqual(calls, [
     {
@@ -107,7 +107,7 @@ test("a table export sends the connection, the table and its sort and filter", a
           format: "json",
           context: "clientes",
           sort: { column: "id", ascending: true },
-          filter: null,
+          filters: [],
         },
       },
     },

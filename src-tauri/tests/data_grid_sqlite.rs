@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use kestrel_lib::db::{
-    Cell, ConnectionConfig, MAX_TABLE_PAGE_SIZE, TableCell, TableFilter, TablePageRequest,
-    TableSort, connect,
+    Cell, ColumnFilter, ConnectionConfig, FilterOperator, MAX_TABLE_FILTERS, MAX_TABLE_PAGE_SIZE,
+    TableCell, TablePageRequest, TableSort, connect,
 };
 use rusqlite::Connection;
 
@@ -61,7 +61,15 @@ fn page_request(table: &str, offset: u64, limit: u32) -> TablePageRequest {
         offset,
         limit,
         sort: None,
-        filter: None,
+        filters: Vec::new(),
+    }
+}
+
+fn contains(column: &str, value: &str) -> ColumnFilter {
+    ColumnFilter {
+        column: column.to_string(),
+        operator: FilterOperator::Contains,
+        value: Some(value.to_string()),
     }
 }
 
@@ -151,10 +159,7 @@ fn sorts_filters_paginates_and_quotes_identifiers() {
     );
 
     let mut filtered = page_request("large_items", 0, 25);
-    filtered.filter = Some(TableFilter {
-        column: "name".to_string(),
-        query: "050000".to_string(),
-    });
+    filtered.filters = vec![contains("name", "050000")];
     filtered.sort = Some(TableSort {
         column: "id".to_string(),
         ascending: true,
@@ -171,10 +176,7 @@ fn sorts_filters_paginates_and_quotes_identifiers() {
     // Table and column names are quoted as single identifiers, including the
     // embedded quote; no SQL is built by string-concatenating raw names.
     let mut odd = page_request("odd\"table", 0, 10);
-    odd.filter = Some(TableFilter {
-        column: "odd\"column".to_string(),
-        query: "safe".to_string(),
-    });
+    odd.filters = vec![contains("odd\"column", "safe")];
     let odd = connector.table_page(&odd).expect("quoted identifiers");
     assert_eq!(odd.total_rows, 1);
     assert_eq!(odd.rows[0][0], TableCell::Text("safe value".to_string()));
@@ -185,6 +187,233 @@ fn sorts_filters_paginates_and_quotes_identifiers() {
         .expect("query view");
     assert_eq!(view.total_rows, 3);
     assert_eq!(view.rows.len(), 3);
+
+    cleanup(&path);
+}
+
+#[test]
+fn combines_multiple_typed_filters_with_and_over_one_shared_count() {
+    let path = temp_db_path("multi-filter");
+    let seed = Connection::open(&path).expect("open multi-filter database");
+    seed.execute_batch(
+        "CREATE TABLE multi_items (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL,
+             score REAL,
+             note TEXT
+         );
+         INSERT INTO multi_items(id, name, score, note) VALUES
+             (1, 'alpha', 1.5, NULL),
+             (2, 'beta', 2.5, 'x'),
+             (3, 'gamma', 3.5, NULL),
+             (4, 'delta', 4.5, 'y'),
+             (5, 'alpha-2', 5.5, NULL);",
+    )
+    .expect("seed multi-filter rows");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // Text contains, integer ordering and a null operator, all ANDed.
+    let mut three = page_request("multi_items", 0, 10);
+    three.filters = vec![
+        contains("name", "alpha"),
+        ColumnFilter {
+            column: "id".to_string(),
+            operator: FilterOperator::Gte,
+            value: Some("1".to_string()),
+        },
+        ColumnFilter {
+            column: "note".to_string(),
+            operator: FilterOperator::IsNull,
+            value: None,
+        },
+    ];
+    let page = connector.table_page(&three).expect("three ANDed filters");
+    assert_eq!(page.total_rows, 2);
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|row| integer_cell(&row[0]))
+            .collect::<Vec<_>>(),
+        vec![1, 5]
+    );
+
+    // The page limit does not change the reported total: COUNT is computed from
+    // the same filters, over the whole filtered set, independently of the page.
+    let mut bounded = three.clone();
+    bounded.limit = 1;
+    let bounded = connector
+        .table_page(&bounded)
+        .expect("bounded filtered page");
+    assert_eq!(
+        bounded.total_rows, 2,
+        "the count is the filtered set, not the page"
+    );
+    assert_eq!(bounded.rows.len(), 1);
+
+    // Two filters of different families with distinct values. Reordering the
+    // list must not change the result or the bind order: if the values drifted
+    // between placeholders, the LIKE would bind an integer and the comparison a
+    // string instead of the reverse.
+    let forward = vec![
+        ColumnFilter {
+            column: "id".to_string(),
+            operator: FilterOperator::Gte,
+            value: Some("3".to_string()),
+        },
+        contains("name", "a"),
+    ];
+    let mut forward_request = page_request("multi_items", 0, 10);
+    forward_request.filters = forward.clone();
+    let forward_page = connector
+        .table_page(&forward_request)
+        .expect("forward filters");
+
+    let mut reversed_request = page_request("multi_items", 0, 10);
+    let mut reversed = forward.clone();
+    reversed.reverse();
+    reversed_request.filters = reversed;
+    let reversed_page = connector
+        .table_page(&reversed_request)
+        .expect("reversed filters");
+    assert_eq!(forward_page.total_rows, 3, "id >= 3 and name contains a");
+    assert_eq!(reversed_page.total_rows, forward_page.total_rows);
+    assert_eq!(reversed_page.rows, forward_page.rows);
+
+    // A null operator ignores whatever value an older client happened to send.
+    let mut not_null = page_request("multi_items", 0, 10);
+    not_null.filters = vec![ColumnFilter {
+        column: "note".to_string(),
+        operator: FilterOperator::IsNotNull,
+        value: Some("a stale value that must be ignored".to_string()),
+    }];
+    let not_null = connector.table_page(&not_null).expect("isNotNull");
+    assert_eq!(
+        not_null
+            .rows
+            .iter()
+            .map(|row| integer_cell(&row[0]))
+            .collect::<Vec<_>>(),
+        vec![2, 4]
+    );
+
+    // The server refuses more filters than the contract allows.
+    let mut too_many = page_request("multi_items", 0, 10);
+    too_many.filters = (0..=MAX_TABLE_FILTERS)
+        .map(|_| contains("name", "a"))
+        .collect();
+    let err = connector
+        .table_page(&too_many)
+        .expect_err("one filter over the limit");
+    assert!(
+        err.to_string().contains("at most 5 filters are allowed"),
+        "{err}"
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn filters_reject_operators_and_values_the_column_cannot_hold() {
+    let path = temp_db_path("multi-filter-validation");
+    let seed = Connection::open(&path).expect("open validation database");
+    seed.execute_batch(
+        "CREATE TABLE typed_items (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL
+         );
+         INSERT INTO typed_items(id, name) VALUES (1, 'alpha');",
+    )
+    .expect("seed typed rows");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let mut like_on_integer = page_request("typed_items", 0, 10);
+    like_on_integer.filters = vec![contains("id", "a")];
+    let err = connector
+        .table_page(&like_on_integer)
+        .expect_err("contains is text-only");
+    assert!(err.to_string().contains("not available"), "{err}");
+
+    let mut order_on_text = page_request("typed_items", 0, 10);
+    order_on_text.filters = vec![ColumnFilter {
+        column: "name".to_string(),
+        operator: FilterOperator::Gt,
+        value: Some("a".to_string()),
+    }];
+    let err = connector
+        .table_page(&order_on_text)
+        .expect_err("ordering is not available on text");
+    assert!(err.to_string().contains("text column"), "{err}");
+
+    let mut bad_integer = page_request("typed_items", 0, 10);
+    bad_integer.filters = vec![ColumnFilter {
+        column: "id".to_string(),
+        operator: FilterOperator::Eq,
+        value: Some("abc".to_string()),
+    }];
+    let err = connector
+        .table_page(&bad_integer)
+        .expect_err("a non-integer value for an integer column");
+    assert!(
+        err.to_string()
+            .contains("'abc' is not a valid integer for column 'id'"),
+        "{err}"
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_non_finite_real_filter_is_rejected_before_sqlite_silently_matches_nothing() {
+    let path = temp_db_path("non-finite-real");
+    let seed = Connection::open(&path).expect("open non-finite database");
+    seed.execute_batch(
+        "CREATE TABLE measures (
+             id INTEGER PRIMARY KEY,
+             score REAL NOT NULL
+         );
+         INSERT INTO measures(id, score) VALUES (1, 1.5), (2, 2.5);",
+    )
+    .expect("seed measures");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    for value in ["NaN", "inf", "-inf", "Infinity", "1e400"] {
+        let mut request = page_request("measures", 0, 10);
+        request.filters = vec![ColumnFilter {
+            column: "score".to_string(),
+            operator: FilterOperator::Eq,
+            value: Some(value.to_string()),
+        }];
+        let err = connector
+            .table_page(&request)
+            .expect_err("a non-finite real must be an error, not an empty page");
+        assert!(
+            err.to_string().contains(&format!(
+                "'{value}' is not a valid number for column 'score'"
+            )),
+            "{err}"
+        );
+    }
+
+    let mut finite = page_request("measures", 0, 10);
+    finite.filters = vec![ColumnFilter {
+        column: "score".to_string(),
+        operator: FilterOperator::Gte,
+        value: Some("2.5".to_string()),
+    }];
+    let page = connector
+        .table_page(&finite)
+        .expect("a finite real still filters");
+    assert_eq!(page.total_rows, 1);
+    assert_eq!(page.rows.len(), 1);
 
     cleanup(&path);
 }
@@ -242,10 +471,7 @@ fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
     // LIKE metacharacters and SQL punctuation are filter data, not executable
     // syntax. Only the row containing the literal sequence is returned.
     let mut literal = page_request("sort\"table", 0, 10);
-    literal.filter = Some(TableFilter {
-        column: "sort\"column".to_string(),
-        query: "%_".to_string(),
-    });
+    literal.filters = vec![contains("sort\"column", "%_")];
     let literal = connector
         .table_page(&literal)
         .expect("literal wildcard filter");
@@ -253,10 +479,7 @@ fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
     assert_eq!(literal.rows[0][0], TableCell::Integer(4));
 
     let mut injection_value = page_request("sort\"table", 0, 10);
-    injection_value.filter = Some(TableFilter {
-        column: "sort\"column".to_string(),
-        query: "' OR 1=1 --".to_string(),
-    });
+    injection_value.filters = vec![contains("sort\"column", "' OR 1=1 --")];
     let injection_value = connector
         .table_page(&injection_value)
         .expect("treat SQL punctuation as literal data");
@@ -264,18 +487,18 @@ fn sorts_nulls_and_escapes_filters_and_identifiers_without_execution() {
     assert!(injection_value.rows.is_empty());
     assert_eq!(injection_value.offset, 0);
 
-    // A malicious identifier is quoted as one identifier. SQLite's legacy
-    // double-quoted-string fallback may treat an unknown identifier as text,
-    // but the injected DDL must never execute.
+    // A malicious filter column is refused before any SQL is built: it is not a
+    // column of the target, and the injected DDL must never execute.
     let mut injection_identifier = page_request("sort\"table", 0, 10);
-    injection_identifier.filter = Some(TableFilter {
+    injection_identifier.filters = vec![ColumnFilter {
         column: "rank_value\"; DROP TABLE \"sort\"\"table\"; --".to_string(),
-        query: "anything".to_string(),
-    });
-    let injection_identifier = connector
+        operator: FilterOperator::Contains,
+        value: Some("anything".to_string()),
+    }];
+    let err = connector
         .table_page(&injection_identifier)
-        .expect("malicious identifier remains a single quoted identifier");
-    assert_eq!(injection_identifier.total_rows, 0);
+        .expect_err("a filter column must be one of the table's own columns");
+    assert!(err.to_string().contains("not a column"), "{err}");
     let still_present = connector
         .table_page(&page_request("sort\"table", 0, 10))
         .expect("quoted table still exists after injection attempt");

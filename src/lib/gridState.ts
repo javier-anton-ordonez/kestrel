@@ -4,109 +4,93 @@
 // *which request is running* and *which controls describe the rows on screen*
 // lives here:
 //
-// - `draft` is the control set the toolbar offers, in its normalized form, and
-//   `buildPageRequest` turns exactly that into the backend request.
+// - `draft` is the control set the toolbar offers: the order, the page size and
+//   the active filter chips. `buildPageRequest` turns exactly that into the
+//   backend request, whose filters are combined with `AND`.
 // - `applied` is the control set that produced `page`, the last successful
 //   response. It is the only thing the footer and page counter describe.
-// - `filterInput` is the raw text of the filter box. It is the user's own text:
-//   it is written by typing and by Clear, and it is only rewritten by a failed
-//   request that actually changed the filter.
+// - `filterDraft` is the chip being composed (column + operator + raw text). It
+//   is the user's own input and reaches the chips through `commitFilterDraft`.
 //
-// A failed request therefore cannot leave a control (sort, filter column,
-// filter text, page size) advertising a request the backend never served: the
-// draft rolls back to `applied` and the rows stay untouched. `pageCount` is
-// derived from `page.limit` — the limit that actually produced the rows — not
-// from a page size that failed to apply.
+// A failed request therefore cannot leave a control (sort, a filter chip, page
+// size) advertising a request the backend never served: the draft rolls back to
+// `applied` and the rows stay untouched. `pageCount` is derived from `page.limit`
+// — the limit that actually produced the rows — not from a page size that failed
+// to apply.
+//
+// The chips survive pagination, a re-sort and a page-size change: those change
+// only the request coordinates, never the list.
 //
 // The tree panel drives the grid from the outside, through the two request
-// types below, and `appliedSort` is what the panel reads back to mark the
-// column the grid is really ordered by.
+// types below, and `appliedSort`/`appliedFilters` are what the panel and the
+// full-table export read back; the panel's *filter* callback points the composer
+// at the chip of a column.
 //
 // That rollback is *within* one table. The grid stays mounted while the user
 // walks the object tree, so `page` and `applied` describe *a table*: on a change
 // of table they go with it ({@link switchTable}), because a stale page under
 // another table's title is a data-integrity failure, not a visual one.
-import type { TableFilter, TablePage, TablePageRequest, TableSort } from "./types";
+import type {
+  ColumnFilter,
+  SchemaColumn,
+  TablePage,
+  TablePageRequest,
+  TableSort,
+} from "./types";
 // The extension is spelled out because this is the first *value* import between
 // two pure modules here, and `node --test` resolves it: a type-only import is
 // erased before the runner ever sees the specifier.
-import { NO_SORT, nextSort, type TreeSort } from "./schemaTree.ts";
+import {
+  addFilter,
+  filtersEqual,
+  makeFilter,
+  removeFilterAt,
+  removeFilterMatching,
+  reconcileFilterDraft,
+  reconcileFilters,
+  type FilterDraft,
+} from "./gridFilters.ts";
+import { nextSort } from "./schemaTree.ts";
 
 export const DEFAULT_PAGE_SIZE = 500;
 
-/**
- * The workspace pointing the grid at an order. A request naming no column is
- * the request to drop the order; the direction is then meaningless and is
- * normalized away, so an order that is already off is not a new request.
- */
+/** The order the object tree asks the grid for; `null` asks for none. */
 export interface GridSortRequest {
   table: string;
   column: string | null;
   ascending: boolean;
 }
 
-/**
- * The workspace pointing the grid's filter at a column. The grid selects that
- * column, empties the box and focuses it: the workspace asks where to filter,
- * the user types the value.
- */
+/** The column the object tree points the composer at. */
 export interface GridFilterRequest {
   table: string;
   column: string;
 }
 
-/** The controls that describe one table-grid request. */
+/** The control set a grid request is built from. */
 export interface GridControls {
   sortColumn: string | null;
   sortAscending: boolean;
-  filterColumn: string;
-  /**
-   * The filter text as the backend receives it: normalized by
-   * {@link normalizeFilter}, so an all-whitespace filter is no filter at all.
-   */
-  filterQuery: string;
+  filters: ColumnFilter[];
   pageSize: number;
 }
 
-/** Everything the grid needs to render, without any DOM reference. */
 export interface GridViewState {
-  /** Columns and rows of the last successful page; null before the first one. */
   page: TablePage | null;
-  /** Controls that produced `page`; null until the first successful page. */
   applied: GridControls | null;
-  /** Controls the toolbar currently offers. */
   draft: GridControls;
-  /** Raw text of the filter box, exactly as typed (see the module comment). */
-  filterInput: string;
-  /** Pending navigation target, committed only after a successful response. */
+  /** The chip being composed: a column, an operator and raw text. */
+  filterDraft: FilterDraft;
   requestedPage: number | null;
   loading: boolean;
   error: string | null;
 }
 
-/**
- * The filter text as the backend receives it. Trimming is what keeps the
- * committed filter and the rows consistent: `"  "` matches nothing, so
- * committing it would advertise a filter that was never sent.
- */
-export function normalizeFilter(text: string): string {
-  return text.trim();
-}
-
-/** Whether a raw filter box holds something worth clearing or committing. */
-export function hasFilterText(text: string): boolean {
-  return normalizeFilter(text) !== "";
-}
-
-export function createControls(
-  columns: string[] = [],
-  pageSize: number = DEFAULT_PAGE_SIZE,
-): GridControls {
+export function createControls(pageSize: number = DEFAULT_PAGE_SIZE): GridControls {
   return {
     sortColumn: null,
     sortAscending: true,
-    filterColumn: columns[0] ?? "",
-    filterQuery: "",
+    filters: [],
     pageSize,
   };
 }
@@ -118,8 +102,8 @@ export function createGridState(
   return {
     page: null,
     applied: null,
-    draft: createControls(columns, pageSize),
-    filterInput: "",
+    draft: createControls(pageSize),
+    filterDraft: { column: columns[0] ?? "", operator: "contains", value: "" },
     requestedPage: null,
     loading: false,
     error: null,
@@ -155,53 +139,64 @@ export function appliedSort(state: GridViewState): TableSort | null {
 }
 
 /**
- * The filter the loaded rows are really filtered by, as {@link buildPageRequest}
- * would carry it. `applied` and not `draft`, for the same reason as
+ * The filters the loaded rows are really filtered by, as {@link buildPageRequest}
+ * would carry them. `applied` and not `draft`, for the same reason as
  * {@link appliedSort}: a consumer that describes the rows on screen (a
- * full-table export) must not pick up text that was typed but never served.
+ * full-table export) must not pick up a chip the backend never served.
  */
-export function appliedFilter(state: GridViewState): TableFilter | null {
-  const controls = state.applied;
-  if (controls === null) return null;
-  const query = normalizeFilter(controls.filterQuery);
-  if (query === "" || controls.filterColumn === "") return null;
-  return { column: controls.filterColumn, query };
+export function appliedFilters(state: GridViewState): ColumnFilter[] {
+  return state.applied?.filters ?? [];
 }
 
 /**
  * The controls a newly selected table can still express. Page size survives, and
- * so do the order and the filter when the new table has the same columns: only
- * what the new table cannot show is dropped. A filter column it does not have
- * drops the query with it, because a text the user typed for another column
- * would otherwise silently filter this one.
+ * so do the order and the filters when the new table has the same columns: only
+ * what the new table cannot show is dropped. A filter on a column it does not
+ * have goes, because a condition on a missing column can only error.
+ *
+ * The composer is reconciled by family, not just by name: a column that keeps its
+ * name but changes family would leave the old operator without an option in the
+ * toolbar's select, so it moves to the family's default and the value typed for
+ * the old comparison goes with it.
  */
 export function reconcileColumns(
   state: GridViewState,
-  columns: string[],
+  columns: SchemaColumn[],
 ): GridViewState {
+  const names = columns.map((column) => column.name);
   const sortColumn =
-    state.draft.sortColumn !== null && columns.includes(state.draft.sortColumn)
+    state.draft.sortColumn !== null && names.includes(state.draft.sortColumn)
       ? state.draft.sortColumn
       : null;
-  const filterColumn = columns.includes(state.draft.filterColumn)
-    ? state.draft.filterColumn
-    : (columns[0] ?? "");
-  if (sortColumn === state.draft.sortColumn && filterColumn === state.draft.filterColumn) {
+  const filters = reconcileFilters(state.draft.filters, names);
+  const filterDraft = reconcileFilterDraftColumn(state.filterDraft, columns);
+  if (
+    sortColumn === state.draft.sortColumn &&
+    filters === state.draft.filters &&
+    filterDraft === state.filterDraft
+  ) {
     return state;
   }
-  // A query typed for another column filters rows the user never asked about,
-  // so it goes with the column it was typed for, box included.
-  const filterMoved = filterColumn !== state.draft.filterColumn;
   return {
     ...state,
-    draft: {
-      ...state.draft,
-      sortColumn,
-      filterColumn,
-      filterQuery: filterMoved ? "" : state.draft.filterQuery,
-    },
-    filterInput: filterMoved ? "" : state.filterInput,
+    draft: { ...state.draft, sortColumn, filters },
+    filterDraft,
   };
+}
+
+function reconcileFilterDraftColumn(
+  draft: FilterDraft,
+  columns: SchemaColumn[],
+): FilterDraft {
+  const target = columns.find((column) => column.name === draft.column) ?? columns[0];
+  if (target === undefined) {
+    return draft.column === "" && draft.value === ""
+      ? draft
+      : { ...draft, column: "", value: "" };
+  }
+  const operator = reconcileFilterDraft(draft, target.dataType).operator;
+  if (target.name === draft.column && operator === draft.operator) return draft;
+  return { ...draft, column: target.name, operator, value: "" };
 }
 
 /** Replace the order, from a {@link TreeSort} or from one column. */
@@ -242,10 +237,10 @@ export function cycleSortRequest(
   table: string,
   column: string,
 ): GridSortRequest {
-  const base: TreeSort =
+  const base =
     pending !== null && pending.table === table
       ? { column: pending.column, ascending: pending.ascending }
-      : NO_SORT;
+      : { column: null, ascending: true };
   const next = nextSort(base, column);
   return { table, column: next.column, ascending: next.ascending };
 }
@@ -277,7 +272,7 @@ export function appliedSortRequest(
 export function openTable(
   state: GridViewState,
   table: string,
-  columns: string[],
+  columns: SchemaColumn[],
   sort: GridSortRequest | null,
   filter: GridFilterRequest | null,
 ): GridViewState {
@@ -295,12 +290,12 @@ export function openTable(
  * load that then failed would roll the controls back onto a page of another
  * table's data. With `applied` gone the failure has nothing to roll back to and
  * is simply reported, over an empty grid. The draft survives, so the page size
- * and an order or filter the new table can still express carry over.
+ * and a filter the new table can still express carry over.
  */
 export function switchTable(
   state: GridViewState,
   table: string,
-  columns: string[],
+  columns: SchemaColumn[],
   sort: GridSortRequest | null,
   filter: GridFilterRequest | null,
 ): GridViewState {
@@ -312,21 +307,111 @@ export function switchTable(
 }
 
 /**
- * Point the filter at the requested column with an empty box. The state is
- * returned unchanged when the grid already filters that column and nothing is
- * typed, so a second click on the same icon asks for no new request.
+ * Point the composer at the requested column: the first of its chips when the
+ * grid has any (the raw value is loaded so the user edits it), an empty box
+ * otherwise. The state is returned unchanged when the composer already points
+ * there with the same value, so a second click on the same icon asks for nothing
+ * new. The chips on other columns are left alone.
  */
 export function applyFilterRequest(
   state: GridViewState,
   request: GridFilterRequest,
 ): GridViewState {
+  const chip = state.draft.filters.find((filter) => filter.column === request.column);
+  const filterDraft: FilterDraft =
+    chip === undefined
+      ? { ...state.filterDraft, column: request.column, value: "" }
+      : {
+          ...state.filterDraft,
+          column: request.column,
+          operator: chip.operator,
+          value: chip.value ?? "",
+        };
   if (
-    state.draft.filterColumn === request.column &&
-    !hasFilterText(state.filterInput)
+    filterDraft.column === state.filterDraft.column &&
+    filterDraft.value === state.filterDraft.value
   ) {
     return state;
   }
-  return clearFilterInput(withControls(state, { filterColumn: request.column }));
+  return { ...state, filterDraft };
+}
+
+/**
+ * Record raw typing in the composer. This is the user's own pending text: it
+ * reaches the chips through {@link commitFilterDraft}, and no request carries
+ * it before then, so a response for an older control set cannot swallow it.
+ */
+export function withFilterValue(state: GridViewState, value: string): GridViewState {
+  return { ...state, filterDraft: { ...state.filterDraft, value } };
+}
+
+/** Point the composer at a column, or switch its operator. */
+export function withFilterDraft(
+  state: GridViewState,
+  patch: Partial<FilterDraft>,
+): GridViewState {
+  return { ...state, filterDraft: { ...state.filterDraft, ...patch } };
+}
+
+/**
+ * Commit the composer into the chips. A value-taking operator with a blank value
+ * removes the chip that shares the composer's `(column, operator)`; any other
+ * draft replaces that same chip. A new identity at the limit is refused here, and
+ * the UI must not have offered it. Returns the state unchanged when the commit
+ * would not change the list, so a debounce that fires after an unrelated request
+ * sends no redundant request.
+ */
+export function commitFilterDraft(state: GridViewState): GridViewState {
+  return commitDraft(state, state.filterDraft);
+}
+
+/** Empty the composer value and drop the chip it described, if any. */
+export function clearFilterDraft(state: GridViewState): GridViewState {
+  return commitDraft(state, { ...state.filterDraft, value: "" });
+}
+
+/** Remove the chip at one position (its × button). */
+export function removeFilterChip(
+  state: GridViewState,
+  index: number,
+): GridViewState {
+  const filters = removeFilterAt(state.draft.filters, index);
+  if (filters === state.draft.filters) return state;
+  return { ...state, draft: { ...state.draft, filters } };
+}
+
+/** Drop every chip at once. */
+export function clearFilterChips(state: GridViewState): GridViewState {
+  if (state.draft.filters.length === 0) return state;
+  return { ...state, draft: { ...state.draft, filters: [] } };
+}
+
+/** Keep the composer's operator inside the operators its column offers. */
+export function reconcileFilterDraftType(
+  state: GridViewState,
+  dataType: string,
+): GridViewState {
+  const filterDraft = reconcileFilterDraft(state.filterDraft, dataType);
+  return filterDraft === state.filterDraft ? state : { ...state, filterDraft };
+}
+
+/**
+ * The commit shared by {@link commitFilterDraft} and {@link clearFilterDraft}.
+ * A blank value on a value-taking operator removes the chip of the composer's
+ * `(column, operator)`; another condition on the same column is not touched.
+ */
+function commitDraft(state: GridViewState, draft: FilterDraft): GridViewState {
+  const filter = makeFilter(draft.column, draft.operator, draft.value);
+  const filters =
+    filter === null
+      ? removeFilterMatching(state.draft.filters, draft.column, draft.operator)
+      : addFilter(state.draft.filters, filter);
+  if (filters === state.draft.filters && draft === state.filterDraft) return state;
+  return {
+    ...state,
+    filterDraft: draft,
+    draft: filters === state.draft.filters ? state.draft : { ...state.draft, filters },
+  };
 }
 
 /** Translate the toolbar controls into one bounded backend request. */
@@ -336,7 +421,6 @@ export function buildPageRequest(
   targetPage: number,
 ): TablePageRequest {
   const page = Math.max(1, Math.floor(targetPage));
-  const query = normalizeFilter(controls.filterQuery);
   return {
     table,
     offset: (page - 1) * Math.max(1, controls.pageSize),
@@ -345,48 +429,16 @@ export function buildPageRequest(
       controls.sortColumn === null
         ? null
         : { column: controls.sortColumn, ascending: controls.sortAscending },
-    filter:
-      query === "" || controls.filterColumn === ""
-        ? null
-        : { column: controls.filterColumn, query },
+    filters: [...controls.filters],
   };
 }
 
-/** Replace part of the draft (sort click, filter column, page size). */
+/** Replace part of the draft (sort click, page size). */
 export function withControls(
   state: GridViewState,
   patch: Partial<GridControls>,
 ): GridViewState {
   return { ...state, draft: { ...state.draft, ...patch } };
-}
-
-/**
- * Record typing in the filter box. This is the user's own pending text: it
- * reaches the draft through {@link applyFilterInput}, and no request carries it
- * before then, so a response for an older control set cannot swallow it.
- */
-export function withFilterInput(state: GridViewState, text: string): GridViewState {
-  return { ...state, filterInput: text };
-}
-
-/**
- * Commit the filter box to the draft. Returns the state unchanged when the
- * normalized text is already the committed one, so a debounce that fires after
- * an unrelated request does not send a redundant no-op request.
- */
-export function applyFilterInput(state: GridViewState): GridViewState {
-  const query = normalizeFilter(state.filterInput);
-  if (query === state.draft.filterQuery) return state;
-  return { ...state, draft: { ...state.draft, filterQuery: query } };
-}
-
-/** Empty the filter box and commit "no filter". */
-export function clearFilterInput(state: GridViewState): GridViewState {
-  return {
-    ...state,
-    filterInput: "",
-    draft: { ...state.draft, filterQuery: "" },
-  };
 }
 
 /** Mark a request as in flight; the rows on screen are left alone. */
@@ -404,31 +456,21 @@ export function requestStarted(
 
 /**
  * Commit a response. `applied` becomes the control set of the request that ran,
- * with the limit the backend reports and the filter text exactly as it was
- * sent, and the draft follows it — including the filter column, which is reset
- * when the result no longer contains it.
+ * with the limit the backend reports, and the draft follows it.
  *
- * `filterInput` is deliberately left alone: text the user has typed but not yet
- * committed is pending input, not a control this response can describe.
+ * `filterDraft` is deliberately left alone: a value the user has typed but not
+ * yet committed is pending input, not a control this response can describe.
  */
 export function requestSucceeded(
   state: GridViewState,
   page: TablePage,
 ): GridViewState {
-  const sent: GridControls = {
-    ...state.draft,
-    pageSize: page.limit,
-    filterQuery: normalizeFilter(state.draft.filterQuery),
-  };
-  const filterColumn = page.columns.includes(sent.filterColumn)
-    ? sent.filterColumn
-    : (page.columns[0] ?? "");
-  const applied: GridControls = { ...sent, filterColumn };
+  const sent: GridControls = { ...state.draft, pageSize: page.limit };
   return {
     ...state,
     page,
-    applied,
-    draft: { ...applied },
+    applied: sent,
+    draft: { ...sent },
     requestedPage: null,
     loading: false,
     error: null,
@@ -440,18 +482,14 @@ export function requestSucceeded(
  * were, the pending target is dropped, and every control rolls back to the last
  * successfully applied request so nothing advertises a request that never ran.
  *
- * The filter box follows the same rule, from the request that actually failed:
- *
- * - the request asked for a **different filter** than the rows on screen are
- *   filtered by — including "no filter" when the user cleared the box — so the
- *   box is restored to the applied text. A blank box next to filtered rows is
- *   the inconsistency this prevents;
- * - the request carried the **applied filter** unchanged (a sort, page-size or
- *   page change while a filter is active), so the box is left exactly as the
- *   user left it, including text that was typed but never sent.
+ * The composer follows the same rule: when the failed request changed the chips,
+ * it is restored to the applied value of the column it points at, so the text
+ * next to the rows is the one those rows obey; when the request did not change
+ * the chips (a sort, a page-size or a page change while filters are active), the
+ * text the user has typed but not sent is left alone.
  *
  * Before the first successful page there is nothing to roll back to, so the
- * draft and the box are kept and the error is simply reported.
+ * draft and the composer are kept and the error is simply reported.
  */
 export function requestFailed(
   state: GridViewState,
@@ -466,13 +504,23 @@ export function requestFailed(
     };
   }
   const applied = { ...state.applied };
-  const filterChanged = state.draft.filterQuery !== applied.filterQuery;
+  const filtersChanged = !filtersEqual(state.draft.filters, applied.filters);
+  const filterDraft = filtersChanged
+    ? restoreDraft(state.filterDraft, applied.filters)
+    : state.filterDraft;
   return {
     ...state,
     draft: applied,
-    filterInput: filterChanged ? applied.filterQuery : state.filterInput,
+    filterDraft,
     requestedPage: null,
     loading: false,
     error: message,
   };
+}
+
+/** The composer value the applied chips describe, after a rolled-back request. */
+function restoreDraft(draft: FilterDraft, filters: ColumnFilter[]): FilterDraft {
+  const applied = filters.find((filter) => filter.column === draft.column);
+  if (applied === undefined) return { ...draft, value: "" };
+  return { ...draft, operator: applied.operator, value: applied.value ?? "" };
 }

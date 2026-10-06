@@ -6,6 +6,7 @@
 
 import { describeInvokeError } from "./api.ts";
 import type {
+  ColumnFilter,
   ExportResult,
   FileFormat,
   GridExportRequest,
@@ -13,7 +14,6 @@ import type {
   ImportSummary,
   TableExportRequest,
   TableCell,
-  TableFilter,
   TableSort,
 } from "./types";
 
@@ -35,16 +35,16 @@ export function buildGridExportRequest(
   return { format, context, columns, rows };
 }
 
-/** The table plus the sort/filter the grid really serves, so a full-table
+/** The table plus the sort/filters the grid really serves, so a full-table
  *  export still honours what the user mounted on screen. */
 export function buildTableExportRequest(
   table: string,
   format: FileFormat,
   context: string,
   sort: TableSort | null,
-  filter: TableFilter | null,
+  filters: ColumnFilter[],
 ): TableExportRequest {
-  return { table, format, context, sort, filter };
+  return { table, format, context, sort, filters };
 }
 
 /** The format a file name declares, or null when Kestrel will not import it. */

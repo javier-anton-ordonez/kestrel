@@ -13,7 +13,7 @@ use mysql::{Conn, OptsBuilder, Value};
 
 use super::connector::{
     Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
-    TablePageRequest, bounded_table_offset, table_filter_pattern, table_order_clause,
+    TablePageRequest, bounded_table_offset, table_filter_clause, table_order_clause,
     table_page_from_query, validate_table_page_request,
 };
 use super::schema::{
@@ -31,20 +31,15 @@ pub struct MySqlConnector {
 }
 
 impl MySqlConnector {
-    /// Execute one table-grid SELECT. When filtering, the LIKE value is sent
-    /// through the prepared-statement binary protocol and never interpolated.
+    /// Execute one table-grid SELECT with the values it binds, in placeholder
+    /// order. They are sent through the prepared-statement binary protocol and
+    /// never interpolated.
     fn execute_page_query(
         &mut self,
         query: &str,
-        filter_pattern: Option<&str>,
+        binds: &[BindValue],
     ) -> Result<QueryResult, ConnectorError> {
-        let Some(filter_pattern) = filter_pattern else {
-            return self.execute(query);
-        };
-
-        let mut result = query
-            .with(params! { "filter" => filter_pattern })
-            .run(&mut self.conn)?;
+        let mut result = self.conn.exec_iter(query, bound_values(binds))?;
         let Some(result_set) = result.iter() else {
             return Ok(QueryResult::default());
         };
@@ -203,27 +198,17 @@ impl Connector for MySqlConnector {
         let (limit, requested_offset) = validate_table_page_request(request)?;
         let dialect = SqlDialect::MySql;
         let table = dialect.quote(&request.table);
-        let where_clause = request.filter.as_ref().map(|filter| {
-            format!(
-                " WHERE LOWER(CAST({} AS CHAR)) LIKE LOWER(:filter) ESCAPE '!'",
-                dialect.quote(&filter.column)
-            )
-        });
+        let filter = table_filter_clause(
+            dialect,
+            &request.filters,
+            &self.introspect_columns(&request.table)?,
+        )?;
 
-        let count_query = format!(
-            "SELECT COUNT(*) FROM {table}{}",
-            where_clause.as_deref().unwrap_or_default()
-        );
-        let count: u64 = if let Some(filter) = &request.filter {
-            let pattern = table_filter_pattern(filter);
-            self.conn
-                .exec_first::<u64, _, _>(&count_query, params! { "filter" => pattern })?
-                .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?
-        } else {
-            self.conn
-                .query_first::<u64, _>(&count_query)?
-                .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?
-        };
+        let count_query = format!("SELECT COUNT(*) FROM {table}{}", filter.where_clause);
+        let count: u64 = self
+            .conn
+            .exec_first::<u64, _, _>(&count_query, bound_values(&filter.values))?
+            .ok_or_else(|| ConnectorError::Other("COUNT(*) returned no row".to_string()))?;
         let offset = bounded_table_offset(requested_offset, count, limit);
 
         // A view normally has no primary/unique metadata. Read the actual
@@ -238,7 +223,7 @@ impl Connector for MySqlConnector {
         // keeps every legal name — with spaces, unicode, a reserved word or
         // expression text — resolvable and inert.
         let columns = self
-            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
+            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), &[])?
             .columns;
         let primary_key = self.introspect_primary_key(&request.table)?;
         let unique_keys: Vec<Vec<String>> = self
@@ -248,10 +233,7 @@ impl Connector for MySqlConnector {
             .map(|index| index.columns)
             .collect();
 
-        let mut page_query = format!("SELECT * FROM {table}");
-        if let Some(where_clause) = where_clause {
-            page_query.push_str(&where_clause);
-        }
+        let mut page_query = format!("SELECT * FROM {table}{}", filter.where_clause);
         page_query.push_str(&table_order_clause(
             dialect,
             &columns,
@@ -262,8 +244,7 @@ impl Connector for MySqlConnector {
         // These two values are validated/clamped integers rather than text.
         page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
 
-        let filter_pattern = request.filter.as_ref().map(table_filter_pattern);
-        let result = self.execute_page_query(&page_query, filter_pattern.as_deref())?;
+        let result = self.execute_page_query(&page_query, &filter.values)?;
         Ok(table_page_from_query(result, count, offset, limit))
     }
 
