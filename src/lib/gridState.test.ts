@@ -198,7 +198,7 @@ test("the chips survive pagination, a re-sort and a page-size change", () => {
   ]);
 });
 
-test("a column keeps one chip, and the list order does not depend on insertion", () => {
+test("the list order does not depend on insertion, and the same identity replaces its chip", () => {
   const first = withFilter(
     withFilter(createGridState(["id", "name"]), "name", "contains", "on"),
     "id",
@@ -218,11 +218,28 @@ test("a column keeps one chip, and the list order does not depend on insertion",
     "insertion order cannot change the request",
   );
 
-  const replaced = withFilter(first, "name", "eq", "other");
+  const replaced = withFilter(first, "name", "contains", "off");
   assert.deepEqual(replaced.draft.filters, [
     { column: "id", operator: "eq", value: "1" },
-    { column: "name", operator: "eq", value: "other" },
-  ], "one chip per column");
+    { column: "name", operator: "contains", value: "off" },
+  ], "the same (column, operator) is replaced, not duplicated");
+});
+
+test("two operators on one column ride the same request as an AND range", () => {
+  const range = withFilter(
+    withFilter(createGridState(["id"]), "id", "gt", "3"),
+    "id",
+    "lt",
+    "10",
+  );
+  assert.deepEqual(range.draft.filters, [
+    { column: "id", operator: "gt", value: "3" },
+    { column: "id", operator: "lt", value: "10" },
+  ]);
+  assert.deepEqual(buildPageRequest("items", range.draft, 1).filters, [
+    { column: "id", operator: "gt", value: "3" },
+    { column: "id", operator: "lt", value: "10" },
+  ]);
 });
 
 test("the list stops at the backend maximum, and a blank value removes the column's chip", () => {
@@ -232,6 +249,9 @@ test("the list stops at the backend maximum, and a blank value removes the colum
 
   const refused = withFilter(state, "f", "eq", "1");
   assert.equal(refused.draft.filters.length, 5, "a new column at the limit is not added");
+
+  const repeated = withFilter(state, "a", "gt", "2");
+  assert.equal(repeated.draft.filters.length, 5, "nor a new condition on a used column");
 
   const blanked = withFilter(
     withFilter(createGridState(["id", "name"]), "name", "contains", "on"),

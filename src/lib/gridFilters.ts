@@ -177,31 +177,44 @@ export function makeFilter(
   return { column, operator, value: trimmed };
 }
 
+/** Whether two filters name the same condition: the same column and operator. */
+function sameIdentity(left: ColumnFilter, right: ColumnFilter): boolean {
+  return left.column === right.column && left.operator === right.operator;
+}
+
 /**
- * Put one filter in the list, replacing any filter already on that column and
- * keeping the list in its canonical order. A new column at the limit leaves the
- * list untouched — the UI must not offer the add that this refuses.
+ * Put one filter in the list, replacing the filter that shares its
+ * `(column, operator)` identity and keeping the list in its canonical order. Two
+ * filters on one column with different operators are two conditions (a range), so
+ * they coexist. A new identity at the limit leaves the list untouched — the UI
+ * must not offer the add that this refuses.
  */
 export function addFilter(
   filters: ColumnFilter[],
   filter: ColumnFilter,
 ): ColumnFilter[] {
-  const existing = filters.find((candidate) => candidate.column === filter.column);
-  if (existing === undefined && filters.length >= MAX_TABLE_FILTERS) return filters;
+  const existing = filters.some((candidate) => sameIdentity(candidate, filter));
+  if (!existing && filters.length >= MAX_TABLE_FILTERS) return filters;
   const next = sortFilters([
-    ...filters.filter((candidate) => candidate.column !== filter.column),
+    ...filters.filter((candidate) => !sameIdentity(candidate, filter)),
     filter,
   ]);
   return filtersEqual(next, filters) ? filters : next;
 }
 
-/** Drop the filter on one column; a column with none leaves the list as is. */
-export function removeFilter(
+/**
+ * Drop the filter with this `(column, operator)` identity; a list without it is
+ * left as is. Other filters on the same column are other conditions and stay.
+ */
+export function removeFilterMatching(
   filters: ColumnFilter[],
   column: string,
+  operator: FilterOperator,
 ): ColumnFilter[] {
-  if (!filters.some((candidate) => candidate.column === column)) return filters;
-  return filters.filter((candidate) => candidate.column !== column);
+  const kept = filters.filter(
+    (candidate) => candidate.column !== column || candidate.operator !== operator,
+  );
+  return kept.length === filters.length ? filters : kept;
 }
 
 /** Drop the filter at one chip position. */
@@ -213,9 +226,20 @@ export function removeFilterAt(
   return [...filters.slice(0, index), ...filters.slice(index + 1)];
 }
 
-/** The canonical order: by column, so insertion order cannot change the list. */
+/**
+ * The canonical order: by column and, within a column, by the operator's index
+ * in {@link FILTER_OPERATORS}, so insertion order cannot change the list. The
+ * pair is a filter's identity, so the order is total: no two entries compare
+ * equal unless they are the same condition.
+ */
 export function sortFilters(filters: ColumnFilter[]): ColumnFilter[] {
-  return [...filters].sort((left, right) => left.column.localeCompare(right.column));
+  return [...filters].sort((left, right) => {
+    const byColumn = left.column.localeCompare(right.column);
+    if (byColumn !== 0) return byColumn;
+    return (
+      FILTER_OPERATORS.indexOf(left.operator) - FILTER_OPERATORS.indexOf(right.operator)
+    );
+  });
 }
 
 /** Whether two filter lists ask the backend for the same conditions. */
@@ -244,7 +268,11 @@ export function reconcileFilters(
   return kept.length === filters.length ? filters : kept;
 }
 
-/** Whether the list is at the maximum a new column would exceed. */
+/**
+ * Whether the list is at the maximum a new filter identity would exceed. This
+ * counts filters, not columns: five conditions on one column are as valid as
+ * five on five.
+ */
 export function filterLimitReached(filters: ColumnFilter[]): boolean {
   return filters.length >= MAX_TABLE_FILTERS;
 }

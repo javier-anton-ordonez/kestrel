@@ -14,6 +14,7 @@ import {
   MAX_TABLE_FILTER_CHARS,
   MAX_TABLE_FILTERS,
   REAL_TYPES,
+  addFilter,
   baseTypeName,
   charCount,
   columnFamily,
@@ -23,6 +24,7 @@ import {
   filtersEqual,
   makeFilter,
   operatorTakesValue,
+  removeFilterMatching,
   sortFilters,
 } from "./gridFilters.ts";
 import type { ColumnFilter } from "./types.ts";
@@ -170,6 +172,75 @@ test("the chip list is kept in one canonical order and compared by condition", (
   assert.equal(filtersEqual([id, name], sortFilters([name, id])), true);
   assert.equal(filtersEqual([id], [name]), false);
   assert.equal(filtersEqual([{ column: "id", operator: "isNull" }], [{ column: "id", operator: "isNotNull" }]), false);
+});
+
+test("a column's operators sort by their canonical index, not alphabetically", () => {
+  const gt: ColumnFilter = { column: "id", operator: "gt", value: "3" };
+  const lt: ColumnFilter = { column: "id", operator: "lt", value: "10" };
+  const eq: ColumnFilter = { column: "id", operator: "eq", value: "4" };
+  const isNull: ColumnFilter = { column: "id", operator: "isNull" };
+  assert.deepEqual(sortFilters([isNull, lt, eq, gt]), [eq, gt, lt, isNull]);
+
+  const left = sortFilters([gt, lt, eq, isNull]);
+  const right = sortFilters([isNull, eq, lt, gt]);
+  assert.deepEqual(left, right, "insertion order cannot change the list");
+});
+
+test("two filters on one column with different operators coexist as a range", () => {
+  const range = addFilter(addFilter([], { column: "id", operator: "gt", value: "3" }), {
+    column: "id",
+    operator: "lt",
+    value: "10",
+  });
+  assert.deepEqual(range, [
+    { column: "id", operator: "gt", value: "3" },
+    { column: "id", operator: "lt", value: "10" },
+  ]);
+});
+
+test("the same column and operator replaces its chip, value included", () => {
+  const first = addFilter([], { column: "name", operator: "contains", value: "on" });
+  const replaced = addFilter(first, { column: "name", operator: "contains", value: "off" });
+  assert.deepEqual(replaced, [{ column: "name", operator: "contains", value: "off" }]);
+  assert.equal(
+    addFilter(replaced, { column: "name", operator: "contains", value: "off" }),
+    replaced,
+    "a commit that changes nothing keeps the list reference",
+  );
+});
+
+test("the maximum counts filters, not columns", () => {
+  const operators: ColumnFilter["operator"][] = ["eq", "notEq", "gt", "gte", "lt"];
+  let filters: ColumnFilter[] = [];
+  for (const operator of operators) filters = addFilter(filters, { column: "id", operator, value: "1" });
+  assert.equal(filters.length, MAX_TABLE_FILTERS);
+  assert.equal(filterLimitReached(filters), true);
+
+  const refused = addFilter(filters, { column: "id", operator: "lte", value: "1" });
+  assert.equal(refused, filters, "a sixth condition is refused even on a used column");
+  const refusedColumn = addFilter(filters, { column: "other", operator: "eq", value: "1" });
+  assert.equal(refusedColumn, filters, "and a sixth on a fresh column too");
+
+  const replaced = addFilter(filters, { column: "id", operator: "eq", value: "2" });
+  assert.equal(replaced.length, MAX_TABLE_FILTERS, "replacing one identity is always offered");
+  assert.equal(filterLimitReached(replaced), true);
+});
+
+test("removing by identity drops only that condition, not the column's others", () => {
+  const filters: ColumnFilter[] = [
+    { column: "id", operator: "gt", value: "3" },
+    { column: "id", operator: "lt", value: "10" },
+    { column: "name", operator: "contains", value: "on" },
+  ];
+  assert.deepEqual(removeFilterMatching(filters, "id", "gt"), [
+    { column: "id", operator: "lt", value: "10" },
+    { column: "name", operator: "contains", value: "on" },
+  ]);
+  assert.equal(
+    removeFilterMatching(filters, "id", "eq"),
+    filters,
+    "an identity the list does not have is a no-op",
+  );
 });
 
 test("the limit is reached at the backend maximum, not before", () => {

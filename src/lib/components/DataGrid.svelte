@@ -165,6 +165,7 @@
     type TreeSort,
   } from "../schemaTree";
   import type {
+    ColumnFilter,
     ConnectionEntry,
     ExportResult,
     FileFormat,
@@ -257,13 +258,19 @@
   const filterOperatorOptions = $derived(filterOperators(dataTypeOf(filterDraft.column)));
   // `isNull`/`isNotNull` compare no value, so the input is hidden for them.
   const filterTakesValue = $derived(operatorTakesValue(filterDraft.operator));
-  // Adding a new column is refused at the backend's maximum; replacing one that
-  // already has a chip is always offered. A value-taking operator needs a
-  // non-blank value, which the backend would otherwise read as "no filter".
+  // Adding a new `(column, operator)` identity is refused at the backend's
+  // maximum; replacing one that already has a chip is always offered. A
+  // value-taking operator needs a non-blank value, which the backend would
+  // otherwise read as "no filter".
   const filterAddBlocked = $derived(
     columns.length === 0 ||
       (filterTakesValue && filterDraft.value.trim() === "") ||
-      (filterLimitReached(filters) && !filters.some((filter) => filter.column === filterDraft.column)),
+      (filterLimitReached(filters) &&
+        !filters.some(
+          (filter) =>
+            filter.column === filterDraft.column &&
+            filter.operator === filterDraft.operator,
+        )),
   );
   // The page the rows on screen represent, including a server-side clamp. The
   // pending navigation target stays separate until the backend confirms it.
@@ -587,13 +594,22 @@
     void load(1);
   }
 
-  /** Point the composer at a column, loading its chip's operator and value. */
+  /** Point the composer at a column, loading its first chip's operator and value. */
   function applyFilterColumn(column: string) {
     const chip = view.draft.filters.find((filter) => filter.column === column);
     view = withFilterDraft(view, {
       column,
       operator: chip?.operator ?? defaultOperator(dataTypeOf(column)),
       value: chip?.value ?? "",
+    });
+  }
+
+  /** Point the composer at an existing chip so the next commit edits it. */
+  function applyFilterChip(chip: ColumnFilter) {
+    view = withFilterDraft(view, {
+      column: chip.column,
+      operator: chip.operator,
+      value: chip.value ?? "",
     });
   }
 
@@ -620,8 +636,8 @@
     void load(1);
   }
 
-  function editFilterChip(column: string) {
-    applyFilterColumn(column);
+  function editFilterChip(chip: ColumnFilter) {
+    applyFilterChip(chip);
     void tick().then(() => filterBox?.focus());
   }
 
@@ -1076,8 +1092,8 @@
         onclick={commitFilter}
         disabled={filterAddBlocked}
         title={filterAddBlocked
-          ? `A filter needs a non-blank value and at most ${MAX_TABLE_FILTERS} columns`
-          : "Add or replace this column's filter"}
+          ? `A filter needs a non-blank value and at most ${MAX_TABLE_FILTERS} filters`
+          : "Add or replace this filter"}
       >
         Add
       </button>
@@ -1087,12 +1103,12 @@
     </div>
     {#if filters.length > 0}
       <div class="filter-chips">
-        {#each filters as chip, index (chip.column)}
+        {#each filters as chip, index (`${chip.column}:${chip.operator}`)}
           <span class="filter-chip">
             <button
               class="filter-chip-label"
               type="button"
-              onclick={() => editFilterChip(chip.column)}
+              onclick={() => editFilterChip(chip)}
               title={`Edit ${filterSummary(chip)}`}
             >
               {filterSummary(chip)}

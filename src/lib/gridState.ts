@@ -43,8 +43,8 @@ import {
   addFilter,
   filtersEqual,
   makeFilter,
-  removeFilter,
   removeFilterAt,
+  removeFilterMatching,
   reconcileFilterDraft,
   reconcileFilters,
   type FilterDraft,
@@ -291,11 +291,11 @@ export function switchTable(
 }
 
 /**
- * Point the composer at the requested column: its chip when the grid has one
- * (the raw value is loaded so the user edits it), an empty box otherwise. The
- * state is returned unchanged when the composer already points there with the
- * same value, so a second click on the same icon asks for nothing new. The chips
- * on other columns are left alone.
+ * Point the composer at the requested column: the first of its chips when the
+ * grid has any (the raw value is loaded so the user edits it), an empty box
+ * otherwise. The state is returned unchanged when the composer already points
+ * there with the same value, so a second click on the same icon asks for nothing
+ * new. The chips on other columns are left alone.
  */
 export function applyFilterRequest(
   state: GridViewState,
@@ -339,10 +339,11 @@ export function withFilterDraft(
 
 /**
  * Commit the composer into the chips. A value-taking operator with a blank value
- * removes the column's chip; any other draft replaces that column's chip. Adding
- * a column at the limit is refused here, and the UI must not have offered it.
- * Returns the state unchanged when the commit would not change the list, so a
- * debounce that fires after an unrelated request sends no redundant request.
+ * removes the chip that shares the composer's `(column, operator)`; any other
+ * draft replaces that same chip. A new identity at the limit is refused here, and
+ * the UI must not have offered it. Returns the state unchanged when the commit
+ * would not change the list, so a debounce that fires after an unrelated request
+ * sends no redundant request.
  */
 export function commitFilterDraft(state: GridViewState): GridViewState {
   return commitDraft(state, state.filterDraft);
@@ -381,13 +382,13 @@ export function reconcileFilterDraftType(
 /**
  * The commit shared by {@link commitFilterDraft} and {@link clearFilterDraft}.
  * A blank value on a value-taking operator removes the chip of the composer's
- * column; a chip on another column is not touched.
+ * `(column, operator)`; another condition on the same column is not touched.
  */
 function commitDraft(state: GridViewState, draft: FilterDraft): GridViewState {
   const filter = makeFilter(draft.column, draft.operator, draft.value);
   const filters =
     filter === null
-      ? removeFilter(state.draft.filters, draft.column)
+      ? removeFilterMatching(state.draft.filters, draft.column, draft.operator)
       : addFilter(state.draft.filters, filter);
   if (filters === state.draft.filters && draft === state.filterDraft) return state;
   return {
