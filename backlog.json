@@ -453,9 +453,9 @@
       "id": "KES-24",
       "nombre": "Filtros multiples tipados en el grid",
       "descripcion": "Amplia el filtro unico de texto del grid (KES-5) a una lista de filtros multiples (peticion del jefe 2026-09-26: 'implementa mas filtros, por ejemplo name = X y id = Y'). Cada filtro es columna + operador + valor, con un maximo configurable (5 por defecto) y composicion AND. Operadores por tipo: texto (=, !=, contiene, empieza por), numerico y fecha (=, !=, >, >=, <, <=), y null (es null / no es null). El backend genera el WHERE con valores parametrizados e identificadores con quoting por motor, valida el maximo de filtros y los aplica tanto al COUNT como a la pagina. Los filtros activos se muestran como chips editables, se pueden quitar uno a uno o limpiar todos. Depende de KES-5.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-06",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
