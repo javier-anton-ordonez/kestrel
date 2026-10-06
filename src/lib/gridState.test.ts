@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 
-import type { FilterOperator, TablePage } from "./types";
+import type { FilterOperator, SchemaColumn, TablePage } from "./types";
 import {
   DEFAULT_PAGE_SIZE,
   appliedFilters,
@@ -55,6 +55,10 @@ function page(overrides: Partial<TablePage> = {}): TablePage {
 /** A grid with one successful page of 1,000 rows at 500 rows per page. */
 function loadedGrid(): GridViewState {
   return requestSucceeded(requestStarted(createGridState(["id", "name"]), 1), page());
+}
+
+function columns(...specs: [string, string][]): SchemaColumn[] {
+  return specs.map(([name, dataType]) => ({ name, dataType, nullable: true }));
 }
 
 /** Point the composer at `column`+`operator`, type `value` and commit the chip. */
@@ -307,20 +311,56 @@ test("removing a chip drops only that chip", () => {
 
 test("a table with the same columns keeps the grid's controls untouched", () => {
   const sorted = withControls(filteredGrid("on"), { sortColumn: "name", sortAscending: false, pageSize: 100 });
-  assert.equal(reconcileColumns(sorted, ["id", "name"]), sorted, "nothing changed, so no request is asked for");
+  const typed = columns(["id", "INTEGER"], ["name", "TEXT"]);
+  assert.equal(reconcileColumns(sorted, typed), sorted, "nothing changed, so no request is asked for");
 });
 
 test("switching to a table without the sorted or filtered column drops them", () => {
   const sorted = withControls(filteredGrid("on"), { sortColumn: "name" });
-  const next = reconcileColumns(sorted, ["id", "other"]);
+  const next = reconcileColumns(sorted, columns(["id", "INTEGER"], ["other", "TEXT"]));
   assert.equal(next.draft.sortColumn, null, "the new table has no such column");
   assert.deepEqual(next.draft.filters, [], "nor the filtered one");
 });
 
 test("a filter column the new table lacks takes its composer value with it", () => {
-  const next = reconcileColumns(filteredGrid("on"), ["id"]);
+  const next = reconcileColumns(filteredGrid("on"), columns(["id", "INTEGER"]));
   assert.equal(next.filterDraft.column, "id", "the composer falls back to the first column");
   assert.equal(next.filterDraft.value, "", "the box is empty, not another column's text");
+});
+
+test("a surviving column of another family takes the stale operator and value with it", () => {
+  const text = withFilterDraft(createGridState(["name"]), {
+    column: "name",
+    operator: "contains",
+    value: "on",
+  });
+  const moved = reconcileColumns(text, columns(["name", "INTEGER"]));
+  assert.equal(moved.filterDraft.column, "name", "the column survives under the same name");
+  assert.equal(moved.filterDraft.operator, "eq", "the select moves to the integer family's default");
+  assert.equal(moved.filterDraft.value, "", "the text typed for contains is not sent as a number");
+
+  const sameFamily = withFilterDraft(createGridState(["name"]), {
+    column: "name",
+    operator: "startsWith",
+    value: "on",
+  });
+  assert.equal(
+    reconcileColumns(sameFamily, columns(["name", "TEXT"])),
+    sameFamily,
+    "the same family and operator keep the composer untouched",
+  );
+});
+
+test("a table with no columns empties the composer", () => {
+  const filled = withFilterDraft(createGridState(["name"]), {
+    column: "name",
+    operator: "contains",
+    value: "on",
+  });
+  const next = reconcileColumns(filled, []);
+  assert.equal(next.filterDraft.column, "");
+  assert.equal(next.filterDraft.value, "");
+  assert.equal(reconcileColumns(createGridState([]), []).filterDraft.column, "");
 });
 
 test("a workspace sort request orders the grid, and a later one clears it", () => {
@@ -345,7 +385,7 @@ test("opening a table applies the order the tree asked for and points the compos
   const opened = openTable(
     loadedGrid(),
     "teams",
-    ["id", "name"],
+    columns(["id", "INTEGER"], ["name", "TEXT"]),
     { table: "teams", column: "id", ascending: true },
     { table: "teams", column: "name" },
   );
@@ -360,17 +400,29 @@ test("opening a table applies the order the tree asked for and points the compos
 });
 
 test("opening a table ignores a request left over from another one", () => {
-  const opened = openTable(filteredGrid("on"), "teams", ["id", "name"], null, {
-    table: "users",
-    column: "id",
-  });
+  const opened = openTable(
+    filteredGrid("on"),
+    "teams",
+    columns(["id", "INTEGER"], ["name", "TEXT"]),
+    null,
+    {
+      table: "users",
+      column: "id",
+    },
+  );
   assert.equal(opened.filterDraft.column, "name", "the table's own state survives");
   assert.deepEqual(opened.draft.filters, [{ column: "name", operator: "contains", value: "on" }]);
 });
 
 test("switching to another table drops the page and the applied set it described", () => {
   const loaded = withFilter(loadedGrid(), "name", "contains", "on");
-  const switched = switchTable(loaded, "teams", ["id", "name"], null, null);
+  const switched = switchTable(
+    loaded,
+    "teams",
+    columns(["id", "INTEGER"], ["name", "TEXT"]),
+    null,
+    null,
+  );
 
   assert.equal(switched.page, null, "the other table's rows are gone, not relabelled");
   assert.equal(switched.applied, null);
@@ -381,6 +433,24 @@ test("switching to another table drops the page and the applied set it described
   assert.equal(failed.page, null);
   assert.deepEqual(failed.draft.filters, [{ column: "name", operator: "contains", value: "on" }]);
   assert.equal(failed.error, "no such table: teams");
+});
+
+test("a table switch reconciles the composer against the new column's family", () => {
+  const composing = withFilterDraft(loadedGrid(), {
+    column: "name",
+    operator: "contains",
+    value: "on",
+  });
+  const switched = switchTable(
+    composing,
+    "teams",
+    columns(["id", "INTEGER"], ["name", "INTEGER"]),
+    null,
+    null,
+  );
+  assert.equal(switched.filterDraft.column, "name", "the same name survives");
+  assert.equal(switched.filterDraft.operator, "eq", "but the text operator does not");
+  assert.equal(switched.filterDraft.value, "", "nor the text value");
 });
 
 test("the order cycle runs off the request, so three quick clicks reach no order", () => {

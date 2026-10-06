@@ -32,6 +32,7 @@
 // another table's title is a data-integrity failure, not a visual one.
 import type {
   ColumnFilter,
+  SchemaColumn,
   TablePage,
   TablePageRequest,
   TableSort,
@@ -152,23 +153,23 @@ export function appliedFilters(state: GridViewState): ColumnFilter[] {
  * so do the order and the filters when the new table has the same columns: only
  * what the new table cannot show is dropped. A filter on a column it does not
  * have goes, because a condition on a missing column can only error.
+ *
+ * The composer is reconciled by family, not just by name: a column that keeps its
+ * name but changes family would leave the old operator without an option in the
+ * toolbar's select, so it moves to the family's default and the value typed for
+ * the old comparison goes with it.
  */
 export function reconcileColumns(
   state: GridViewState,
-  columns: string[],
+  columns: SchemaColumn[],
 ): GridViewState {
+  const names = columns.map((column) => column.name);
   const sortColumn =
-    state.draft.sortColumn !== null && columns.includes(state.draft.sortColumn)
+    state.draft.sortColumn !== null && names.includes(state.draft.sortColumn)
       ? state.draft.sortColumn
       : null;
-  const filters = reconcileFilters(state.draft.filters, columns);
-  const column = columns.includes(state.filterDraft.column)
-    ? state.filterDraft.column
-    : (columns[0] ?? "");
-  const filterDraft: FilterDraft =
-    column === state.filterDraft.column
-      ? state.filterDraft
-      : { ...state.filterDraft, column, value: "" };
+  const filters = reconcileFilters(state.draft.filters, names);
+  const filterDraft = reconcileFilterDraftColumn(state.filterDraft, columns);
   if (
     sortColumn === state.draft.sortColumn &&
     filters === state.draft.filters &&
@@ -181,6 +182,21 @@ export function reconcileColumns(
     draft: { ...state.draft, sortColumn, filters },
     filterDraft,
   };
+}
+
+function reconcileFilterDraftColumn(
+  draft: FilterDraft,
+  columns: SchemaColumn[],
+): FilterDraft {
+  const target = columns.find((column) => column.name === draft.column) ?? columns[0];
+  if (target === undefined) {
+    return draft.column === "" && draft.value === ""
+      ? draft
+      : { ...draft, column: "", value: "" };
+  }
+  const operator = reconcileFilterDraft(draft, target.dataType).operator;
+  if (target.name === draft.column && operator === draft.operator) return draft;
+  return { ...draft, column: target.name, operator, value: "" };
 }
 
 /** Replace the order, from a {@link TreeSort} or from one column. */
@@ -256,7 +272,7 @@ export function appliedSortRequest(
 export function openTable(
   state: GridViewState,
   table: string,
-  columns: string[],
+  columns: SchemaColumn[],
   sort: GridSortRequest | null,
   filter: GridFilterRequest | null,
 ): GridViewState {
@@ -279,7 +295,7 @@ export function openTable(
 export function switchTable(
   state: GridViewState,
   table: string,
-  columns: string[],
+  columns: SchemaColumn[],
   sort: GridSortRequest | null,
   filter: GridFilterRequest | null,
 ): GridViewState {

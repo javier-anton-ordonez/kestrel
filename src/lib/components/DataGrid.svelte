@@ -383,7 +383,7 @@
       view = switchTable(
         view,
         table.name,
-        table.columns.map((column) => column.name),
+        table.columns,
         sortRequest,
         filterRequest,
       );
