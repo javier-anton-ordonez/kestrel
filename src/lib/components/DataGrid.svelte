@@ -83,27 +83,38 @@
     type GridFocus,
   } from "../gridFocus";
   import {
-    appliedFilter,
+    appliedFilters,
     appliedSort,
-    applyFilterInput,
     applyFilterRequest,
     applySortRequest,
     buildPageRequest,
-    clearFilterInput,
+    clearFilterChips,
+    commitFilterDraft,
     createGridState,
-    hasFilterText,
     pageCountFor,
     pageNumberFor,
+    reconcileFilterDraftType,
+    removeFilterChip,
     requestFailed,
     requestStarted,
     requestSucceeded,
     switchTable,
     withControls,
-    withFilterInput,
+    withFilterDraft,
+    withFilterValue,
     withSort,
     type GridFilterRequest,
     type GridSortRequest,
   } from "../gridState";
+  import {
+    MAX_TABLE_FILTERS,
+    defaultOperator,
+    filterLimitReached,
+    filterOperators,
+    filterSummary,
+    operatorLabel,
+    operatorTakesValue,
+  } from "../gridFilters";
   import {
     allSelected,
     askDeleteAllowed,
@@ -157,6 +168,7 @@
     ConnectionEntry,
     ExportResult,
     FileFormat,
+    FilterOperator,
     InsertRowRequest,
     SchemaObject,
     TableCell,
@@ -167,7 +179,6 @@
   const ROW_HEIGHT = 30;
   const HEADER_HEIGHT = 34;
   const OVERSCAN = 8;
-  const FILTER_DEBOUNCE_MS = 300;
   const CHECKBOX_GUTTER_PX = 22;
 
   /**
@@ -194,11 +205,11 @@
     table: SchemaObject;
     /** Order the object tree asks for; `null` asks for none. */
     sortRequest?: GridSortRequest | null;
-    /** Column the object tree points the filter at, with an empty box. */
+    /** Column the object tree points the composer at. */
     filterRequest?: GridFilterRequest | null;
     /** The order the rows on screen are in, for the tree to mark. */
     onSortApplied?: (sort: TableSort | null) => void;
-    /** The column the filter box is set to, for the tree to mark. */
+    /** The column the composer is set to, for the tree to mark. */
     onFilterColumnApplied?: (column: string) => void;
   } = $props();
 
@@ -222,7 +233,6 @@
 
   let requestVersion = 0;
   let destroyed = false;
-  let filterTimer: ReturnType<typeof setTimeout> | null = null;
 
   const page = $derived(view.page);
   const rows = $derived(page?.rows ?? []);
@@ -239,14 +249,22 @@
     column: sortColumn,
     ascending: sortAscending,
   });
-  const filterColumn = $derived(view.draft.filterColumn);
+  const filters = $derived(view.draft.filters);
+  const filterDraft = $derived(view.filterDraft);
   const pageSize = $derived(view.draft.pageSize);
-  // Raw filter-box text. It is the user's own: only typing, Clear and a failed
-  // request that changed the filter write it, so text typed but not yet sent
-  // survives an unrelated request.
-  const filterInput = $derived(view.filterInput);
-  // The Clear control must not offer to clear a filter that was never applied.
-  const filterClearable = $derived(hasFilterText(view.filterInput));
+  // The operators the composer offers for the column it points at; an unknown
+  // type reads as text, so the picker is never empty.
+  const filterOperatorOptions = $derived(filterOperators(dataTypeOf(filterDraft.column)));
+  // `isNull`/`isNotNull` compare no value, so the input is hidden for them.
+  const filterTakesValue = $derived(operatorTakesValue(filterDraft.operator));
+  // Adding a new column is refused at the backend's maximum; replacing one that
+  // already has a chip is always offered. A value-taking operator needs a
+  // non-blank value, which the backend would otherwise read as "no filter".
+  const filterAddBlocked = $derived(
+    columns.length === 0 ||
+      (filterTakesValue && filterDraft.value.trim() === "") ||
+      (filterLimitReached(filters) && !filters.some((filter) => filter.column === filterDraft.column)),
+  );
   // The page the rows on screen represent, including a server-side clamp. The
   // pending navigation target stays separate until the backend confirms it.
   const loadedPage = $derived(page === null ? 1 : pageNumberFor(page));
@@ -330,7 +348,6 @@
   onDestroy(() => {
     destroyed = true;
     requestVersion += 1;
-    cancelFilterTimer();
   });
 
   // Selecting another table in the tree keeps the grid mounted, so the state the
@@ -381,15 +398,18 @@
     });
   });
 
-  // The tree's filter icon: select the column, empty the box, hand it over
-  // focused — the request says which column, the user types the value.
+  // The tree's filter icon: point the composer at that column, load its chip
+  // when it has one and hand the box over focused — the request says which
+  // column, the user types the value.
   $effect(() => {
     const request = filterRequest;
     const name = table.name;
     untrack(() => {
       if (request === null || request.table !== name) return;
-      cancelFilterTimer();
-      const next = applyFilterRequest(view, request);
+      const next = reconcileFilterDraftType(
+        applyFilterRequest(view, request),
+        dataTypeOf(request.column),
+      );
       if (next !== view) {
         view = next;
         void load(1);
@@ -551,9 +571,9 @@
       view = requestFailed(view, describeInvokeError(err));
     }
     // Reported from `applied`, after any rollback, so the tree marks the column
-    // the rows on screen are really ordered by and filtered by.
+    // the rows on screen are really ordered by and the composer is filtered by.
     onSortApplied?.(appliedSort(view));
-    onFilterColumnApplied?.(view.applied?.filterColumn ?? view.draft.filterColumn);
+    onFilterColumnApplied?.(view.filterDraft.column);
   }
 
   function sortBy(column: string) {
@@ -567,52 +587,55 @@
     void load(1);
   }
 
-  function cancelFilterTimer() {
-    if (filterTimer !== null) clearTimeout(filterTimer);
-    filterTimer = null;
+  /** Point the composer at a column, loading its chip's operator and value. */
+  function applyFilterColumn(column: string) {
+    const chip = view.draft.filters.find((filter) => filter.column === column);
+    view = withFilterDraft(view, {
+      column,
+      operator: chip?.operator ?? defaultOperator(dataTypeOf(column)),
+      value: chip?.value ?? "",
+    });
   }
 
-  /**
-   * Typing records the raw text and re-arms the debounce; the debounce then
-   * commits it to the draft and asks for a page. A pending keystroke is never
-   * dropped by a request that was started for another control.
-   */
-  function filterTyped(event: Event) {
-    view = withFilterInput(view, (event.currentTarget as HTMLInputElement).value);
-    queueFilter();
+  function filterColumnChanged(event: Event) {
+    const column = (event.currentTarget as HTMLSelectElement).value;
+    if (column !== filterDraft.column) applyFilterColumn(column);
   }
 
-  function queueFilter() {
-    cancelFilterTimer();
-    filterTimer = setTimeout(applyFilter, FILTER_DEBOUNCE_MS);
+  function filterOperatorChanged(event: Event) {
+    view = withFilterDraft(view, {
+      operator: (event.currentTarget as HTMLSelectElement).value as FilterOperator,
+    });
   }
 
-  function applyFilter() {
-    cancelFilterTimer();
-    const next = applyFilterInput(view);
-    // Unchanged normalized text: nothing to ask the backend for.
+  function filterValueTyped(event: Event) {
+    view = withFilterValue(view, (event.currentTarget as HTMLInputElement).value);
+  }
+
+  /** Turn the composer into a chip and ask for the page it describes. */
+  function commitFilter() {
+    const next = commitFilterDraft(view);
     if (next === view) return;
     view = next;
     void load(1);
   }
 
-  function clearFilter() {
-    // Drop the pending debounce too, so a queued commit cannot re-apply the
-    // text the user just cleared.
-    cancelFilterTimer();
-    const next = clearFilterInput(view);
-    if (next.draft === view.draft) {
-      view = next;
-      return;
-    }
+  function editFilterChip(column: string) {
+    applyFilterColumn(column);
+    void tick().then(() => filterBox?.focus());
+  }
+
+  function dropFilterChip(index: number) {
+    const next = removeFilterChip(view, index);
+    if (next === view) return;
     view = next;
     void load(1);
   }
 
-  function filterColumnChanged(event: Event) {
-    const next = (event.currentTarget as HTMLSelectElement).value;
-    if (next === filterColumn) return;
-    view = withControls(view, { filterColumn: next });
+  function clearFilters() {
+    const next = clearFilterChips(view);
+    if (next === view) return;
+    view = next;
     void load(1);
   }
 
@@ -660,7 +683,7 @@
           format,
           table.name,
           appliedSort(view),
-          appliedFilter(view),
+          appliedFilters(view),
         ),
       ),
     );
@@ -676,9 +699,12 @@
     scrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
   }
 
+  function dataTypeOf(name: string): string {
+    return table.columns.find((column) => column.name === name)?.dataType ?? "";
+  }
+
   function typeGlyph(name: string): string {
-    const type = table.columns.find((column) => column.name === name)?.dataType ?? "";
-    return typeGlyphOf(type);
+    return typeGlyphOf(dataTypeOf(name));
   }
 
   function isPrimaryKey(name: string): boolean {
@@ -1013,33 +1039,76 @@
   <div class="grid-toolbar">
     <div class="filter-group">
       <span class="filter-label">{@render iconFilter()} Filter</span>
-      <select value={filterColumn} onchange={filterColumnChanged}
+      <select value={filterDraft.column} onchange={filterColumnChanged}
         aria-label="Filter column" disabled={columns.length === 0}>
         {#each columns as column (column)}
           <option value={column}>{column}</option>
         {/each}
       </select>
-      <input
-        class="filter-input"
-        type="search"
-        bind:this={filterBox}
-        value={filterInput}
-        oninput={filterTyped}
-        onkeydown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            applyFilter();
-          }
-        }}
-        placeholder="Contains…"
-        aria-label={`Filter ${filterColumn || "rows"}`}
-        disabled={columns.length === 0}
-        maxlength="1024"
-      />
-      {#if filterClearable}
-        <button class="clear-filter" type="button" onclick={clearFilter}>Clear</button>
+      <select value={filterDraft.operator} onchange={filterOperatorChanged}
+        aria-label="Filter operator" disabled={columns.length === 0}>
+        {#each filterOperatorOptions as operator (operator)}
+          <option value={operator}>{operatorLabel(operator)}</option>
+        {/each}
+      </select>
+      {#if filterTakesValue}
+        <input
+          class="filter-input"
+          type="search"
+          bind:this={filterBox}
+          value={filterDraft.value}
+          oninput={filterValueTyped}
+          onkeydown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitFilter();
+            }
+          }}
+          placeholder="Value…"
+          aria-label={`Filter ${filterDraft.column || "rows"}`}
+          disabled={columns.length === 0}
+          maxlength="1024"
+        />
+      {/if}
+      <button
+        class="add-filter"
+        type="button"
+        onclick={commitFilter}
+        disabled={filterAddBlocked}
+        title={filterAddBlocked
+          ? `A filter needs a non-blank value and at most ${MAX_TABLE_FILTERS} columns`
+          : "Add or replace this column's filter"}
+      >
+        Add
+      </button>
+      {#if filters.length > 0}
+        <button class="clear-filter" type="button" onclick={clearFilters}>Clear all</button>
       {/if}
     </div>
+    {#if filters.length > 0}
+      <div class="filter-chips">
+        {#each filters as chip, index (chip.column)}
+          <span class="filter-chip">
+            <button
+              class="filter-chip-label"
+              type="button"
+              onclick={() => editFilterChip(chip.column)}
+              title={`Edit ${filterSummary(chip)}`}
+            >
+              {filterSummary(chip)}
+            </button>
+            <button
+              class="filter-chip-remove"
+              type="button"
+              onclick={() => dropFilterChip(index)}
+              aria-label={`Remove filter ${filterSummary(chip)}`}
+            >
+              ×
+            </button>
+          </span>
+        {/each}
+      </div>
+    {/if}
     {#if sortColumn !== null}
       <button class="clear-sort" type="button" onclick={clearSort}>Clear sort</button>
     {/if}
@@ -1548,9 +1617,83 @@
 
   .filter-group {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     min-width: 0;
+  }
+
+  .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    overflow: hidden;
+    color: var(--text-secondary);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
+    white-space: nowrap;
+  }
+
+  .filter-chip-label,
+  .filter-chip-remove {
+    color: inherit;
+    background: transparent;
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .filter-chip-label {
+    max-width: 220px;
+    padding: 3px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .filter-chip-remove {
+    padding: 3px 8px 3px 4px;
+    color: var(--text-muted);
+    line-height: 1;
+  }
+
+  .filter-chip-label:hover,
+  .filter-chip-remove:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+
+  .add-filter {
+    height: 28px;
+    padding: 0 10px;
+    color: var(--text-secondary);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-ui);
+    font-size: var(--font-size-body);
+    cursor: pointer;
+  }
+
+  .add-filter:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+
+  .add-filter:disabled {
+    color: var(--text-disabled);
+    cursor: default;
+    opacity: 0.55;
   }
 
   .filter-label {

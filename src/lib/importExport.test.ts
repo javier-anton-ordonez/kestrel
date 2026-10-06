@@ -31,26 +31,26 @@ test("a grid export keeps the column order and every cell shape it was given", (
   assert.deepEqual(request.rows[2][0], { type: "blob", value: { byteLength: 3 } });
 });
 
-test("a table export carries the sort and filter of the grid, or nothing", () => {
+test("a table export carries the sort and filters of the grid, or nothing", () => {
   assert.deepEqual(
     buildTableExportRequest(
       "clientes",
       "csv",
       "clientes",
       { column: "nombre", ascending: false },
-      { column: "nombre", query: "an" },
+      [{ column: "nombre", operator: "contains", value: "an" }],
     ),
     {
       table: "clientes",
       format: "csv",
       context: "clientes",
       sort: { column: "nombre", ascending: false },
-      filter: { column: "nombre", query: "an" },
+      filters: [{ column: "nombre", operator: "contains", value: "an" }],
     },
   );
-  const plain = buildTableExportRequest("clientes", "json", "clientes", null, null);
+  const plain = buildTableExportRequest("clientes", "json", "clientes", null, []);
   assert.equal(plain.sort, null);
-  assert.equal(plain.filter, null);
+  assert.deepEqual(plain.filters, []);
 });
 
 test("only .csv and .json file names are importable, in any case", () => {
