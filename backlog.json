@@ -593,9 +593,9 @@
       "id": "KES-31",
       "nombre": "Un arnes de pruebas para los componentes .svelte",
       "descripcion": "Todo el cableado de los componentes esta fuera de toda prueba automatica: node --test no puede importar un .svelte y el repo no tiene arnes de componentes. Las tres rondas de review y QA de KES-6 encontraron cinco defectos que ninguna prueba podia ver (un load() que resucitaba el dialogo de borrado con un rechazo rancio, un DELETE rechazado que dejaba el grid entero inescribible hasta reiniciar la app, un dialogo que se podia cerrar por debajo de su propio error, un boton Insert row que descartaba lo escrito, y el editor de celda que se cerraba solo al fallar una escritura). El tester localizo que con svelte/compiler + svelte/server se puede renderizar en servidor, pero no alcanza los handlers sin DOM, y no lo aprobo porque compila los .mjs dentro de src/ en tiempo de test. Sin esto, cada arreglo de .svelte vuelve a depender de que alguien lea el componente entero. Depende de KES-5 y KES-6.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-06",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
