@@ -762,7 +762,7 @@
     {
       "id": "KES-40",
       "nombre": "Repo listo para subir a GitHub de forma limpia",
-      "descripcion": "Plan del viernes (jefe, 2026-10-06): 'limpiar un poco el repo para poder hacer una subida a github cercana de forma limpia'. Hoy no hay remoto configurado y el repo arrastra ficheros sueltos en la raiz, ramas locales ya fusionadas y artefactos de build; ademas nunca se ha revisado si hay algo que no deba publicarse. Antes de configurar el remoto hay que dejar el arbol limpio, el historial sin secretos y un README que permita a alguien clonar y compilar. Ojo: KES-13 (cifrado de credenciales) marca que mientras las contrasenas se guardan en claro no debe haber distribucion publica — si la subida va a ser publica, KES-13 entra antes; si es privada, se puede subir y dejar KES-13 para la distribucion.",
+      "descripcion": "Plan del viernes (jefe, 2026-10-06): 'limpiar un poco el repo para poder hacer una subida a github cercana de forma limpia'. Aclaracion del jefe (2026-10-06): la subida NO es este viernes, pero si en un horizonte de uno o dos meses, y quiere ir planificandola. Asi que este ticket es de PREPARACION, no de publicacion: dejar el arbol limpio, el historial sin secretos, las ramas locales ya fusionadas retiradas y un README que permita a alguien clonar y compilar, mas un plan escrito de lo que falta para subir. Hoy no hay remoto configurado y el repo arrastra ficheros sueltos en la raiz y artefactos de build. Ojo: KES-13 (cifrado de credenciales) marca que mientras las contrasenas se guarden en claro no debe haber distribucion publica; con el horizonte de uno o dos meses, KES-13 debe entrar antes de la publicacion (hoy se guardan en claro en el config local).",
       "estado": "Todo",
       "prioridad": "P1",
       "fecha_inicio": null,
@@ -774,8 +774,8 @@
         "C3: Revision explicita de secretos: ni en el arbol ni en el historial hay contrasenas, tokens ni rutas personales; se dice que se comprobo y con que",
         "C4: README minimo y usable en ingles: que es Kestrel, stack, como compilar, como correr, como lanzar la suite (incluidos los tests vivos y su receta de contenedores)",
         "C5: Rama main limpia: las ramas locales ya fusionadas se retiran; no queda ninguna rama con contenido que no este en main",
-        "C6: Decision tomada y documentada sobre licencia (cual, o por que no hay todavia)",
-        "C7: Estado final declarado: si hay remoto, el push inicial esta hecho y se dice la URL; si no, queda dicho que falta y por que",
+        "C6: Plan escrito de lo que falta para subir a GitHub (remoto, licencia, KES-13 antes de publicar, cualquier secreto que haya que rotar) y donde viviria ese plan; la decision de licencia se deja tomada o explicitamente aplazada con su motivo",
+        "C7: El ticket NO configura remoto ni hace push: la publicacion es un ticket posterior cuando el jefe lo decida; este deja el repo listo y el plan cerrado",
         "C8: Baseline verde en main tras la limpieza"
       ]
     }
