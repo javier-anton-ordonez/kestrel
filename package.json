@@ -10,7 +10,7 @@
     "tauri": "tauri",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "check:ts": "tsc --noEmit",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --conditions=browser --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
@@ -19,6 +19,7 @@
     "@sveltejs/vite-plugin-svelte": "^5",
     "@tauri-apps/cli": "^2",
     "@types/node": "^26.6.2",
+    "happy-dom": "^20.14.5",
     "svelte": "^5",
     "svelte-check": "^4",
     "typescript": "^5",
