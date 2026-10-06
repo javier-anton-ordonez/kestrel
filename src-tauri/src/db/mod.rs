@@ -11,12 +11,13 @@ pub mod query;
 pub mod redis;
 pub mod schema;
 pub mod sqlite;
+pub mod type_family;
 pub mod write;
 
 pub use connector::{
-    Cell, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata, MAX_TABLE_FILTER_CHARS,
-    MAX_TABLE_PAGE_SIZE, QueryResult, TableCell, TableFilter, TablePage, TablePageRequest,
-    TableSort, connect,
+    Cell, ColumnFilter, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata,
+    FilterOperator, MAX_TABLE_FILTER_CHARS, MAX_TABLE_FILTERS, MAX_TABLE_PAGE_SIZE, QueryResult,
+    TableCell, TablePage, TablePageRequest, TableSort, connect,
 };
 pub use query::{QueryFailure, QueryRun, QuerySet, run_query_script};
 pub use schema::{

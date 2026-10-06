@@ -17,7 +17,8 @@
 //! case-insensitive/PAD SPACE collation needs (`CAST(col AS BINARY)`).
 
 use kestrel_lib::db::{
-    ConnectionConfig, Connector, TableCell, TableFilter, TablePageRequest, TableSort, connect,
+    ColumnFilter, ConnectionConfig, Connector, FilterOperator, TableCell, TablePageRequest,
+    TableSort, connect,
 };
 
 fn display(cell: &TableCell) -> String {
@@ -131,7 +132,7 @@ fn mysql_table_page_sorts_filters_and_paginates() {
             column: "name".to_string(),
             ascending: true,
         }),
-        filter: None,
+        filters: Vec::new(),
     };
     let page = connector.table_page(&request).expect("sorted page");
     assert_eq!(page.total_rows, 5);
@@ -147,10 +148,11 @@ fn mysql_table_page_sorts_filters_and_paginates() {
         offset: 0,
         limit: 10,
         sort: None,
-        filter: Some(TableFilter {
+        filters: vec![ColumnFilter {
             column: "name".to_string(),
-            query: "%_".to_string(),
-        }),
+            operator: FilterOperator::Contains,
+            value: Some("%_".to_string()),
+        }],
     };
     let filtered = connector
         .table_page(&filtered_request)
@@ -226,7 +228,7 @@ fn mysql_table_page_orders_case_insensitive_columns_bytewise() {
             column: "label".to_string(),
             ascending: true,
         }),
-        filter: None,
+        filters: Vec::new(),
     };
     let first = connector
         .table_page(&request)
@@ -309,7 +311,7 @@ fn mysql_table_page_orders_pad_space_values_bytewise() {
                 column: "label".to_string(),
                 ascending: true,
             }),
-            filter: None,
+            filters: Vec::new(),
         })
         .expect("pad-space page");
 
@@ -407,7 +409,7 @@ fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
                 offset: 0,
                 limit: 10,
                 sort: Some(sort),
-                filter: None,
+                filters: Vec::new(),
             })
             .unwrap_or_else(|error| panic!("sort by the column name {column:?}: {error}"));
         assert_eq!(
@@ -445,7 +447,7 @@ fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
                 offset: 0,
                 limit: HALF,
                 sort: None,
-                filter: None,
+                filters: Vec::new(),
             })
             .unwrap_or_else(|error| panic!("first page of {column:?}: {error}"));
         assert_eq!(
@@ -467,7 +469,7 @@ fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
                 offset: u64::from(HALF),
                 limit: HALF,
                 sort: None,
-                filter: None,
+                filters: Vec::new(),
             })
             .unwrap_or_else(|error| panic!("second page of {column:?}: {error}"));
         assert!(
@@ -487,7 +489,7 @@ fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
                     column: column.clone(),
                     ascending: false,
                 }),
-                filter: None,
+                filters: Vec::new(),
             })
             .unwrap_or_else(|error| panic!("descending page of {column:?}: {error}"));
         assert!(
@@ -503,10 +505,11 @@ fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
                 offset: 0,
                 limit: 10,
                 sort: None,
-                filter: Some(TableFilter {
+                filters: vec![ColumnFilter {
                     column: column.clone(),
-                    query: "item".to_string(),
-                }),
+                    operator: FilterOperator::Contains,
+                    value: Some("item".to_string()),
+                }],
             })
             .unwrap_or_else(|error| panic!("filter by {column:?}: {error}"));
         assert_eq!(
@@ -526,10 +529,11 @@ fn mysql_table_page_orders_odd_and_hostile_column_names_bytewise() {
             offset: 0,
             limit: 10,
             sort: None,
-            filter: Some(TableFilter {
+            filters: vec![ColumnFilter {
                 column: hostile.to_string(),
-                query: "item".to_string(),
-            }),
+                operator: FilterOperator::Contains,
+                value: Some("item".to_string()),
+            }],
         })
         .expect("filter by the injection-shaped name");
     assert_eq!(filtered.total_rows, ROWS);
@@ -591,7 +595,7 @@ fn mysql_table_page_orders_view_expression_column_bytewise() {
                 column: "label".to_string(),
                 ascending: true,
             }),
-            filter: None,
+            filters: Vec::new(),
         })
         .expect("page the expression view");
     assert_eq!(page.total_rows, 1_000);
@@ -618,7 +622,7 @@ fn mysql_table_page_orders_view_expression_column_bytewise() {
                 column: expression_name.clone(),
                 ascending: true,
             }),
-            filter: None,
+            filters: Vec::new(),
         })
         .unwrap_or_else(|error| {
             panic!("sort by the expression column {expression_name:?}: {error}")

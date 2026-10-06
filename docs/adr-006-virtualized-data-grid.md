@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-25
-- **Ticket:** KES-5
+- **Ticket:** KES-5, KES-24
 
 ## Context
 
@@ -20,9 +20,9 @@ one feature. The UI must nevertheless remain responsive while a query is running
 ### 1. The backend returns one bounded page
 
 `Connector::table_page` receives a `TablePageRequest` containing the table/view
-name, offset, limit, optional sort, and optional contains filter. It first counts
-the rows matching the filter and then runs a `SELECT` with `LIMIT` and `OFFSET`.
-The response contains:
+name, offset, limit, optional sort, and a list of typed column filters. It first
+counts the rows matching the filters and then runs a `SELECT` with `LIMIT` and
+`OFFSET`. The response contains:
 
 - the ordered column names;
 - at most `MAX_TABLE_PAGE_SIZE` (1,000) rows;
@@ -198,8 +198,41 @@ values are passed through prepared-statement parameters. LIKE metacharacters
 input, not an accidental wildcard query.
 
 The request validator rejects empty/NUL-containing identifiers, zero or oversized
-limits, offsets outside the supported range, and filters longer than 1,024
+limits, offsets outside the supported range, and filter values longer than 1,024
 characters. This keeps the command bounded even if called outside the UI.
+
+### 5b. Typed column filters (KES-24)
+
+`TablePageRequest.filters` is a list of `ColumnFilter { column, operator, value }`.
+The list is combined with `AND`; an empty list (or an omitted `filters` key) is
+an unfiltered page, which is the backward-compatible default. The serialized
+operator literals — `eq`, `notEq`, `contains`, `startsWith`, `gt`, `gte`, `lt`,
+`lte`, `isNull`, `isNotNull` — are the IPC contract and are pinned by a unit test.
+`value` may be omitted; the null operators take none.
+
+Validation is server-side, per the target's own columns, before any SQL is built:
+
+- the list holds at most `MAX_TABLE_FILTERS` (5) entries;
+- each column names an actual column of the table/view, and its value is at most
+  `MAX_TABLE_FILTER_CHARS` (1,024) characters;
+- the operator is available for the column's family. `contains`/`startsWith`
+  (`LIKE`) are text-only, the ordering operators (`gt`/`gte`/`lt`/`lte`) are
+  refused on text, and `isNull`/`isNotNull` are valid for any type and ignore a
+  supplied value rather than failing on a stale one.
+
+The family of a declared type comes from one shared classifier
+(`src-tauri/src/db/type_family.rs`, `ColumnFamily`), so a column cannot be a
+number for a write and text for a filter. A filter value is parsed against its
+column's family and bound as that type; a value that does not fit is a readable
+error (`'abc' is not a valid integer for column 'id'`) rather than a filter that
+silently matches nothing. `LIKE` values share one escape pass
+(`escaped_like`), so `%`, `_` and the escape character `!` stay literal in both
+the contains and the starts-with pattern.
+
+One builder produces the `WHERE` clause and its bound values, and that same
+clause feeds both the `COUNT` and the page query, so the two agree on what
+"filtered" means and their placeholder order cannot drift. Identifiers are
+quoted with the engine's own rules; only values are bound.
 
 ## Consequences
 
@@ -266,6 +299,19 @@ extreme-value page serializes with exact integer and real strings. The
 The bytewise-name rules are also verified as *guards*, not just as passing tests:
 restoring the old skip rules makes `foo:1` (SQLite) and `a b` (MySQL/MariaDB) fail
 their page-split assertions.
+
+KES-24 generalizes the single contains filter to the typed list of §5b. The
+builder is unit tested in `db/connector.rs` for the AND combination and bind
+order, the operator set per family, the null operators ignoring their value, the
+count and value-length limits, date-value validation, and the JSON literals; the
+`ColumnFamily` classifier has its own unit tests. `data_grid_sqlite.rs` adds an
+integration test that ANDs a text contains, an integer comparison and an
+`isNull`, checks that a bounded page still reports the full filtered count, and
+that reordering two filters of different families yields the same rows (a
+misaligned bind would swap an integer and a string). A second test pins the
+per-column operator and value errors. The KES-5 filter assertions in that file
+were rewritten around the new API and still assert the same behavior (literal
+wildcards, injection-shaped values and identifiers, quoted odd names).
 
 `src-tauri/tests/data_grid_mysql_live.rs` covers the equivalent SQL path when
 `KESTREL_TEST_MYSQL_URL` is configured: a case-insensitive column, a PAD SPACE

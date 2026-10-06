@@ -16,11 +16,13 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::db::schema::{SchemaTree, unsupported_schema};
-use crate::db::write::{DeleteRowsRequest, InsertRowRequest, UpdateRowRequest};
+use crate::db::schema::{SchemaColumn, SchemaTree, unsupported_schema};
+use crate::db::type_family::{ColumnFamily, column_family};
+use crate::db::write::{BindValue, DeleteRowsRequest, InsertRowRequest, UpdateRowRequest};
 use crate::db::{mysql::MySqlConnector, redis::RedisConnector, sqlite::SqliteConnector};
 
 /// A single cell value, engine-agnostic and explicitly typed.
@@ -63,7 +65,10 @@ pub struct QueryResult {
 /// an unbounded table into the IPC response.
 pub const MAX_TABLE_PAGE_SIZE: u32 = 1_000;
 
-/// Maximum filter length accepted by a table-grid request.
+/// Maximum number of filters accepted by one table-grid request.
+pub const MAX_TABLE_FILTERS: usize = 5;
+
+/// Maximum filter value length accepted by a table-grid request.
 pub const MAX_TABLE_FILTER_CHARS: usize = 1_024;
 
 /// A column sort requested by the data grid.
@@ -74,18 +79,46 @@ pub struct TableSort {
     pub ascending: bool,
 }
 
-/// A contains-style filter requested by the data grid.
+/// The comparison a [`ColumnFilter`] asks for.
+///
+/// The serialized spellings (`"eq"`, `"notEq"`, `"contains"`, `"startsWith"`,
+/// `"gt"`, `"gte"`, `"lt"`, `"lte"`, `"isNull"`, `"isNotNull"`) are the IPC
+/// contract with the frontend and are pinned by a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilterOperator {
+    Eq,
+    NotEq,
+    Contains,
+    StartsWith,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    IsNull,
+    IsNotNull,
+}
+
+/// One `column operator value` filter requested by the data grid.
+///
+/// `value` is absent for [`FilterOperator::IsNull`] and
+/// [`FilterOperator::IsNotNull`], which take no comparison value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TableFilter {
+pub struct ColumnFilter {
     pub column: String,
-    pub query: String,
+    pub operator: FilterOperator,
+    #[serde(default)]
+    pub value: Option<String>,
 }
 
 /// One bounded page request for a SQL table or view.
 ///
 /// `offset` and `limit` are pagination coordinates, not a request to load the
 /// complete table. `limit` is validated against [`MAX_TABLE_PAGE_SIZE`].
+///
+/// `filters` are combined with `AND`; an empty list means the page is
+/// unfiltered. At most [`MAX_TABLE_FILTERS`] are accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TablePageRequest {
@@ -95,7 +128,7 @@ pub struct TablePageRequest {
     #[serde(default)]
     pub sort: Option<TableSort>,
     #[serde(default)]
-    pub filter: Option<TableFilter>,
+    pub filters: Vec<ColumnFilter>,
 }
 
 /// The engine-specific SQL details the shared page builder needs.
@@ -132,6 +165,15 @@ impl SqlDialect {
         match self {
             Self::Sqlite => format!("CAST({} AS BLOB)", self.quote(name)),
             Self::MySql => format!("CAST({} AS BINARY)", self.quote(name)),
+        }
+    }
+
+    /// The text cast a case-insensitive `LIKE` compares through: `TEXT` on
+    /// SQLite, `CHAR` on MySQL/MariaDB (which has no `TEXT` cast).
+    fn text_cast(self) -> &'static str {
+        match self {
+            Self::Sqlite => "TEXT",
+            Self::MySql => "CHAR",
         }
     }
 }
@@ -435,14 +477,6 @@ pub(crate) fn validate_table_page_request(
     if let Some(sort) = &request.sort {
         validate_table_identifier("sort column", &sort.column)?;
     }
-    if let Some(filter) = &request.filter {
-        validate_table_identifier("filter column", &filter.column)?;
-        if filter.query.chars().count() > MAX_TABLE_FILTER_CHARS {
-            return Err(ConnectorError::Other(format!(
-                "table filter must be at most {MAX_TABLE_FILTER_CHARS} characters"
-            )));
-        }
-    }
     Ok((request.limit, request.offset))
 }
 
@@ -458,21 +492,225 @@ pub(crate) fn validate_table_identifier(label: &str, value: &str) -> Result<(), 
     Ok(())
 }
 
-/// Escape a user filter into a literal contains-pattern.
+/// Escape one user value for a `LIKE` pattern whose escape character is `!`.
 ///
-/// `!` is the LIKE escape character. Escaping it first, then `%` and `_`, makes
-/// user input literal (searching for `100%` does not become a wildcard query).
-pub(crate) fn table_filter_pattern(filter: &TableFilter) -> String {
-    let mut escaped = String::with_capacity(filter.query.len() + 2);
-    escaped.push('%');
-    for character in filter.query.chars() {
+/// `!` is escaped first, then `%` and `_`, so the value is literal (searching
+/// for `100%` does not become a wildcard query). Both the contains and the
+/// starts-with pattern are built from this one pass, so neither can forget a
+/// character the other escapes.
+fn escaped_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
         if matches!(character, '!' | '%' | '_') {
             escaped.push('!');
         }
         escaped.push(character);
     }
-    escaped.push('%');
     escaped
+}
+
+/// A literal contains-pattern: `%` + escaped value + `%`.
+pub(crate) fn contains_like_pattern(value: &str) -> String {
+    format!("%{}%", escaped_like(value))
+}
+
+/// A literal starts-with pattern: escaped value + `%`.
+pub(crate) fn starts_with_like_pattern(value: &str) -> String {
+    format!("{}%", escaped_like(value))
+}
+
+impl FilterOperator {
+    /// The SQL comparison for the positional operators, or `None` for the like
+    /// and null operators, which have their own spelling.
+    fn comparison(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Eq => "=",
+            Self::NotEq => "<>",
+            Self::Gt => ">",
+            Self::Gte => ">=",
+            Self::Lt => "<",
+            Self::Lte => "<=",
+            Self::Contains | Self::StartsWith | Self::IsNull | Self::IsNotNull => return None,
+        })
+    }
+
+    /// Whether the operator compares two orderable values, so it is refused on
+    /// a text column (text only supports `=`, `!=`, contains and starts-with).
+    fn is_ordering(self) -> bool {
+        matches!(self, Self::Gt | Self::Gte | Self::Lt | Self::Lte)
+    }
+
+    /// Whether the operator spells a pattern match (`LIKE`) and is therefore
+    /// text-only.
+    fn is_like(self) -> bool {
+        matches!(self, Self::Contains | Self::StartsWith)
+    }
+
+    /// Whether the operator takes a comparison value at all.
+    fn takes_value(self) -> bool {
+        !matches!(self, Self::IsNull | Self::IsNotNull)
+    }
+
+    /// The operator's IPC spelling, reused in error messages so the user reads
+    /// the same word the frontend sent.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::NotEq => "notEq",
+            Self::Contains => "contains",
+            Self::StartsWith => "startsWith",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+            Self::IsNull => "isNull",
+            Self::IsNotNull => "isNotNull",
+        }
+    }
+}
+
+/// A `WHERE` clause built from the request's column filters, with the values to
+/// bind, in the order the placeholders appear.
+#[derive(Debug)]
+pub(crate) struct TableFilterClause {
+    /// Empty when there is no filter, otherwise `" WHERE ..."`.
+    pub where_clause: String,
+    pub values: Vec<BindValue>,
+}
+
+/// Validate the filters against the target's columns and build one `WHERE`
+/// clause with the values it binds, in order.
+///
+/// Every filter is checked here — the count, the operators allowed for the
+/// column's family, the value length and the value's fit for that family — and
+/// the same clause feeds the `COUNT` and the page query. One builder is what
+/// makes the two queries agree on what "filtered" means and keeps their bind
+/// order aligned, so reordering the filters cannot mix their values.
+pub(crate) fn table_filter_clause(
+    dialect: SqlDialect,
+    filters: &[ColumnFilter],
+    columns: &[SchemaColumn],
+) -> Result<TableFilterClause, ConnectorError> {
+    if filters.len() > MAX_TABLE_FILTERS {
+        return Err(ConnectorError::Other(format!(
+            "at most {MAX_TABLE_FILTERS} filters are allowed"
+        )));
+    }
+
+    let mut terms = Vec::with_capacity(filters.len());
+    let mut values = Vec::new();
+    for filter in filters {
+        validate_table_identifier("filter column", &filter.column)?;
+        let column = columns
+            .iter()
+            .find(|column| column.name == filter.column)
+            .ok_or_else(|| {
+                ConnectorError::Other(format!(
+                    "'{}' is not a column of the table/view",
+                    filter.column
+                ))
+            })?;
+        let family = column_family(&column.data_type);
+        // IsNull/IsNotNull carry no value; one supplied anyway is ignored rather
+        // than an error, so a stale value in a chip cannot block the filter.
+        let value = filter.value.as_deref().unwrap_or_default();
+        if filter.operator.takes_value() && value.chars().count() > MAX_TABLE_FILTER_CHARS {
+            return Err(ConnectorError::Other(format!(
+                "table filter must be at most {MAX_TABLE_FILTER_CHARS} characters"
+            )));
+        }
+        if filter.operator.is_like() && family != ColumnFamily::Text {
+            return Err(operator_not_allowed(filter, "a text column"));
+        }
+        if filter.operator.is_ordering() && family == ColumnFamily::Text {
+            return Err(operator_not_allowed(filter, "a text column"));
+        }
+
+        let name = dialect.quote(&column.name);
+        if filter.operator.is_like() {
+            terms.push(format!(
+                "LOWER(CAST({name} AS {})) LIKE LOWER(?) ESCAPE '!'",
+                dialect.text_cast()
+            ));
+            let pattern = if filter.operator == FilterOperator::Contains {
+                contains_like_pattern(value)
+            } else {
+                starts_with_like_pattern(value)
+            };
+            values.push(BindValue::Text(pattern));
+        } else if let Some(comparison) = filter.operator.comparison() {
+            terms.push(format!("{name} {comparison} ?"));
+            values.push(bind_filter_value(column, family, value)?);
+        } else {
+            let keyword = if filter.operator == FilterOperator::IsNull {
+                "IS NULL"
+            } else {
+                "IS NOT NULL"
+            };
+            terms.push(format!("{name} {keyword}"));
+        }
+    }
+
+    Ok(TableFilterClause {
+        where_clause: if terms.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", terms.join(" AND "))
+        },
+        values,
+    })
+}
+
+fn operator_not_allowed(filter: &ColumnFilter, expected: &str) -> ConnectorError {
+    ConnectorError::Other(format!(
+        "operator '{}' is not available for column '{}': it needs {expected}",
+        filter.operator.name(),
+        filter.column
+    ))
+}
+
+fn bind_filter_value(
+    column: &SchemaColumn,
+    family: ColumnFamily,
+    value: &str,
+) -> Result<BindValue, ConnectorError> {
+    match family {
+        ColumnFamily::Integer => value
+            .trim()
+            .parse::<i64>()
+            .map(BindValue::Integer)
+            .map_err(|_| filter_value_error(column, value, "a valid integer")),
+        ColumnFamily::Real => value
+            .trim()
+            .parse::<f64>()
+            .map(BindValue::Real)
+            .map_err(|_| filter_value_error(column, value, "a valid number")),
+        ColumnFamily::Date => {
+            if parse_filter_date(value).is_none() {
+                return Err(filter_value_error(column, value, "a valid date"));
+            }
+            Ok(BindValue::Text(value.to_string()))
+        }
+        ColumnFamily::Text => Ok(BindValue::Text(value.to_string())),
+    }
+}
+
+fn filter_value_error(column: &SchemaColumn, value: &str, expected: &str) -> ConnectorError {
+    ConnectorError::Other(format!(
+        "'{value}' is not {expected} for column '{}'",
+        column.name
+    ))
+}
+
+/// Whether a filter value is a date, a date-and-time (space or `T` separator,
+/// optional fractional seconds) or a clock time.
+fn parse_filter_date(value: &str) -> Option<()> {
+    let value = value.trim();
+    let valid = NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+        || NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f").is_ok()
+        || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+        || NaiveTime::parse_from_str(value, "%H:%M:%S%.f").is_ok();
+    valid.then_some(())
 }
 
 /// Clamp a requested page start to the last available page after counting.
@@ -786,7 +1024,23 @@ mod tests {
             offset,
             limit,
             sort: None,
-            filter: None,
+            filters: Vec::new(),
+        }
+    }
+
+    fn column(name: &str, data_type: &str) -> SchemaColumn {
+        SchemaColumn {
+            name: name.to_string(),
+            data_type: data_type.to_string(),
+            nullable: true,
+        }
+    }
+
+    fn filter(column: &str, operator: FilterOperator, value: Option<&str>) -> ColumnFilter {
+        ColumnFilter {
+            column: column.to_string(),
+            operator,
+            value: value.map(str::to_string),
         }
     }
 
@@ -802,22 +1056,265 @@ mod tests {
         let mut invalid = request(100, 0);
         invalid.table = "  ".to_string();
         assert!(validate_table_page_request(&invalid).is_err());
-
-        invalid = request(100, 0);
-        invalid.filter = Some(TableFilter {
-            column: "name".to_string(),
-            query: "x".repeat(MAX_TABLE_FILTER_CHARS + 1),
-        });
-        assert!(validate_table_page_request(&invalid).is_err());
     }
 
     #[test]
-    fn table_filter_escapes_like_wildcards_literally() {
-        let filter = TableFilter {
-            column: "name".to_string(),
-            query: "100%_done!ok".to_string(),
-        };
-        assert_eq!(table_filter_pattern(&filter), "%100!%!_done!!ok%");
+    fn contains_and_starts_with_escape_like_wildcards_literally() {
+        // The KES-5 contains behavior, unchanged, through the generalized
+        // escape: `!` is escaped first, then `%` and `_`.
+        assert_eq!(contains_like_pattern("100%_done!ok"), "%100!%!_done!!ok%");
+        assert_eq!(contains_like_pattern(""), "%%");
+        // starts-with shares the same escape and only drops the leading `%`.
+        assert_eq!(starts_with_like_pattern("100%_done!ok"), "100!%!_done!!ok%");
+        assert_eq!(starts_with_like_pattern(""), "%");
+    }
+
+    #[test]
+    fn filter_operator_json_literals_are_the_frontend_contract() {
+        for (operator, literal) in [
+            (FilterOperator::Eq, "eq"),
+            (FilterOperator::NotEq, "notEq"),
+            (FilterOperator::Contains, "contains"),
+            (FilterOperator::StartsWith, "startsWith"),
+            (FilterOperator::Gt, "gt"),
+            (FilterOperator::Gte, "gte"),
+            (FilterOperator::Lt, "lt"),
+            (FilterOperator::Lte, "lte"),
+            (FilterOperator::IsNull, "isNull"),
+            (FilterOperator::IsNotNull, "isNotNull"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&operator).unwrap(),
+                format!("\"{literal}\""),
+                "{operator:?} serializes as {literal}"
+            );
+            assert_eq!(
+                serde_json::from_str::<FilterOperator>(&format!("\"{literal}\"")).unwrap(),
+                operator
+            );
+        }
+    }
+
+    #[test]
+    fn column_filter_json_shape_and_request_defaults() {
+        let with_value = filter("name", FilterOperator::Contains, Some("x"));
+        assert_eq!(
+            serde_json::to_string(&with_value).unwrap(),
+            r#"{"column":"name","operator":"contains","value":"x"}"#
+        );
+        let without_value = filter("note", FilterOperator::IsNull, None);
+        assert_eq!(
+            serde_json::to_string(&without_value).unwrap(),
+            r#"{"column":"note","operator":"isNull","value":null}"#
+        );
+
+        // `value` may be omitted entirely, and a request with no `filters` key
+        // is an unfiltered page — the backward-compatible default.
+        let request: TablePageRequest = serde_json::from_str(
+            r#"{"table":"t","offset":0,"limit":10,"sort":null,"filters":[{"column":"note","operator":"isNull"}]}"#,
+        )
+        .expect("filters without a value");
+        assert_eq!(request.filters, vec![without_value]);
+
+        let request: TablePageRequest =
+            serde_json::from_str(r#"{"table":"t","offset":0,"limit":10}"#).expect("no filters key");
+        assert!(request.filters.is_empty());
+        assert!(request.sort.is_none());
+    }
+
+    #[test]
+    fn filters_are_combined_with_and_and_bind_in_order() {
+        let columns = [
+            column("name", "TEXT"),
+            column("id", "INTEGER"),
+            column("score", "REAL"),
+            column("note", "TEXT"),
+        ];
+        let filters = vec![
+            filter("name", FilterOperator::Contains, Some("a%_b")),
+            filter("id", FilterOperator::Gte, Some("7")),
+            filter("note", FilterOperator::IsNull, None),
+        ];
+
+        let sqlite = table_filter_clause(SqlDialect::Sqlite, &filters, &columns).expect("sqlite");
+        assert_eq!(
+            sqlite.where_clause,
+            r#" WHERE LOWER(CAST("name" AS TEXT)) LIKE LOWER(?) ESCAPE '!' AND "id" >= ? AND "note" IS NULL"#
+        );
+        assert_eq!(
+            sqlite.values,
+            vec![
+                BindValue::Text("%a!%!_b%".to_string()),
+                BindValue::Integer(7),
+            ],
+            "one bind per placeholder, in the order the terms appear"
+        );
+
+        let mysql = table_filter_clause(SqlDialect::MySql, &filters, &columns).expect("mysql");
+        assert_eq!(
+            mysql.where_clause,
+            " WHERE LOWER(CAST(`name` AS CHAR)) LIKE LOWER(?) ESCAPE '!' AND `id` >= ? AND `note` IS NULL"
+        );
+        assert_eq!(mysql.values, sqlite.values);
+    }
+
+    #[test]
+    fn filter_validation_bounds_count_length_and_type() {
+        let columns = [
+            column("name", "TEXT"),
+            column("id", "INTEGER"),
+            column("score", "REAL"),
+            column("created_at", "DATETIME"),
+        ];
+
+        let at_max: Vec<ColumnFilter> = (0..MAX_TABLE_FILTERS)
+            .map(|_| filter("name", FilterOperator::Contains, Some("x")))
+            .collect();
+        assert!(table_filter_clause(SqlDialect::Sqlite, &at_max, &columns).is_ok());
+
+        let over_max: Vec<ColumnFilter> = (0..=MAX_TABLE_FILTERS)
+            .map(|_| filter("name", FilterOperator::Contains, Some("x")))
+            .collect();
+        let err = table_filter_clause(SqlDialect::Sqlite, &over_max, &columns)
+            .expect_err("too many filters");
+        assert!(
+            err.to_string().contains("at most 5 filters are allowed"),
+            "{err}"
+        );
+
+        let long_value = "x".repeat(MAX_TABLE_FILTER_CHARS + 1);
+        let long = vec![filter(
+            "name",
+            FilterOperator::Contains,
+            Some(long_value.as_str()),
+        )];
+        let err = table_filter_clause(SqlDialect::Sqlite, &long, &columns)
+            .expect_err("an over-long value");
+        assert!(err.to_string().contains("at most 1024 characters"), "{err}");
+
+        // contains/starts-with are text-only; ordering is not available on text.
+        for (op, value) in [
+            (FilterOperator::Contains, Some("x")),
+            (FilterOperator::StartsWith, Some("x")),
+        ] {
+            let err = table_filter_clause(SqlDialect::Sqlite, &[filter("id", op, value)], &columns)
+                .expect_err("a like operator on a number");
+            assert!(err.to_string().contains("not available"), "{err}");
+            assert!(err.to_string().contains("'id'"), "{err}");
+        }
+        for op in [
+            FilterOperator::Gt,
+            FilterOperator::Gte,
+            FilterOperator::Lt,
+            FilterOperator::Lte,
+        ] {
+            let err = table_filter_clause(
+                SqlDialect::Sqlite,
+                &[filter("name", op, Some("x"))],
+                &columns,
+            )
+            .expect_err("an ordering operator on text");
+            assert!(err.to_string().contains("text column"), "{err}");
+        }
+
+        // A value that does not fit the column's family is a readable error, not
+        // a filter that silently matches nothing.
+        let err = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter("id", FilterOperator::Eq, Some("abc"))],
+            &columns,
+        )
+        .expect_err("non-numeric text for an integer column");
+        assert!(
+            err.to_string()
+                .contains("'abc' is not a valid integer for column 'id'"),
+            "{err}"
+        );
+        let err = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter("score", FilterOperator::Gt, Some("1,5"))],
+            &columns,
+        )
+        .expect_err("a localized number for a real column");
+        assert!(err.to_string().contains("a valid number"), "{err}");
+
+        // The column must exist in the target's own columns.
+        let err = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter("ghost", FilterOperator::Eq, Some("x"))],
+            &columns,
+        )
+        .expect_err("an unknown column");
+        assert!(err.to_string().contains("'ghost'"), "{err}");
+
+        let err = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter("  ", FilterOperator::Eq, Some("x"))],
+            &columns,
+        )
+        .expect_err("an empty column name");
+        assert!(
+            err.to_string().contains("filter column is required"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn null_operators_ignore_a_supplied_value() {
+        let columns = [column("note", "TEXT")];
+        for (operator, keyword) in [
+            (FilterOperator::IsNull, "IS NULL"),
+            (FilterOperator::IsNotNull, "IS NOT NULL"),
+        ] {
+            let clause = table_filter_clause(
+                SqlDialect::Sqlite,
+                &[filter("note", operator, Some("a stale value"))],
+                &columns,
+            )
+            .expect("a null operator ignores its value");
+            assert_eq!(clause.where_clause, format!(" WHERE \"note\" {keyword}"));
+            assert!(clause.values.is_empty());
+        }
+    }
+
+    #[test]
+    fn date_filter_values_are_validated() {
+        let columns = [column("created_at", "DATETIME")];
+        for value in ["2024-01-01", "2024-01-01 12:30:00", "2024-01-01T12:30:00.5"] {
+            assert!(
+                table_filter_clause(
+                    SqlDialect::Sqlite,
+                    &[filter("created_at", FilterOperator::Gte, Some(value))],
+                    &columns,
+                )
+                .is_ok(),
+                "{value} is a valid date value"
+            );
+        }
+        let err = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter(
+                "created_at",
+                FilterOperator::Gte,
+                Some("last tuesday"),
+            )],
+            &columns,
+        )
+        .expect_err("a non-date value");
+        assert!(
+            err.to_string()
+                .contains("'last tuesday' is not a valid date for column 'created_at'"),
+            "{err}"
+        );
+
+        // contains stays text-only, so a date column cannot accept it.
+        let err = table_filter_clause(
+            SqlDialect::Sqlite,
+            &[filter("created_at", FilterOperator::Contains, Some("2024"))],
+            &columns,
+        )
+        .expect_err("contains on a date");
+        assert!(err.to_string().contains("not available"), "{err}");
     }
 
     #[test]

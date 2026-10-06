@@ -620,7 +620,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
             offset: 0,
             limit: 10,
             sort: None,
-            filter: None,
+            filters: Vec::new(),
         })
         .expect("page after the writes");
     assert_eq!(page.total_rows, 1);

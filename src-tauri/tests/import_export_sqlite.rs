@@ -139,7 +139,7 @@ fn a_whole_table_export_pages_past_one_page_and_reimports_into_a_copy() {
             format: FileFormat::Csv,
             context: "tabla big".to_string(),
             sort: None,
-            filter: None,
+            filters: Vec::new(),
         },
         &out_dir,
     )
@@ -215,7 +215,7 @@ fn a_whole_table_export_pages_past_one_page_and_reimports_into_a_copy() {
             format: FileFormat::Json,
             context: "tabla big".to_string(),
             sort: None,
-            filter: None,
+            filters: Vec::new(),
         },
         &out_dir,
     )

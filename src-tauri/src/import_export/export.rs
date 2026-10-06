@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{ConnectionEntry, friendly_error, kestrel_config_dir};
 use crate::db::connect as db_connect;
 use crate::db::connector::real_cell_text;
-use crate::db::{MAX_TABLE_PAGE_SIZE, TableCell, TableFilter, TablePageRequest, TableSort};
+use crate::db::{ColumnFilter, MAX_TABLE_PAGE_SIZE, TableCell, TablePageRequest, TableSort};
 use crate::import_export::FileFormat;
 
 /// A finished export: the absolute path of the file and the rows it holds.
@@ -57,7 +57,7 @@ pub struct GridExportRequest {
 
 /// A whole table (or view) to be read back and written to a file.
 ///
-/// `sort` and `filter` are the grid's own request parts; omitted, the export is
+/// `sort` and `filters` are the grid's own request parts; omitted, the export is
 /// the complete table in the engine's deterministic order.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,7 +68,7 @@ pub struct TableExportRequest {
     #[serde(default)]
     pub sort: Option<TableSort>,
     #[serde(default)]
-    pub filter: Option<TableFilter>,
+    pub filters: Vec<ColumnFilter>,
 }
 
 /// Where every export file is written: `<kestrel config dir>/exports/`.
@@ -419,7 +419,7 @@ pub fn run_export_table(
                     offset,
                     limit: MAX_TABLE_PAGE_SIZE,
                     sort: request.sort.clone(),
-                    filter: request.filter.clone(),
+                    filters: request.filters.clone(),
                 })
                 .map_err(|err| friendly_error(entry, err))?;
             if columns.is_empty() {

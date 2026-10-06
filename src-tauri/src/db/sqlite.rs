@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, types::ValueRef};
 
 use super::connector::{
     Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
-    TablePageRequest, bounded_table_offset, table_filter_pattern, table_order_clause,
+    TablePageRequest, bounded_table_offset, table_filter_clause, table_order_clause,
     table_page_from_query, validate_table_page_request,
 };
 use super::schema::{
@@ -110,30 +110,23 @@ impl Connector for SqliteConnector {
     }
 
     /// Count filtered rows, then execute one bounded page. Identifiers
-    /// use SQLite's `"..."` escaping; the filter value remains a bind parameter.
+    /// use SQLite's `"..."` escaping; the filter values remain bind parameters.
     fn table_page(&mut self, request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
         let (limit, requested_offset) = validate_table_page_request(request)?;
         let dialect = SqlDialect::Sqlite;
         let table = dialect.quote(&request.table);
-        let where_clause = request.filter.as_ref().map(|filter| {
-            format!(
-                " WHERE LOWER(CAST({} AS TEXT)) LIKE LOWER(?) ESCAPE '!'",
-                dialect.quote(&filter.column)
-            )
-        });
+        let filter = table_filter_clause(
+            dialect,
+            &request.filters,
+            &self.introspect_columns(&request.table)?,
+        )?;
 
-        let count_query = format!(
-            "SELECT COUNT(*) FROM {table}{}",
-            where_clause.as_deref().unwrap_or_default()
-        );
-        let count = if let Some(filter) = &request.filter {
-            let pattern = table_filter_pattern(filter);
-            self.conn
-                .query_row(&count_query, [pattern], |row| row.get::<_, i64>(0))?
-        } else {
-            self.conn
-                .query_row(&count_query, [], |row| row.get::<_, i64>(0))?
-        };
+        let count_query = format!("SELECT COUNT(*) FROM {table}{}", filter.where_clause);
+        let count = self.conn.query_row(
+            &count_query,
+            rusqlite::params_from_iter(bound_values(&filter.values)),
+            |row| row.get::<_, i64>(0),
+        )?;
         let total_rows = u64::try_from(count).map_err(|_| {
             ConnectorError::Other("SQLite returned a negative row count".to_string())
         })?;
@@ -150,7 +143,7 @@ impl Connector for SqliteConnector {
         // `foo:1` — next to SQLite's own `name:1` disambiguation labels —
         // keep its tie-break.
         let columns = self
-            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), None)?
+            .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), &[])?
             .columns;
         let primary_key = self.introspect_primary_key(&request.table)?;
         let unique_keys: Vec<Vec<String>> = self
@@ -160,10 +153,7 @@ impl Connector for SqliteConnector {
             .map(|index| index.columns)
             .collect();
 
-        let mut page_query = format!("SELECT * FROM {table}");
-        if let Some(where_clause) = where_clause {
-            page_query.push_str(&where_clause);
-        }
+        let mut page_query = format!("SELECT * FROM {table}{}", filter.where_clause);
         page_query.push_str(&table_order_clause(
             dialect,
             &columns,
@@ -175,8 +165,7 @@ impl Connector for SqliteConnector {
         // text, so interpolating them here is safe and keeps `execute` generic.
         page_query.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
 
-        let filter_pattern = request.filter.as_ref().map(table_filter_pattern);
-        let result = self.execute_page_query(&page_query, filter_pattern.as_deref())?;
+        let result = self.execute_page_query(&page_query, &filter.values)?;
         Ok(table_page_from_query(result, total_rows, offset, limit))
     }
 
@@ -301,12 +290,13 @@ impl SqliteConnector {
         Ok(affected as u64)
     }
 
-    /// Execute one table-grid SELECT with an optional bound LIKE pattern.
-    /// Only the requested page is materialized in memory.
+    /// Execute one table-grid SELECT with the values it binds, in placeholder
+    /// order (empty when the page is unfiltered). Only the requested page is
+    /// materialized in memory.
     fn execute_page_query(
         &self,
         query: &str,
-        filter_pattern: Option<&str>,
+        binds: &[BindValue],
     ) -> Result<QueryResult, ConnectorError> {
         let mut stmt = self.conn.prepare(query)?;
         let columns: Vec<String> = stmt
@@ -314,11 +304,7 @@ impl SqliteConnector {
             .iter()
             .map(|name| name.to_string())
             .collect();
-        let mut rows_iter = if let Some(pattern) = filter_pattern {
-            stmt.query([pattern])?
-        } else {
-            stmt.query([])?
-        };
+        let mut rows_iter = stmt.query(rusqlite::params_from_iter(bound_values(binds)))?;
         let mut rows = Vec::new();
         while let Some(row) = rows_iter.next()? {
             let mut cells = Vec::with_capacity(columns.len());
