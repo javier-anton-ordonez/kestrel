@@ -613,7 +613,7 @@
       "nombre": "Regla de comentarios: cero comentarios en el cuerpo del codigo",
       "descripcion": "Cambio de convencion del harness aprobado por el jefe el 2026-10-02, replacing la seccion 'Code style — comments' de AGENTS.md. La regla que se aplica: no se escribe ningun comentario dentro del cuerpo de una funcion ni a mitad del codigo — ni para explicar una linea, ni para narrar un cambio, ni para marcar una seccion. Si el codigo no se entiende, se renombra, se extrae, se parte o se borra: un comentario sobre codigo confuso esconde el problema en vez de resolverlo. Unico comentario en linea admitido: un TODO de trabajo realmente pendiente y aun sin ticket, que nombre el ticket al que pertenece. No es una purga: siguen fuera de la prohibicion los ADR de docs/, los //! de modulo, los /// de contratos publicos, el bloque de comentario al inicio de un fichero y las notas de seguridad. La razon que sostiene la regla es ruido y mantenimiento; el incidente de KES-19 (un comentario CSS colocado entre </script> y el markup, que se pinto como texto en la UI) queda como nota al pie, porque era un comentario en el sitio equivocado —un fallo de entrega— y no evidencia de que los comentarios sean caros. Sin barrido: la regla es no anadir mas y quitar lo que se toque.",
       "estado": "Todo",
-      "prioridad": "P2",
+      "prioridad": "P1",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
@@ -721,6 +721,62 @@
         "Los dos editores (KES-7 SQL y KES-18 Python) comparten el nucleo de edicion: un modulo puro con las pruebas y las dos superficies lo consumen. El LSP se resuelve por lenguaje, pero los movimientos y las parejas no se duplican por editor",
         "Lo comprobable sin webview esta en el modulo puro con pruebas: movimientos, pares que se abren y se saltan, y la transformacion de texto. Lo que solo se ve en el webview queda enumerado en el informe de revision como verificacion manual pendiente",
         "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
+      ]
+    },
+    {
+      "id": "KES-38",
+      "nombre": "Harness y normas de los agentes: en ingles y sin duplicacion",
+      "descripcion": "Plan del viernes (jefe, 2026-10-06): 'Poner las normas de los agentes mejor y en ingles para usar siempre el Ingles'. Todo lo que es harness (AGENTS.md, .opencode/agents/*, opencode.json, docs tecnicas del harness) queda en ingles de forma integra — la regla ya existe en AGENTS.md pero el texto sigue mezclando idiomas y hay secciones largas y repetidas. Se busca que las normas sean mas cortas, accionables y sin reglas que se contradigan o ya no apliquen. Lo ejecuta meta, que es el unico autorizado a tocar estos ficheros: ningun otro agente los edita. Modo propose (ver .opencode/selfupdate.json): meta presenta los cambios y espera aprobacion.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "C1: AGENTS.md, .opencode/agents/* y el resto de documentacion tecnica del harness quedan integramente en ingles",
+        "C2: Cada rol tiene una sola definicion y no se duplica en ningun otro sitio (ni como skill, ni en otro fichero)",
+        "C3: Cada norma queda accionable y verificable: se elimina lo ambiguo, lo que repite otra seccion y lo que ya no aplica (comandos de toolchain obsoletos, herramientas MCP renombradas, remoto git, convenciones muertas)",
+        "C4: El texto total del harness baja respecto al actual sin perder ninguna norma vigente (se mide con git diff --stat)",
+        "C5: meta verifica contra fuentes reales (git remote, cargo/rustc, lista MCP, config) antes de proponer, y presenta el diff para aprobacion",
+        "C6: Ningun agente fuera de meta edita AGENTS.md ni .opencode/**; el ticket no toca codigo de produccion"
+      ]
+    },
+    {
+      "id": "KES-39",
+      "nombre": "Limpieza de codigo: codigo muerto, complejidad y coherencia con los criterios",
+      "descripcion": "Plan del viernes (jefe, 2026-10-06): 'Optimizar y limpiar un poco el codigo centrando en las tareas y las condiciones que pusimos'. Es una pasada de coherencia sobre el codigo ya fusionado en main: cada modulo se contrasta con los criterios de aceptacion de su ticket y con lo que realmente hace, se retira lo que nadie usa (export sin consumidor, rama inalcanzable, fichero huerfano, helper duplicado) y se simplifica lo que se pueda sin cambiar comportamiento. No es una purga: cada cambio va en su commit y con su motivo, y si algo esta mal planteado respecto a su ticket se reporta antes de tocarlo. La deuda de comentarios ya tiene ticket propio (KES-32) y no se mezcla aqui.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "C1: Existe una lista, por modulo, del contraste con los criterios de su ticket (coincide, falta, o se desvia) antes de tocar nada",
+        "C2: Se elimina el codigo muerto con evidencia de que no se usa (busqueda de consumidores, no solo la intuicion); cualquier retirada dudosa se reporta en vez de aplicarse",
+        "C3: Se retira al menos un caso real de complejidad o duplicacion innecesaria, o se justifica por que no hay ninguno en el alcance revisado",
+        "C4: El comportamiento no cambia: cargo build/test/clippy -D warnings/fmt y npm test/build/check:ts/check verdes, y en lo tocado se ejecutan ademas los tests vivos contra MySQL con el DSN de ADR-002 §4",
+        "C5: Cada limpieza va en un commit propio con el motivo; nada de un commit de purga masiva",
+        "C6: Se documenta en el informe que se descarto y por que, para que no se vuelva a plantear"
+      ]
+    },
+    {
+      "id": "KES-40",
+      "nombre": "Repo listo para subir a GitHub de forma limpia",
+      "descripcion": "Plan del viernes (jefe, 2026-10-06): 'limpiar un poco el repo para poder hacer una subida a github cercana de forma limpia'. Hoy no hay remoto configurado y el repo arrastra ficheros sueltos en la raiz, ramas locales ya fusionadas y artefactos de build; ademas nunca se ha revisado si hay algo que no deba publicarse. Antes de configurar el remoto hay que dejar el arbol limpio, el historial sin secretos y un README que permita a alguien clonar y compilar. Ojo: KES-13 (cifrado de credenciales) marca que mientras las contrasenas se guardan en claro no debe haber distribucion publica — si la subida va a ser publica, KES-13 entra antes; si es privada, se puede subir y dejar KES-13 para la distribucion.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "C1: git status limpio tras compilar y correr la suite: ningun artefacto (dist/, target/, node_modules/, temporales) versionado ni sin ignorar",
+        "C2: .gitignore cubre todo lo generado, y los ficheros personales o sueltos de la raiz (notas, borradores) se retiran o se mueven a docs/ con un nombre que se sostenga en publico",
+        "C3: Revision explicita de secretos: ni en el arbol ni en el historial hay contrasenas, tokens ni rutas personales; se dice que se comprobo y con que",
+        "C4: README minimo y usable en ingles: que es Kestrel, stack, como compilar, como correr, como lanzar la suite (incluidos los tests vivos y su receta de contenedores)",
+        "C5: Rama main limpia: las ramas locales ya fusionadas se retiran; no queda ninguna rama con contenido que no este en main",
+        "C6: Decision tomada y documentada sobre licencia (cual, o por que no hay todavia)",
+        "C7: Estado final declarado: si hay remoto, el push inicial esta hecho y se dice la URL; si no, queda dicho que falta y por que",
+        "C8: Baseline verde en main tras la limpieza"
       ]
     }
   ]
