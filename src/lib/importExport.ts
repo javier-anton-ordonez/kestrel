@@ -82,8 +82,8 @@ function rowsLabel(count: number): string {
   return `${count} ${count === 1 ? "row" : "rows"}`;
 }
 
-/** Export feedback (C4): the count, and the path rendered selectable so the
- *  user can copy where the file landed. */
+/** Export feedback: the count, and the path rendered selectable so the user
+ *  can copy where the file landed. */
 export function exportFeedback(result: ExportResult): TransferNotice {
   return {
     tone: "ok",
@@ -93,9 +93,9 @@ export function exportFeedback(result: ExportResult): TransferNotice {
 }
 
 /**
- * Import feedback (C4). On a partial import the rows that landed are reported
- * as landed — the backend commits each row on its own, so `importedRows` is
- * what a retry has to work with, never `totalRows - failedRow`.
+ * Import feedback. On a partial import the rows that landed are reported as
+ * landed — the backend commits each row on its own, so `importedRows` is what
+ * a retry has to work with, never `totalRows - failedRow`.
  */
 export function importFeedback(summary: ImportSummary): TransferNotice {
   if (summary.error === null) {
