@@ -183,7 +183,7 @@
           <CodeEditor
             language={pythonLanguage}
             label="Python script"
-            hint="Ctrl/⌘+Enter runs the script, Ctrl/⌘+S saves it."
+            hint="Ctrl/⌘+Enter runs the script, Ctrl/⌘+S saves it. Tab indents, Escape leaves the editor."
             text={open.content}
             {schema}
             {running}

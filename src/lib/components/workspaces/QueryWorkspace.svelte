@@ -146,7 +146,7 @@
         <CodeEditor
           language={sqlLanguage}
           label="SQL script"
-          hint="Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line."
+          hint="Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line. Tab indents, Escape leaves the editor."
           text={open.content}
           {schema}
           {running}

@@ -21,6 +21,7 @@
     type Completion,
     type EditorLanguage,
   } from "../editorLanguage";
+  import { applyTab } from "../editorTab";
   import type { SchemaTree } from "../types";
 
   /**
@@ -139,6 +140,21 @@
     return true;
   }
 
+  /**
+   * Tab indents and Shift+Tab outdents the selection (or inserts at the caret).
+   * The tab is written through the same `onText` channel as typing, so the
+   * highlight layer and the textarea never disagree about the text.
+   */
+  function indentAtCaret(outdent: boolean) {
+    if (input === undefined) return;
+    const edit = applyTab(text, input.selectionStart, input.selectionEnd, outdent);
+    caret = edit.start;
+    dismissedAt = -1;
+    onText(edit.text, edit.start);
+    input.focus();
+    input.setSelectionRange(edit.start, edit.end);
+  }
+
   function onKeydown(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key === "s") {
       if (onSave !== undefined) {
@@ -148,7 +164,13 @@
       return;
     }
     if (event.key === "Escape") {
-      dismissedAt = caret;
+      // A first Escape closes the popup; with nothing to close it is the way
+      // out of the editor, so Tab goes back to moving focus.
+      if (offers.length > 0) {
+        dismissedAt = caret;
+        return;
+      }
+      input?.blur();
       return;
     }
     if (offers.length > 0) {
@@ -162,10 +184,15 @@
         active = (active - 1 + offers.length) % offers.length;
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) {
         if (accepted()) event.preventDefault();
         return;
       }
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      indentAtCaret(event.shiftKey);
+      return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
