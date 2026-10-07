@@ -102,7 +102,7 @@
     if (input === undefined) return;
     caret = input.selectionStart;
     dismissedAt = -1;
-    onText(text, caret);
+    onText(input.value, caret);
   }
 
   function scrolled() {
@@ -147,7 +147,7 @@
    */
   function indentAtCaret(outdent: boolean) {
     if (input === undefined) return;
-    const edit = applyTab(text, input.selectionStart, input.selectionEnd, outdent);
+    const edit = applyTab(input.value, input.selectionStart, input.selectionEnd, outdent);
     caret = edit.start;
     dismissedAt = -1;
     onText(edit.text, edit.start);
