@@ -48,7 +48,6 @@
     { "action": "shell", "resource": "rm src/lib/qa_*", "effect": "allow" },
     { "action": "shell", "resource": "rm src/lib/*/zz_*", "effect": "allow" },
     { "action": "shell", "resource": "rm src/lib/*/qa_*", "effect": "allow" },
-    { "action": "shell", "resource": "rm .agents/skills/desarrollador/SKILL.md", "effect": "allow" },
     { "action": "shell", "resource": "mv *", "effect": "deny" },
     { "action": "shell", "resource": "mvdir *", "effect": "deny" },
     { "action": "shell", "resource": "dd *", "effect": "deny" },
