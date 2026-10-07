@@ -53,8 +53,10 @@ function mapOffset(starts: number[], deltas: number[], offset: number): number {
     if (starts[line] > offset) break;
     if (deltas[line] > 0) {
       mapped += deltas[line];
-    } else if (deltas[line] < 0 && offset >= starts[line] - deltas[line]) {
-      mapped += deltas[line];
+    } else if (deltas[line] < 0) {
+      const removed = -deltas[line];
+      if (offset >= starts[line] + removed) mapped += deltas[line];
+      else if (offset > starts[line]) mapped -= offset - starts[line];
     }
   }
   return mapped;
