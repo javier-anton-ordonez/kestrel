@@ -166,7 +166,7 @@ mysql • localhost
 
 ```text
 sqlite3
-sqlite • /home/javier/Documentos/...
+sqlite • /home/you/Documents/...
 ```
 
 ```text
