@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   CODE_PAIRS,
   COLOR_PAIRS,
+  FILL_PAIRS,
   contrastFailures,
   declaredTokens,
   tokenColours,
@@ -42,6 +43,10 @@ test("every syntax colour clears WCAG AA on the editor background", () => {
   assert.deepEqual(contrastFailures(tokenColours(APP_CSS), CODE_PAIRS), []);
 });
 
+test("every action fill clears WCAG AA under its label", () => {
+  assert.deepEqual(contrastFailures(tokenColours(APP_CSS), FILL_PAIRS), []);
+});
+
 test("no declaration reads a token the palette does not declare", () => {
   assert.deepEqual(undeclaredTokens(STYLESHEETS, declaredTokens(APP_CSS)), []);
 });
@@ -49,6 +54,6 @@ test("no declaration reads a token the palette does not declare", () => {
 test("form controls take their colour from the palette, not the webview default", () => {
   assert.match(
     APP_CSS,
-    /textarea,\s*select,\s*button\s*\{[^}]*color:\s*var\(--text-primary\)/,
+    /input[^}]*?textarea,[^}]*?select,[^}]*?button\s*\{[^}]*color:\s*var\(--text-primary\)/,
   );
 });

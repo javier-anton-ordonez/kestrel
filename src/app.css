@@ -28,14 +28,18 @@
   --text-muted: #8f929a;
   --text-disabled: #4e5158;
 
-  /* Action colors (spec §4 / §21) — solid blue, NO gradients */
+  /* Action colors (spec §4 / §21) — solid blue, NO gradients. The fills are
+     shaded so the label below clears WCAG AA on each state. */
   --accent: #2868f6;
-  --accent-hover: #3978ff;
+  --accent-hover: #2b64e2;
   --accent-pressed: #1e55d1;
   --green: #25c98a;
   --success: #19b86b;
-  --error: #e34b52;
+  --error: #c93e45;
+  --error-hover: #b8332f;
+  --error-active: #a52b2c;
   --warning: #d9a441;
+  --on-fill: #ffffff;
 
   /* The action fills above are chosen to sit behind white and on their own
      borders; as type on a dark surface several of them fall below WCAG AA. Text
@@ -431,7 +435,7 @@ button {
 .btn-primary {
   background: var(--accent);
   border: 1px solid var(--accent);
-  color: #ffffff;
+  color: var(--on-fill);
   height: 34px;
   padding: 0 14px;
 }
@@ -460,15 +464,15 @@ button {
 .btn-danger {
   background: var(--error);
   border: 1px solid var(--error);
-  color: #ffffff;
+  color: var(--on-fill);
 }
 .btn-danger:hover {
-  background: #d84148;
-  border-color: #d84148;
+  background: var(--error-hover);
+  border-color: var(--error-hover);
 }
 .btn-danger:active {
-  background: #c23a41;
-  border-color: #c23a41;
+  background: var(--error-active);
+  border-color: var(--error-active);
 }
 
 /* Text button (small inline actions: Cancel etc.) */

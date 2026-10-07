@@ -178,10 +178,10 @@
   /* close gets primary red hover (DBPro window-chrome convention) */
   .wc-btn--close:hover {
     background: var(--error);
-    color: #ffffff;
+    color: var(--on-fill);
   }
   .wc-btn--close:active {
-    background: #c23a41;
-    color: #ffffff;
+    background: var(--error-active);
+    color: var(--on-fill);
   }
 </style>

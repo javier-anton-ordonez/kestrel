@@ -82,6 +82,23 @@ export const CODE_PAIRS: ContrastPair[] = (
   min: NORMAL_TEXT,
 }));
 
+/** The solid action fills a label sits on, each with its hover and pressed shade. */
+const FILLS = [
+  "--accent",
+  "--accent-hover",
+  "--accent-pressed",
+  "--error",
+  "--error-hover",
+  "--error-active",
+] as const;
+
+export const FILL_PAIRS: ContrastPair[] = FILLS.map((background) => ({
+  role: `--on-fill on ${background}`,
+  foreground: "--on-fill",
+  background,
+  min: NORMAL_TEXT,
+}));
+
 /** The colours a stylesheet declares, keyed by token name. */
 export function tokenColours(css: string): Map<string, Rgb> {
   const colours = new Map<string, Rgb>();
