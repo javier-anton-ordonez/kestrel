@@ -41,7 +41,7 @@
   }
 
   .notice--error {
-    color: var(--error);
+    color: var(--error-text);
     background: rgba(227, 75, 82, 0.08);
     border-color: rgba(227, 75, 82, 0.28);
   }

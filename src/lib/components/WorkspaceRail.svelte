@@ -85,7 +85,7 @@
 
   .rail-btn--active {
     background: var(--surface-selected);
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   /* Solid accent bar, the only active marker: no gradient, no glow. */

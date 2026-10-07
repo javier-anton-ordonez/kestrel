@@ -25,7 +25,7 @@
   /* Text (spec §3 / §21) */
   --text-primary: #e8e9ec;
   --text-secondary: #a4a7ae;
-  --text-muted: #73767f;
+  --text-muted: #8f929a;
   --text-disabled: #4e5158;
 
   /* Action colors (spec §4 / §21) — solid blue, NO gradients */
@@ -37,12 +37,19 @@
   --error: #e34b52;
   --warning: #d9a441;
 
+  /* The action fills above are chosen to sit behind white and on their own
+     borders; as type on a dark surface several of them fall below WCAG AA. Text
+     that reads an action colour takes it from these instead, so the palette
+     stays coherent without repainting the fills. */
+  --accent-text: #6ea8ff;
+  --error-text: #f07178;
+
   /* Code tokens (KES-7). The editor is the only consumer; they live here with
      the rest of the palette so no component carries its own colours. */
   --code-keyword: #c792ea;
   --code-string: #25c98a;
   --code-number: #d9a441;
-  --code-comment: #73767f;
+  --code-comment: #8f929a;
   --code-punctuation: #a4a7ae;
   --code-identifier: #e8e9ec;
   --code-function: #82aaff;
@@ -54,9 +61,11 @@
   --radius-lg: 12px;
 
   /* Typography (spec §9 / §21). This block is the only place that decides a
-     text size or weight: 12px / 500 are the floors for functional text (cells,
-     tree, column headers, labels, tooltips), 16px / 600 the title role. */
-  --font-size-body: 12px;
+     text size or weight: 13px / 500 are the floors for functional text (cells,
+     tree, column headers, labels, tooltips), 11px for incidental metadata and
+     16px / 600 the title role. */
+  --font-size-body: 13px;
+  --font-size-small: 11px;
   --font-size-title: 16px;
   --font-weight-regular: 500;
   --font-weight-strong: 600;
@@ -116,6 +125,23 @@ textarea,
 select {
   font-family: inherit;
   font-weight: inherit;
+}
+
+/* The webview's UA stylesheet gives an unstyled control a 0-px font, black
+   text and a light system surface: that is the black-on-black editor text, the
+   invisible name field and the off-brand buttons all at once. Every control
+   therefore declares its colour, surface and size from the tokens here. A class
+   a component adds is more specific and still wins, which is the escape hatch
+   the styled controls rely on. Checkboxes and radios keep the native rendering:
+   they carry no text and their own `accent-color`. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+textarea,
+select,
+button {
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
 }
 
 :focus-visible {
@@ -692,7 +718,7 @@ button {
   color: var(--success);
 }
 .test-status--err {
-  color: var(--error);
+  color: var(--error-text);
 }
 .test-status--idle {
   color: var(--text-muted);

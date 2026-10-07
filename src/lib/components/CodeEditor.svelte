@@ -369,7 +369,7 @@
 
   .code-editor__offer {
     display: flex;
-    gap: var(--space-2, 8px);
+    gap: 8px;
     align-items: baseline;
     width: 100%;
     padding: 4px 10px;

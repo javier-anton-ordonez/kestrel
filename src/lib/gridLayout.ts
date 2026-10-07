@@ -14,7 +14,7 @@
  * estimate has to survive.
  */
 const MONO_ADVANCE_EM = 0.61;
-const BODY_SIZE_PX = 12;
+const BODY_SIZE_PX = 13;
 
 /** Padding (8px a side) plus the 1px right border of a `.row-number` cell. */
 const ROW_NUMBER_CHROME_PX = 17;

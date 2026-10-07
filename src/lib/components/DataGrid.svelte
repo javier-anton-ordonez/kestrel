@@ -1514,7 +1514,7 @@
   }
 
   .table-badge.view-badge {
-    color: var(--accent);
+    color: var(--accent-text);
     background: rgba(40, 104, 246, 0.1);
     border-color: rgba(40, 104, 246, 0.28);
   }
@@ -1557,7 +1557,7 @@
   }
 
   .sort-summary--active {
-    color: var(--accent);
+    color: var(--accent-text);
     border-color: rgba(40, 104, 246, 0.32);
   }
 
@@ -1625,7 +1625,7 @@
   .grid-hint {
     margin: 0;
     padding: 5px 12px;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     background: var(--bg-sidebar);
     border-bottom: 1px solid var(--divider);
     font-size: var(--font-size-body);
@@ -1773,7 +1773,7 @@
 
   .virtual-note {
     margin-left: auto;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
     white-space: nowrap;
@@ -1787,7 +1787,7 @@
     gap: 12px;
     margin: 8px 12px 0;
     padding: 7px 9px;
-    color: var(--error);
+    color: var(--error-text);
     background: rgba(227, 75, 82, 0.08);
     border: 1px solid rgba(227, 75, 82, 0.28);
     border-radius: var(--radius-md);
@@ -1848,7 +1848,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     background: #18191d;
     border-right-color: var(--border-strong);
     font-family: var(--font-code);
@@ -1899,13 +1899,13 @@
   }
 
   .header-cell--active button {
-    color: var(--accent);
+    color: var(--accent-text);
     background: rgba(40, 104, 246, 0.08);
   }
 
   .type-glyph {
     flex-shrink: 0;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
     font-weight: var(--font-weight-regular);
@@ -1932,13 +1932,13 @@
   .sort-glyph {
     margin-left: auto;
     flex-shrink: 0;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
   }
 
   .header-cell--active .sort-glyph {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .grid-body {
@@ -2002,7 +2002,7 @@
     min-width: 0;
     padding: 0 8px;
     overflow: hidden;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     background: inherit;
     border-right: 1px solid var(--border-strong);
     font-family: var(--font-code);
@@ -2033,7 +2033,7 @@
   /* A non-finite real is real data, so it is shown — just not as a normal
      number, to keep it distinct from both NULL and a finite value. */
   .data-cell--nonfinite {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .data-cell--editable {
@@ -2059,7 +2059,7 @@
     min-width: 0;
     padding: 0 8px;
     color: var(--text-primary);
-    background: var(--bg-input);
+    background: var(--bg);
     border: 1px solid var(--accent);
     border-radius: 0;
     outline: none;

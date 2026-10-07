@@ -315,14 +315,14 @@
       }}
     >
       <input
-        class="draft-input"
+        class="field-input draft-input"
         type="text"
         bind:this={draftInput}
         bind:value={draft.name}
         placeholder={draft.kind === "query" ? `name.${defaultExtension}` : "folder name"}
         aria-label={draft.mode === "create" ? "New name" : "New name for the rename"}
       />
-      <button class="btn" type="submit" disabled={draftError !== null || busy}>
+      <button class="btn btn-primary" type="submit" disabled={draftError !== null || busy}>
         {draft.mode === "create" ? "Create" : "Rename"}
       </button>
       <button class="btn btn-ghost" type="button" onclick={cancelDraft}>Cancel</button>
@@ -386,7 +386,7 @@
         Delete
       </button>
       <select
-        class="move-select"
+        class="field-input move-select"
         aria-label="Move into folder"
         bind:value={moveTo}
         onchange={() => void performMove()}
@@ -532,7 +532,7 @@
   }
 
   .tree-error {
-    color: var(--danger, #d14343);
+    color: var(--error-text);
   }
 
   .draft {
@@ -546,13 +546,14 @@
 
   .draft-input {
     flex: 1;
+    width: auto;
     min-width: 80px;
   }
 
   .draft-error {
     flex-basis: 100%;
     margin: 0;
-    color: var(--danger, #d14343);
+    color: var(--error-text);
     font-size: var(--font-size-small);
   }
 
@@ -565,7 +566,8 @@
   }
 
   .move-select {
-    min-width: 0;
     flex: 1;
+    width: auto;
+    min-width: 0;
   }
 </style>

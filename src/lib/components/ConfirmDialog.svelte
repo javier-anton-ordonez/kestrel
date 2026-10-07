@@ -70,7 +70,7 @@
   .confirm-error {
     margin: 0 0 16px;
     font-size: var(--font-size-body);
-    color: var(--error);
+    color: var(--error-text);
   }
   .confirm-footer {
     display: flex;

@@ -132,7 +132,12 @@
       {#if open !== null}
         <span class="editor-name">{open.path}</span>
         {#if dirty}<span class="editor-dirty" title="Unsaved changes">Unsaved</span>{/if}
-        <button class="btn" type="button" disabled={!dirty || saving} onclick={() => void save()}>
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={!dirty || saving}
+          onclick={() => void save()}
+        >
           {saving ? "Saving…" : "Save"}
         </button>
       {/if}
@@ -146,7 +151,7 @@
         {running ? "Running…" : "Run"}
       </button>
       <button
-        class="btn"
+        class="btn btn-danger"
         type="button"
         disabled={!running}
         title="Stop the running script"
@@ -256,7 +261,7 @@
   }
 
   .editor-error {
-    color: var(--error);
+    color: var(--error-text);
     font-family: var(--font-code);
   }
 

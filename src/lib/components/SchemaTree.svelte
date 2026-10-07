@@ -344,7 +344,7 @@
 
   .panel-note--error {
     flex-direction: column;
-    color: var(--error);
+    color: var(--error-text);
   }
 
   .note-icon {
@@ -425,7 +425,7 @@
   .object-count {
     margin-left: auto;
     flex-shrink: 0;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
   }
@@ -461,7 +461,7 @@
   }
 
   .column-order--on {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .column-key {
@@ -476,7 +476,7 @@
   }
 
   .column-key--foreign {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .column-glyph {
@@ -494,7 +494,7 @@
   .column-type {
     min-width: 0;
     margin-left: auto;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
     overflow: hidden;
@@ -504,13 +504,13 @@
 
   .column-glyph-mark {
     flex-shrink: 0;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-family: var(--font-code);
     font-size: var(--font-size-body);
   }
 
   .column-order--on .column-glyph-mark {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .column-filter {
@@ -540,6 +540,6 @@
   }
 
   .column-filter--on {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 </style>

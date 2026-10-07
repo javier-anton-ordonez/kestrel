@@ -341,7 +341,7 @@
   .form-error {
     margin: 0;
     font-size: var(--font-size-body);
-    color: var(--error);
+    color: var(--error-text);
   }
 
   .test-area {
