@@ -15,7 +15,7 @@ This file is the living checklist. Re-read it before configuring the remote.
 ## 2. History and personal paths
 
 The working tree is clean, but a few **historical commits** still contain the
-absolute path `/home/javier/...`:
+developer's absolute home path (`/home/<user>/...`):
 
 - `e163275` — canonical spec (`Descripción general.md`), a mocked UI path.
 - `a0b9e97` — old `ConnectionForm.svelte` placeholder.
