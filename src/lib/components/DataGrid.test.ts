@@ -1,0 +1,269 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadComponent, mountComponent, setInvoke } from "../testing/componentHarness.ts";
+import type { MountedComponent } from "../testing/componentHarness.ts";
+import type { ConnectionEntry, SchemaObject, TableCell, TablePage } from "../types.ts";
+
+const connection: ConnectionEntry = {
+  id: "conn-1",
+  name: "local",
+  engine: "sqlite",
+  host: "",
+  port: null,
+  username: null,
+  password: null,
+  database: null,
+  path: "/tmp/kestrel-test.db",
+};
+
+function tableOf(columns: SchemaObject["columns"]): SchemaObject {
+  return {
+    name: "people",
+    kind: "table",
+    columns,
+    primaryKey: ["id"],
+    foreignKeys: [],
+    indexes: [],
+  };
+}
+
+const TABLE = tableOf([
+  { name: "id", dataType: "INTEGER", nullable: false },
+  { name: "name", dataType: "TEXT", nullable: true },
+]);
+
+const cell = (value: string): TableCell => ({ type: "text", value });
+
+const page = (): TablePage => ({
+  columns: ["id", "name"],
+  rows: [
+    [{ type: "integer", value: "1" }, cell("Ada")],
+    [{ type: "integer", value: "2" }, cell("Grace")],
+  ],
+  totalRows: 2,
+  offset: 0,
+  limit: 500,
+});
+
+type GridProps = { connection: ConnectionEntry; table: SchemaObject };
+type Grid = MountedComponent<GridProps>;
+
+type Invoke = (command: string, args: Record<string, unknown>) => unknown;
+
+let mock: Invoke = () => null;
+setInvoke((command, args) => mock(command, args));
+
+const Grid = await loadComponent<GridProps>(new URL("./DataGrid.svelte", import.meta.url).href);
+
+async function renderGrid(config: Invoke = () => null): Promise<Grid> {
+  mock = (command, args) => {
+    if (command === "get_table_page") return Promise.resolve(page());
+    return config(command, args);
+  };
+  const grid = mountComponent<GridProps>(Grid, {
+    connection,
+    table: structuredClone(TABLE),
+  });
+  await settle(grid);
+  return grid;
+}
+
+async function settle(grid: { flush(): void }): Promise<void> {
+  for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  grid.flush();
+  await Promise.resolve();
+  grid.flush();
+}
+
+interface DomWindow extends Window {
+  Event: typeof Event;
+  KeyboardEvent: typeof KeyboardEvent;
+  MouseEvent: typeof MouseEvent;
+}
+
+function windowOf(target: HTMLElement): DomWindow {
+  return target.ownerDocument.defaultView as unknown as DomWindow;
+}
+
+function fire(target: EventTarget, type: string, init?: Record<string, unknown>): void {
+  const window = windowOf(target as unknown as HTMLElement);
+  target.dispatchEvent(new window.Event(type, { bubbles: true, ...init }));
+}
+
+function fireKey(target: EventTarget, key: string, init?: Record<string, unknown>): void {
+  const window = windowOf(target as unknown as HTMLElement);
+  target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+}
+
+function rowChecks(target: HTMLElement): HTMLInputElement[] {
+  return [...target.querySelectorAll<HTMLInputElement>(".grid-body .grid-row .row-check")].filter(
+    (box) => box.closest(".grid-row--new, .grid-row--draft") === null,
+  );
+}
+
+function tickRow(target: HTMLElement): void {
+  const box = rowChecks(target)[0];
+  assert.ok(box, "the first loaded row has a checkbox");
+  box.checked = true;
+  fire(box, "change");
+}
+
+function button(target: HTMLElement, label: string): HTMLButtonElement {
+  const found = [...target.querySelectorAll("button")].find((candidate) =>
+    candidate.textContent?.includes(label),
+  );
+  assert.ok(found, `a "${label}" button is rendered`);
+  return found;
+}
+
+function dialog(target: HTMLElement): Element | null {
+  return target.querySelector(".dialog");
+}
+
+async function openDeleteDialog(grid: Grid): Promise<void> {
+  tickRow(grid.target);
+  await settle(grid);
+  button(grid.target, "Delete").click();
+  await settle(grid);
+}
+
+function cellAt(target: HTMLElement, row: number, column: number): HTMLElement {
+  const element = target.querySelector<HTMLElement>(`[data-cell="${row}:${column}"]`);
+  assert.ok(element, `cell ${row}:${column} is mounted`);
+  return element;
+}
+
+test("a served page after a refused delete ends the dialog instead of resurrecting it", async () => {
+  const grid = await renderGrid(() => Promise.reject(new Error("FOREIGN KEY constraint failed")));
+  await openDeleteDialog(grid);
+  assert.ok(dialog(grid.target), "the confirmation opens for the ticked row");
+
+  const confirm = grid.target.querySelector<HTMLButtonElement>(".dialog .btn-danger");
+  assert.ok(confirm, "the dialog offers its own confirm");
+  confirm.click();
+  await settle(grid);
+  assert.match(grid.text(), /FOREIGN KEY constraint failed/);
+  assert.ok(dialog(grid.target), "the refusal renders inside the dialog");
+
+  button(grid.target, "Refresh").click();
+  await settle(grid);
+  assert.equal(dialog(grid.target), null, "a served page ends the dialog");
+
+  tickRow(grid.target);
+  await settle(grid);
+  assert.equal(dialog(grid.target), null, "a fresh selection does not revive the closed refusal");
+  grid.unmount();
+});
+
+test("a refused delete leaves the grid writable instead of stuck busy", async () => {
+  const grid = await renderGrid(() => Promise.reject(new Error("permission denied")));
+  await openDeleteDialog(grid);
+  const confirm = grid.target.querySelector<HTMLButtonElement>(".dialog .btn-danger");
+  assert.ok(confirm, "the dialog offers its own confirm");
+  confirm.click();
+  await settle(grid);
+
+  assert.equal(
+    button(grid.target, "Insert row").disabled,
+    false,
+    "the write controls are usable after a refusal",
+  );
+  assert.equal(rowChecks(grid.target)[0]?.disabled, false, "the row checkboxes are usable too");
+  grid.unmount();
+});
+
+test("a delete in flight cannot be dismissed out from under its own error", async () => {
+  let release: (rows: number) => void = () => {};
+  const grid = await renderGrid(
+    (command) =>
+      new Promise<number>((resolve) => {
+        if (command === "delete_rows") release = resolve;
+      }),
+  );
+  await openDeleteDialog(grid);
+  const confirm = grid.target.querySelector<HTMLButtonElement>(".dialog .btn-danger");
+  assert.ok(confirm, "the dialog offers its own confirm");
+  confirm.click();
+  await settle(grid);
+  assert.ok(dialog(grid.target), "the dialog stays while the delete runs");
+  assert.match(grid.target.textContent ?? "", /Deleting/);
+
+  const window = windowOf(grid.target);
+  window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle(grid);
+  assert.ok(dialog(grid.target), "Escape cannot close a dialog with a delete in flight");
+
+  const close = grid.target.querySelector<HTMLButtonElement>(".dialog .icon-btn-sm");
+  assert.ok(close, "the dialog has its own close control");
+  close.click();
+  await settle(grid);
+  assert.ok(dialog(grid.target), "its close control cannot close a delete in flight either");
+
+  release(1);
+  await settle(grid);
+  grid.unmount();
+});
+
+test("Insert row does not discard the row already being filled in", async () => {
+  const grid = await renderGrid();
+  button(grid.target, "Insert row").click();
+  await settle(grid);
+  const editor = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(editor, "a new row opens an editor");
+  editor.value = "typed by the user";
+  fire(editor, "input");
+  await settle(grid);
+  assert.equal(editor.value, "typed by the user");
+
+  button(grid.target, "Insert row").click();
+  await settle(grid);
+  const stillOpen = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(stillOpen, "the pending row's editor is still open");
+  assert.equal(stillOpen.value, "typed by the user", "what was typed survives the second click");
+  assert.ok(grid.target.querySelector(".grid-row--new"), "the pending row is not restarted");
+  grid.unmount();
+});
+
+test("a rejected write keeps the cell editor open with what was typed", async () => {
+  const grid = await renderGrid(() => Promise.reject(new Error("trigger exploded")));
+  const cell = cellAt(grid.target, 0, 1);
+  fire(cell, "dblclick");
+  await settle(grid);
+  const editor = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(editor, "a cell editor opens on the stored row");
+  editor.value = "typed by the user";
+  fire(editor, "input");
+  await settle(grid);
+  fireKey(editor, "Enter");
+  await settle(grid);
+
+  const reopened = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(reopened, "the editor survives the engine's refusal");
+  assert.equal(reopened.value, "typed by the user", "the typing is still what the user wanted");
+  assert.match(grid.target.textContent ?? "", /trigger exploded/);
+  grid.unmount();
+});
+
+test("a write that cannot be built keeps the editor and says nothing was saved", async () => {
+  const grid = await renderGrid();
+  const cell = cellAt(grid.target, 0, 1);
+  fire(cell, "dblclick");
+  await settle(grid);
+  const editor = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(editor, "a cell editor opens on the stored row");
+  editor.value = "typed by the user";
+  fire(editor, "input");
+  await settle(grid);
+
+  grid.props.table = tableOf([{ name: "id", dataType: "INTEGER", nullable: false }]);
+  grid.flush();
+  fireKey(editor, "Enter");
+  await settle(grid);
+
+  assert.ok(
+    grid.target.querySelector<HTMLInputElement>(".cell-editor"),
+    "the editor is not closed when its write cannot be built",
+  );
+  assert.match(grid.target.textContent ?? "", /Nothing was saved/);
+  grid.unmount();
+});
