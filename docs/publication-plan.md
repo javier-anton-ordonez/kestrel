@@ -19,15 +19,15 @@ developer's absolute home path (`/home/<user>/...`):
 
 - `e163275` — canonical spec (`Descripción general.md`), a mocked path
   (`sqlite • /home/javier/Documentos/...`).
-- `a0b9e97` — mock connection list in `src/App.svelte`
-  (`host: "/home/javier/..."`).
-- `897a265` — KES-14 home-screen rework; the same mock stayed in
-  `src/App.svelte`.
+- `897a265` — KES-14 home-screen rework; added the mock connection list in
+  `src/App.svelte` (`host: "/home/javier/..."`).
+- `a0b9e97` — KES-3; removed that mock, replaced by real data via invoke
+  (the path survives only in the deleted line).
 - `9555a84` — `docs/session-2026-09-24.md`, a shared `CARGO_TARGET_DIR`.
 
 Those are the only four commits that introduced the path. Because the spec lived
 in every tree from `e163275` on, the path is present as content in each of the
-269 snapshots up to `0601f44`; the `filter-repo` pass below rewrites them all at
+270 snapshots up to `0601f44`; the `filter-repo` pass below rewrites them all at
 once. `db17fd9`, the first draft of this very plan, also carried the literal
 path as text and `2c32043` fixed it, so the rewrite should use a
 `--replace-text` pass to catch that class too.
