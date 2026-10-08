@@ -783,11 +783,11 @@
       "id": "KES-41",
       "nombre": "Legibilidad y contraste de toda la UI, y regresion del editor de codigo",
       "descripcion": "Peticion del jefe 2026-10-06: los editores de codigo muestran la letra negra sobre negro y no se ve lo que se escribe; al crear un documento nuevo el campo de texto es tan pequeno que no se ve el texto; los botones de guardar no pegan con la estetica general; y en general 'todas las letras del proyecto apenas se ven'. Es una regresion de legibilidad y coherencia visual: se revisa el contraste de la paleta de tokens y de cada superficie de texto, la escala tipografica (--font-size-body es 12px) y la coherencia de los controles de guardado. Punto de partida del diagnostico: CodeEditor pinta un textarea con color transparente y superpone un overlay con color var(--code-identifier); cuando una declaracion color usa una var() que no resuelve, la propiedad queda invalida y hereda el negro por defecto del webview, que es exactamente el sintoma reportado. Ningun elemento de texto debe depender del color por defecto del motor.",
-      "estado": "Doing",
+      "estado": "Done",
       "prioridad": "P1",
       "fecha_inicio": "2026-10-07",
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_fin": "2026-10-08",
+      "commit": "eff7b6d",
       "criterios_aceptacion": [
         "C1: Ningun elemento de texto (textarea, input, select, button y texto normal) depende del color por defecto del webview: cada uno declara su color desde la paleta de tokens, y hay una comprobacion que lo evidencia.",
         "C2: El editor de codigo muestra el texto legible en el tema oscuro: overlay y capa de entrada con el mismo metrico y con color que resuelve, sin negro sobre negro. Se verifica el valor computado de color y fondo del editor.",
@@ -796,18 +796,19 @@
         "C5: La escala tipografica se revisa: --font-size-body (hoy 12px) y el resto de la escala suben a valores legibles. Existe un test puro que calcula el ratio de contraste de la paleta de tokens contra su fondo y falla si algun texto normal baja de 4.5:1 o algun texto grande de 3:1 (WCAG AA).",
         "C6: Comprobacion de contraste aplicada tambien a los colores del resaltado de sintaxis (--code-*) contra el fondo del editor.",
         "C7: Baseline completo verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm test, npm run build, npm run check:ts, npm run check.",
-        "C8: Lo que no se pueda verificar sin display (aspecto real en la webview) se lista explicitamente como verificacion manual pendiente, en lugar de darse por hecho."
+        "C8: Lo que no se pueda verificar sin display (aspecto real en la webview) se lista explicitamente como verificacion manual pendiente, en lugar de darse por hecho.",
+        "C8 registrado: VERIFICACION MANUAL PENDIENTE (2026-10-08, sin display en sesion): (a) valor computado real de color/fondo/font-size del editor y de los inputs en WebKitGTK; (b) aspecto del campo de nombre y del foco; (c) botones Save/Create/Rename/Delete con la estetica general; (d) rampa hover->pressed (base->hover 1.34:1, hover->pressed 1.27:1) y direccion del hover (ahora oscurece); (e) alineacion metrica overlay<->textarea y scroll sincronizado; (f) Tab/Shift+Tab y Escape con teclado real en la webview: navegacion por foco fuera del editor, salida con Escape (con y sin popup), caret tras Tab a mitad de linea; (g) popup de completado abrir/cerrar/Escape; (h) legibilidad del placeholder en campos reales; (i) aspecto del .pill-active en la barra de filtros. Todo lo comprobable sin display esta verificado y verde."
       ]
     },
     {
       "id": "KES-42",
       "nombre": "Tab inserta tabulacion en los editores de codigo",
       "descripcion": "Peticion del jefe 2026-10-06: 'muy importante para programar poder hacer uso del tab'. Se extrae de KES-37 (que mantiene el resto: movimientos vim y LSP) porque es la parte de valor inmediato y de tamano pequeno. Tab debe insertar tabulacion en la posicion del cursor dentro de CodeEditor en vez de mover el foco, y Shift+Tab debe desindentar. Debe quedar claro y documentado como se sale del editor con el teclado, porque capturar Tab quita la navegacion por foco mientras se esta dentro.",
-      "estado": "Doing",
+      "estado": "Done",
       "prioridad": "P1",
       "fecha_inicio": "2026-10-07",
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_fin": "2026-10-08",
+      "commit": "eff7b6d",
       "criterios_aceptacion": [
         "C1: Dentro del editor de codigo, Tab inserta una tabulacion en la posicion del cursor (en una seleccion multiple, indenta las lineas seleccionadas) en lugar de mover el foco.",
         "C2: Shift+Tab desindenta: quita una tabulacion (o su equivalente en espacios) de la linea del cursor o de la seleccion.",
@@ -815,8 +816,9 @@
         "C4: Se documenta en la interfaz o en docs/ como se sale del editor con el teclado (Escape o el atajo que se elija), para que capturar Tab no deje al usuario atrapado.",
         "C5: El calculo de insercion/desindentacion es una funcion pura con tests (casos: cursor en medio de una linea, seleccion de varias lineas, primera/ultima linea, linea vacia, tabulacion ya presente).",
         "C6: Baseline completo verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm test, npm run build, npm run check:ts, npm run check.",
-        "C7: Lo que dependa de la webview real se lista como verificacion manual pendiente."
-
+        "C7: Lo que dependa de la webview real se lista como verificacion manual pendiente.",
+        "C7 registrado: VERIFICACION MANUAL PENDIENTE (2026-10-08, sin display en sesion): (a) valor computado real de color/fondo/font-size del editor y de los inputs en WebKitGTK; (b) aspecto del campo de nombre y del foco; (c) botones Save/Create/Rename/Delete con la estetica general; (d) rampa hover->pressed (base->hover 1.34:1, hover->pressed 1.27:1) y direccion del hover (ahora oscurece); (e) alineacion metrica overlay<->textarea y scroll sincronizado; (f) Tab/Shift+Tab y Escape con teclado real en la webview: navegacion por foco fuera del editor, salida con Escape (con y sin popup), caret tras Tab a mitad de linea; (g) popup de completado abrir/cerrar/Escape; (h) legibilidad del placeholder en campos reales; (i) aspecto del .pill-active en la barra de filtros. Todo lo comprobable sin display esta verificado y verde.",
+        "C8 (deuda de cobertura, hallazgo reviewer H11): el fix de sincronizacion tecleo->overlay (BUG 1 de tester) y el fix del caret tras Tab (P1, flushSync+setSelectionRange post-flush) no tienen test automatizado en esta rama porque salio antes de que el arnes de componentes entrara en main. Portar ambos casos al arnes cuando se trabaje sobre un main que ya lo tenga."
       ]
     }
   ]
