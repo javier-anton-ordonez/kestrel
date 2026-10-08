@@ -14,6 +14,7 @@
   it), so what one layer draws and the other offers cannot drift apart.
 -->
 <script lang="ts">
+  import { flushSync } from "svelte";
   import {
     lineColumnAt,
     replaceRange,
@@ -112,14 +113,17 @@
   }
 
   /**
-   * The DOM selection has to be told where the caret is, because the text just
-   * changed underneath it and the browser's guess is not the caret the user is
-   * typing at.
+   * Puts the DOM selection back after a programmatic edit. The `value` setter
+   * of a textarea moves the caret to the end of the control whenever the value
+   * it assigns differs from the current one, so the selection has to be
+   * restored — and only once the flush has applied the new text, or
+   * `setSelectionRange` runs over the old value.
    */
-  function focusCaret(offset: number) {
+  function restoreCaret(start: number, end: number) {
     if (input === undefined) return;
+    flushSync();
     input.focus();
-    input.setSelectionRange(offset, offset);
+    input.setSelectionRange(start, end);
   }
 
   /** Replace the word under the caret with the chosen completion. */
@@ -130,7 +134,7 @@
     onText(replaceRange(text, found.start, caret, item.label), at);
     caret = at;
     dismissedAt = -1;
-    focusCaret(at);
+    restoreCaret(at, at);
   }
 
   function accepted() {
@@ -151,8 +155,7 @@
     caret = edit.start;
     dismissedAt = -1;
     onText(edit.text, edit.start);
-    input.focus();
-    input.setSelectionRange(edit.start, edit.end);
+    restoreCaret(edit.start, edit.end);
   }
 
   function onKeydown(event: KeyboardEvent) {
