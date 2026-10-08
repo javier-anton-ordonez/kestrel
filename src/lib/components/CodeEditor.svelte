@@ -14,6 +14,7 @@
   it), so what one layer draws and the other offers cannot drift apart.
 -->
 <script lang="ts">
+  import { flushSync } from "svelte";
   import {
     lineColumnAt,
     replaceRange,
@@ -21,6 +22,7 @@
     type Completion,
     type EditorLanguage,
   } from "../editorLanguage";
+  import { applyTab } from "../editorTab";
   import type { SchemaTree } from "../types";
 
   /**
@@ -101,7 +103,7 @@
     if (input === undefined) return;
     caret = input.selectionStart;
     dismissedAt = -1;
-    onText(text, caret);
+    onText(input.value, caret);
   }
 
   function scrolled() {
@@ -111,14 +113,17 @@
   }
 
   /**
-   * The DOM selection has to be told where the caret is, because the text just
-   * changed underneath it and the browser's guess is not the caret the user is
-   * typing at.
+   * Puts the DOM selection back after a programmatic edit. The `value` setter
+   * of a textarea moves the caret to the end of the control whenever the value
+   * it assigns differs from the current one, so the selection has to be
+   * restored — and only once the flush has applied the new text, or
+   * `setSelectionRange` runs over the old value.
    */
-  function focusCaret(offset: number) {
+  function restoreCaret(start: number, end: number) {
     if (input === undefined) return;
+    flushSync();
     input.focus();
-    input.setSelectionRange(offset, offset);
+    input.setSelectionRange(start, end);
   }
 
   /** Replace the word under the caret with the chosen completion. */
@@ -129,7 +134,7 @@
     onText(replaceRange(text, found.start, caret, item.label), at);
     caret = at;
     dismissedAt = -1;
-    focusCaret(at);
+    restoreCaret(at, at);
   }
 
   function accepted() {
@@ -137,6 +142,20 @@
     if (item === undefined) return false;
     accept(item);
     return true;
+  }
+
+  /**
+   * Tab indents and Shift+Tab outdents the selection (or inserts at the caret).
+   * The tab is written through the same `onText` channel as typing, so the
+   * highlight layer and the textarea never disagree about the text.
+   */
+  function indentAtCaret(outdent: boolean) {
+    if (input === undefined) return;
+    const edit = applyTab(input.value, input.selectionStart, input.selectionEnd, outdent);
+    caret = edit.start;
+    dismissedAt = -1;
+    onText(edit.text, edit.start);
+    restoreCaret(edit.start, edit.end);
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -148,7 +167,13 @@
       return;
     }
     if (event.key === "Escape") {
-      dismissedAt = caret;
+      // A first Escape closes the popup; with nothing to close it is the way
+      // out of the editor, so Tab goes back to moving focus.
+      if (offers.length > 0) {
+        dismissedAt = caret;
+        return;
+      }
+      input?.blur();
       return;
     }
     if (offers.length > 0) {
@@ -162,10 +187,15 @@
         active = (active - 1 + offers.length) % offers.length;
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) {
         if (accepted()) event.preventDefault();
         return;
       }
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      indentAtCaret(event.shiftKey);
+      return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
@@ -369,7 +399,7 @@
 
   .code-editor__offer {
     display: flex;
-    gap: var(--space-2, 8px);
+    gap: 8px;
     align-items: baseline;
     width: 100%;
     padding: 4px 10px;

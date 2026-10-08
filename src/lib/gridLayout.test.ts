@@ -25,8 +25,8 @@ import { rowNumberColumnWidth } from "./gridLayout.ts";
 const LOCALE = "es-ES";
 const format = (value: number) => new Intl.NumberFormat(LOCALE).format(value);
 
-/** Widest glyph advance in the `--font-code` stack at a 12px body size. */
-const GLYPH_PX = 7.32;
+/** Widest glyph advance in the `--font-code` stack at the 13px body size. */
+const GLYPH_PX = 7.93;
 /** Cell padding (8px a side) plus its 1px right border. */
 const CELL_CHROME_PX = 17;
 
@@ -63,8 +63,8 @@ test("a result set of a few hundred rows keeps the 64px track it always had", ()
 });
 
 test("past a hundred thousand rows the track widens instead of clipping", () => {
-  assert.equal(rowNumberColumnWidth("100.000"), 69);
-  assert.equal(rowNumberColumnWidth("1.000.000"), 83);
+  assert.equal(rowNumberColumnWidth("100.000"), 73);
+  assert.equal(rowNumberColumnWidth("1.000.000"), 89);
 });
 
 test("every total up to a billion fits its own formatted row number", () => {
@@ -104,7 +104,7 @@ test("the track never narrows as the result set grows", () => {
   for (let index = 1; index < widths.length; index += 1) {
     assert.ok(widths[index] >= widths[index - 1], `${widths[index - 1]} → ${widths[index]}`);
   }
-  assert.equal(widths.at(-1), 113);
+  assert.equal(widths.at(-1), 121);
 });
 
 test("the track is sized for the body size the stylesheet declares", () => {

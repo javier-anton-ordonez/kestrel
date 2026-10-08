@@ -239,7 +239,7 @@
 
   .card-action-delete:hover {
     background: rgba(227, 75, 82, 0.14);
-    color: var(--error);
+    color: var(--error-text);
   }
 
   .test-status-text {

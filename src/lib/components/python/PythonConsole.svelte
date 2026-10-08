@@ -135,7 +135,7 @@
   }
 
   .py-console__status.is-error {
-    color: var(--error);
+    color: var(--error-text);
   }
 
   .py-console__body {
@@ -150,7 +150,7 @@
 
   .py-console__empty {
     margin: 0;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-style: italic;
   }
 
@@ -165,7 +165,7 @@
   }
 
   .py-line--stderr {
-    color: var(--error);
+    color: var(--error-text);
   }
 
   .py-line--system {

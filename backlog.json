@@ -706,7 +706,7 @@
     {
       "id": "KES-37",
       "nombre": "Editor tipo vim con LSP real, para SQL y para Python",
-      "descripcion": "Peticion del jefe 2026-10-04: 'quiero que los editores tanto el de sql como el de python sean como vim con lsp, a ver si me entiendo que sea algo util de verdad que si le doy a tab se haga un tab en el texto que si abro parentesis comillas o corchetes se cierren que hay un lsp y lo basico de vim lo de las vim motions'. Es decir cuatro cosas, no una: (1) Tab inserta un tabulador de verdad en el texto; (2) al abrir parentesis, comilla o corchete, se cierra solo; (3) LSP de verdad, no el autocompletado de palabras clave que KES-7 hace; (4) los movimientos basicos de vim. Vale para los dos editores del producto (KES-7 SQL y KES-18 Python), no para uno solo.\n\nNota pm sobre el punto 1: Tab escribiendo es lo que se pide, y es una trampa de foco conocida, porque un Tab que siempre inserta deja al teclado sin salida del area de texto. Se resuelve con la puerta de salida estandar de los editores de este tipo: Escape saca el foco del area y devuelve el control al documento, y ahi Tab vuelve a moverse. El criterio lo escribe para que la decision sea explicita y no un accidente.\n\nNota pm sobre el alcance: 'lo basico de vim' se interpreta como el nucleo navegacional y de edicion — hjkl, w/b/e, 0/$, gg/G, ciw/dd/yy, u/Ctrl-r, y los modos normal/insercion — y no como el lenguaje completo de vim. El criterio 1 de esta lista es el que acota eso, yampliable si el jefe lo pide.",
+      "descripcion": "Peticion del jefe 2026-10-04: 'quiero que los editores tanto el de sql como el de python sean como vim con lsp, a ver si me entiendo que sea algo util de verdad que si le doy a tab se haga un tab en el texto que si abro parentesis comillas o corchetes se cierren que hay un lsp y lo basico de vim lo de las vim motions'. Es decir cuatro cosas, no una: (1) Tab inserta un tabulador de verdad en el texto; (2) al abrir parentesis, comilla o corchete, se cierra solo; (3) LSP de verdad, no el autocompletado de palabras clave que KES-7 hace; (4) los movimientos basicos de vim. Vale para los dos editores del producto (KES-7 SQL y KES-18 Python), no para uno solo.\n\nNota pm sobre el punto 1: Tab escribiendo es lo que se pide, y es una trampa de foco conocida, porque un Tab que siempre inserta deja al teclado sin salida del area de texto. Se resuelve con la puerta de salida estandar de los editores de este tipo: Escape saca el foco del area y devuelve el control al documento, y ahi Tab vuelve a moverse. El criterio lo escribe para que la decision sea explicita y no un accidente.\n\nNota pm sobre el alcance: 'lo basico de vim' se interpreta como el nucleo navegacional y de edicion — hjkl, w/b/e, 0/$, gg/G, ciw/dd/yy, u/Ctrl-r, y los modos normal/insercion — y no como el lenguaje completo de vim. El criterio 1 de esta lista es el que acota eso, yampliable si el jefe lo pide. NOTA (pm, 2026-10-06): la parte de 'Tab inserta tabulacion' se extrae al ticket KES-42 para entregarla antes; este ticket mantiene los movimientos vim, el autocompletado y el LSP.",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -777,6 +777,46 @@
         "C6: Plan escrito de lo que falta para subir a GitHub (remoto, licencia, KES-13 antes de publicar, cualquier secreto que haya que rotar) y donde viviria ese plan; la decision de licencia se deja tomada o explicitamente aplazada con su motivo",
         "C7: El ticket NO configura remoto ni hace push: la publicacion es un ticket posterior cuando el jefe lo decida; este deja el repo listo y el plan cerrado",
         "C8: Baseline verde en main tras la limpieza"
+      ]
+    },
+    {
+      "id": "KES-41",
+      "nombre": "Legibilidad y contraste de toda la UI, y regresion del editor de codigo",
+      "descripcion": "Peticion del jefe 2026-10-06: los editores de codigo muestran la letra negra sobre negro y no se ve lo que se escribe; al crear un documento nuevo el campo de texto es tan pequeno que no se ve el texto; los botones de guardar no pegan con la estetica general; y en general 'todas las letras del proyecto apenas se ven'. Es una regresion de legibilidad y coherencia visual: se revisa el contraste de la paleta de tokens y de cada superficie de texto, la escala tipografica (--font-size-body es 12px) y la coherencia de los controles de guardado. Punto de partida del diagnostico: CodeEditor pinta un textarea con color transparente y superpone un overlay con color var(--code-identifier); cuando una declaracion color usa una var() que no resuelve, la propiedad queda invalida y hereda el negro por defecto del webview, que es exactamente el sintoma reportado. Ningun elemento de texto debe depender del color por defecto del motor.",
+      "estado": "Doing",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-10-07",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "C1: Ningun elemento de texto (textarea, input, select, button y texto normal) depende del color por defecto del webview: cada uno declara su color desde la paleta de tokens, y hay una comprobacion que lo evidencia.",
+        "C2: El editor de codigo muestra el texto legible en el tema oscuro: overlay y capa de entrada con el mismo metrico y con color que resuelve, sin negro sobre negro. Se verifica el valor computado de color y fondo del editor.",
+        "C3: El campo de nombre al crear un documento nuevo es visible y comodo de usar (tamano, contraste y foco), no un campo diminuto.",
+        "C4: Los botones de guardar usan el mismo lenguaje visual que el resto de la aplicacion (mismo componente/estilo de boton), sin estilos propios sueltos.",
+        "C5: La escala tipografica se revisa: --font-size-body (hoy 12px) y el resto de la escala suben a valores legibles. Existe un test puro que calcula el ratio de contraste de la paleta de tokens contra su fondo y falla si algun texto normal baja de 4.5:1 o algun texto grande de 3:1 (WCAG AA).",
+        "C6: Comprobacion de contraste aplicada tambien a los colores del resaltado de sintaxis (--code-*) contra el fondo del editor.",
+        "C7: Baseline completo verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm test, npm run build, npm run check:ts, npm run check.",
+        "C8: Lo que no se pueda verificar sin display (aspecto real en la webview) se lista explicitamente como verificacion manual pendiente, en lugar de darse por hecho."
+      ]
+    },
+    {
+      "id": "KES-42",
+      "nombre": "Tab inserta tabulacion en los editores de codigo",
+      "descripcion": "Peticion del jefe 2026-10-06: 'muy importante para programar poder hacer uso del tab'. Se extrae de KES-37 (que mantiene el resto: movimientos vim y LSP) porque es la parte de valor inmediato y de tamano pequeno. Tab debe insertar tabulacion en la posicion del cursor dentro de CodeEditor en vez de mover el foco, y Shift+Tab debe desindentar. Debe quedar claro y documentado como se sale del editor con el teclado, porque capturar Tab quita la navegacion por foco mientras se esta dentro.",
+      "estado": "Doing",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-10-07",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "C1: Dentro del editor de codigo, Tab inserta una tabulacion en la posicion del cursor (en una seleccion multiple, indenta las lineas seleccionadas) en lugar de mover el foco.",
+        "C2: Shift+Tab desindenta: quita una tabulacion (o su equivalente en espacios) de la linea del cursor o de la seleccion.",
+        "C3: Fuera del editor, Tab sigue navegando entre controles con normalidad: la captura esta acotada al editor.",
+        "C4: Se documenta en la interfaz o en docs/ como se sale del editor con el teclado (Escape o el atajo que se elija), para que capturar Tab no deje al usuario atrapado.",
+        "C5: El calculo de insercion/desindentacion es una funcion pura con tests (casos: cursor en medio de una linea, seleccion de varias lineas, primera/ultima linea, linea vacia, tabulacion ya presente).",
+        "C6: Baseline completo verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings, cargo fmt --check, npm test, npm run build, npm run check:ts, npm run check.",
+        "C7: Lo que dependa de la webview real se lista como verificacion manual pendiente."
+
       ]
     }
   ]
