@@ -3,17 +3,17 @@
 
 # Node / frontend
 node_modules
-dist
+/dist
 
 # Tauri (generated at build time)
-src-tauri/gen/schemas
+src-tauri/gen/
 
-# Entorno
+# Environment
 .env
 .env.*
 !.env.example
 
-# Sistema / IDE
+# OS / IDE
 .DS_Store
 *.log
 .idea/
