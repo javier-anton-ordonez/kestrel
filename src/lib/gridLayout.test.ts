@@ -25,7 +25,7 @@ import { rowNumberColumnWidth } from "./gridLayout.ts";
 const LOCALE = "es-ES";
 const format = (value: number) => new Intl.NumberFormat(LOCALE).format(value);
 
-/** Widest glyph advance in the `--font-code` stack at a 12px body size. */
+/** Widest glyph advance in the `--font-code` stack at the 13px body size. */
 const GLYPH_PX = 7.93;
 /** Cell padding (8px a side) plus its 1px right border. */
 const CELL_CHROME_PX = 17;

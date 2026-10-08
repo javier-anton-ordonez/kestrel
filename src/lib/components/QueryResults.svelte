@@ -347,7 +347,7 @@
   }
 
   .results__cell.is-null {
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-style: italic;
   }
 </style>

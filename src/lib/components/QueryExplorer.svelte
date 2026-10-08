@@ -554,7 +554,7 @@
     flex-basis: 100%;
     margin: 0;
     color: var(--error-text);
-    font-size: var(--font-size-small);
+    font-size: var(--font-size-body);
   }
 
   .row-actions {

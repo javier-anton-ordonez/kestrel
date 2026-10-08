@@ -2026,7 +2026,7 @@
   }
 
   .data-cell--null {
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-style: italic;
   }
 
@@ -2068,7 +2068,7 @@
   }
 
   .new-row-value {
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-style: italic;
   }
 

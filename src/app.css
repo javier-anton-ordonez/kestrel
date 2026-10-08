@@ -31,8 +31,8 @@
   /* Action colors (spec §4 / §21) — solid blue, NO gradients. The fills are
      shaded so the label below clears WCAG AA on each state. */
   --accent: #2868f6;
-  --accent-hover: #2b64e2;
-  --accent-pressed: #1e55d1;
+  --accent-hover: #1e55d1;
+  --accent-pressed: #1745b8;
   --green: #25c98a;
   --success: #19b86b;
   --error: #c93e45;
@@ -41,10 +41,9 @@
   --warning: #d9a441;
   --on-fill: #ffffff;
 
-  /* The action fills above are chosen to sit behind white and on their own
-     borders; as type on a dark surface several of them fall below WCAG AA. Text
-     that reads an action colour takes it from these instead, so the palette
-     stays coherent without repainting the fills. */
+  /* The accent ramp is shaded so white (`--on-fill`) clears WCAG AA on every
+     state; as ink on a dark surface those fills would fail, so the text roles
+     take tokens of their own. */
   --accent-text: #6ea8ff;
   --error-text: #f07178;
 
@@ -129,6 +128,12 @@ textarea,
 select {
   font-family: inherit;
   font-weight: inherit;
+}
+
+/* A button's UA font is the system one too; reset it before the rule below so
+   the size it declares from the tokens is the one that wins. */
+button {
+  font: inherit;
 }
 
 /* The webview's UA stylesheet gives an unstyled control a 0-px font, black
@@ -407,10 +412,6 @@ button {
 /* ============================================================
    Buttons (spec §12 / §10)
    ============================================================ */
-button {
-  font: inherit;
-}
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -502,8 +503,8 @@ button {
   height: 24px;
   padding: 0 12px;
   border-radius: 999px;
-  background: #ffffff;
-  border: 1px solid #ffffff;
+  background: var(--on-fill);
+  border: 1px solid var(--on-fill);
   color: #0d0e10;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-strong);
@@ -693,7 +694,7 @@ button {
     box-shadow var(--transition);
 }
 .field-input::placeholder {
-  color: var(--text-disabled);
+  color: var(--text-muted);
 }
 .field-input:focus {
   outline: none;

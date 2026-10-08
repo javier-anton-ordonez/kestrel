@@ -254,7 +254,7 @@
 
   .column-null {
     flex-shrink: 0;
-    color: var(--text-disabled);
+    color: var(--text-muted);
     font-size: var(--font-size-body);
   }
 

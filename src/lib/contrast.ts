@@ -16,24 +16,24 @@ export interface Rgb {
 }
 
 export interface ContrastPair {
-  /** What the pair stands for, in the failure message. */
   role: string;
   foreground: string;
   background: string;
-  /** Minimum WCAG AA ratio: 4.5 for normal text, 3 for large text. */
   min: number;
 }
 
-/** The surfaces every text token can land on. */
 const SURFACES = [
   "--bg",
+  "--bg-topbar",
+  "--bg-sidebar",
   "--surface",
   "--surface-elevated",
   "--surface-hover",
   "--surface-selected",
 ] as const;
 
-/** Text that reads a text-role token, on any of the surfaces above. */
+/* `--text-disabled` stays out on purpose: WCAG AA exempts inactive components,
+   and the token's users are `:disabled` controls. */
 const TEXT_TOKENS = [
   "--text-primary",
   "--text-secondary",
@@ -82,7 +82,6 @@ export const CODE_PAIRS: ContrastPair[] = (
   min: NORMAL_TEXT,
 }));
 
-/** The solid action fills a label sits on, each with its hover and pressed shade. */
 const FILLS = [
   "--accent",
   "--accent-hover",
@@ -99,7 +98,6 @@ export const FILL_PAIRS: ContrastPair[] = FILLS.map((background) => ({
   min: NORMAL_TEXT,
 }));
 
-/** The colours a stylesheet declares, keyed by token name. */
 export function tokenColours(css: string): Map<string, Rgb> {
   const colours = new Map<string, Rgb>();
   for (const match of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g)) {
