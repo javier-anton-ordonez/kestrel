@@ -17,9 +17,20 @@ This file is the living checklist. Re-read it before configuring the remote.
 The working tree is clean, but a few **historical commits** still contain the
 developer's absolute home path (`/home/<user>/...`):
 
-- `e163275` — canonical spec (`Descripción general.md`), a mocked UI path.
-- `a0b9e97` — old `ConnectionForm.svelte` placeholder.
+- `e163275` — canonical spec (`Descripción general.md`), a mocked path
+  (`sqlite • /home/javier/Documentos/...`).
+- `a0b9e97` — mock connection list in `src/App.svelte`
+  (`host: "/home/javier/..."`).
+- `897a265` — KES-14 home-screen rework; the same mock stayed in
+  `src/App.svelte`.
 - `9555a84` — `docs/session-2026-09-24.md`, a shared `CARGO_TARGET_DIR`.
+
+Those are the only four commits that introduced the path. Because the spec lived
+in every tree from `e163275` on, the path is present as content in each of the
+269 snapshots up to `0601f44`; the `filter-repo` pass below rewrites them all at
+once. `db17fd9`, the first draft of this very plan, also carried the literal
+path as text and `2c32043` fixed it, so the rewrite should use a
+`--replace-text` pass to catch that class too.
 
 No credential or token is involved; only the username and a local directory.
 Two options for the owner:
@@ -67,8 +78,14 @@ There is no CI today. A proposed GitHub Actions workflow on `ubuntu-latest`:
 - Live MySQL/MariaDB and Redis suites via a `services:` block, with the DSNs from
   `docs/adr-002-connectors.md` §4, as a separate job.
 
-The Tauri system dependencies (`webkit2gtk-4.1`, `patchelf`, …) are needed only
-for `npm run tauri build`, not for the baseline above.
+The Tauri system dependencies (`webkit2gtk-4.1`, `gtk+-3.0`, `patchelf`, …) are
+needed from the very first `cargo build`, not only for `npm run tauri build`:
+the workspace (default member `src-tauri`) links against gtk/webkit2gtk on
+Linux, so a bare `ubuntu-latest` runner fails before anything compiles. The
+workflow must install them in an early step (`sudo apt-get install
+libwebkit2gtk-4.1-dev build-essential …`, or `tauri-apps/tauri-action`, which
+provisions the full Tauri environment) before any `cargo`/`npm run tauri build`
+step runs.
 
 ## 6. Branches
 
