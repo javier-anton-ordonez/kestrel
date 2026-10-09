@@ -621,7 +621,7 @@
         "AGENTS.md sustituye la seccion 'Code style — comments' por la regla de cero comentarios en el cuerpo del codigo, con el TODO que nombra su ticket como unico comentario en linea admitido",
         "La documentacion queda explicitamente fuera de la prohibicion: ADR en docs/, //! de modulo, /// de contratos publicos, bloque de comentario al inicio de fichero y notas de seguridad",
         "La razon que sostiene la regla es ruido y mantenimiento; KES-19 queda como nota al pie y no como argumento",
-        "Los numeros citados se miden antes de escribirse, no se heredan: 50 lineas KES-N en 17 ficheros, 8 reglas // ---- en python.rs y config.rs, y 199 lineas // planas solo en src-tauri/src",
+        "Los numeros citados se miden antes de escribirse, no se heredan: medido en main (337394e) - 77 lineas que mencionan KES-N en 34 ficheros (50 son docs //! o ///, 19 datos/UI), 8 banners // KES-N (5 en cuerpo de funcion: config.rs:733, db/redis.rs:78, python.rs:504 y :593, test_env.rs:46; 3 en cabeceras de fichero protegidas), 2 pares // ---- (config.rs y queries.rs), 5 bloques /* ==== */ en src/app.css, y 252 lineas // planas solo en src-tauri/src",
         ".opencode/agents/desarrollador.md invierte sus tres vinetas de comentarios, que hoy licencian un comentario de porque",
         ".opencode/agents/reviewer.md invierte la instruccion de no marcar la eliminacion de ///, //! ni ADR, y si marca como hallazgo un comentario en linea que no sea TODO",
         "El cambio queda registrado en .opencode/CHANGELOG.md con fecha, que y por que",
