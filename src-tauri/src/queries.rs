@@ -32,7 +32,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use uuid::Uuid;
 
 /// On-disk format version. Bump only with a migration here.
 const STORE_VERSION: u32 = 1;
@@ -594,11 +593,6 @@ pub fn delete_query_node(
     path: String,
 ) -> Result<(), String> {
     store.delete(&connection_id, &path)
-}
-
-/// A connection id for a store that has never seen it, for tests and diagnostics.
-pub fn unused_new_id() -> String {
-    Uuid::new_v4().to_string()
 }
 
 #[cfg(test)]
