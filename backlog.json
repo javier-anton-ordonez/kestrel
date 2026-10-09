@@ -612,9 +612,9 @@
       "id": "KES-32",
       "nombre": "Regla de comentarios: cero comentarios en el cuerpo del codigo",
       "descripcion": "Cambio de convencion del harness aprobado por el jefe el 2026-10-02, replacing la seccion 'Code style — comments' de AGENTS.md. La regla que se aplica: no se escribe ningun comentario dentro del cuerpo de una funcion ni a mitad del codigo — ni para explicar una linea, ni para narrar un cambio, ni para marcar una seccion. Si el codigo no se entiende, se renombra, se extrae, se parte o se borra: un comentario sobre codigo confuso esconde el problema en vez de resolverlo. Unico comentario en linea admitido: un TODO de trabajo realmente pendiente y aun sin ticket, que nombre el ticket al que pertenece. No es una purga: siguen fuera de la prohibicion los ADR de docs/, los //! de modulo, los /// de contratos publicos, el bloque de comentario al inicio de un fichero y las notas de seguridad. La razon que sostiene la regla es ruido y mantenimiento; el incidente de KES-19 (un comentario CSS colocado entre </script> y el markup, que se pinto como texto en la UI) queda como nota al pie, porque era un comentario en el sitio equivocado —un fallo de entrega— y no evidencia de que los comentarios sean caros. Sin barrido: la regla es no anadir mas y quitar lo que se toque.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-09",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
@@ -745,9 +745,9 @@
       "id": "KES-39",
       "nombre": "Limpieza de codigo: codigo muerto, complejidad y coherencia con los criterios",
       "descripcion": "Plan del viernes (jefe, 2026-10-06): 'Optimizar y limpiar un poco el codigo centrando en las tareas y las condiciones que pusimos'. Es una pasada de coherencia sobre el codigo ya fusionado en main: cada modulo se contrasta con los criterios de aceptacion de su ticket y con lo que realmente hace, se retira lo que nadie usa (export sin consumidor, rama inalcanzable, fichero huerfano, helper duplicado) y se simplifica lo que se pueda sin cambiar comportamiento. No es una purga: cada cambio va en su commit y con su motivo, y si algo esta mal planteado respecto a su ticket se reporta antes de tocarlo. La deuda de comentarios ya tiene ticket propio (KES-32) y no se mezcla aqui.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-09",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
