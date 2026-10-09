@@ -299,15 +299,6 @@ fn line_column_at(sql: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// The engine a script runs against, from the connection entry.
-fn script_dialect(entry: &ConnectionEntry) -> ScriptDialect {
-    match entry.engine.as_str() {
-        "mysql" | "mariadb" => ScriptDialect::MySql,
-        "redis" => ScriptDialect::Redis,
-        _ => ScriptDialect::Sqlite,
-    }
-}
-
 /// The one function the Tauri command and the tests share.
 pub fn run_query_script(
     entry: &ConnectionEntry,
@@ -319,7 +310,7 @@ pub fn run_query_script(
         .map_err(|err| format!("{}: {err}", entry.engine.as_str()))?;
     let mut connector = db_connect(db_config).map_err(|err| friendly_error(entry, err))?;
 
-    let statements = split_script(script_dialect(entry), sql);
+    let statements = split_script(ScriptDialect::from_engine(entry.engine.as_str()), sql);
     let selected: Vec<QueryStatement> = match only_line {
         Some(line) => statement_on_line(&statements, line)
             .map(|statement| vec![statement.clone()])
