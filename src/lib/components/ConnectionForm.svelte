@@ -9,6 +9,7 @@
   import type { ConnectionEntry, EngineKind, ConnectionTestInfo } from "../types";
   import { ENGINE_LABELS, ENGINE_ORDER } from "../types";
   import { describeInvokeError, saveConnection, testConnection } from "../api";
+  import Modal from "./Modal.svelte";
 
   let {
     initial = null,
@@ -123,159 +124,161 @@
   }
 </script>
 
-<form class="form" onsubmit={(event) => event.preventDefault()}>
-  <!-- Engine selector -->
-  <span class="field-label">Engine</span>
-  <div class="engine-tabs" role="group" aria-label="Database engine">
-    {#each ENGINE_ORDER as engine (engine)}
-      <button
-        type="button"
-        class="engine-tab {draft.engine === engine ? 'engine-tab--active' : ''}"
-        class:engine-tab--active={draft.engine === engine}
-        onclick={() => (draft.engine = engine)}
-      >
-        {ENGINE_LABELS[engine]}
-      </button>
-    {/each}
-  </div>
+<Modal title={isEditing ? "Edit connection" : "New connection"} onClose={onClose}>
+  <form class="form" onsubmit={(event) => event.preventDefault()}>
+    <!-- Engine selector -->
+    <span class="field-label">Engine</span>
+    <div class="engine-tabs" role="group" aria-label="Database engine">
+      {#each ENGINE_ORDER as engine (engine)}
+        <button
+          type="button"
+          class="engine-tab {draft.engine === engine ? 'engine-tab--active' : ''}"
+          class:engine-tab--active={draft.engine === engine}
+          onclick={() => (draft.engine = engine)}
+        >
+          {ENGINE_LABELS[engine]}
+        </button>
+      {/each}
+    </div>
 
-  <!-- Name -->
-  <label class="field">
-    <span class="field-label">Name</span>
-    <input
-      class="field-input"
-      type="text"
-      bind:value={draft.name}
-      placeholder="e.g. Production MySQL"
-      spellcheck="false"
-    />
-  </label>
-
-  {#if draft.engine === "sqlite"}
+    <!-- Name -->
     <label class="field">
-      <span class="field-label">Database file</span>
+      <span class="field-label">Name</span>
       <input
-        class="field-input field-input--mono"
+        class="field-input"
         type="text"
-        bind:value={draft.path}
-        placeholder="/home/you/data/app.db"
+        bind:value={draft.name}
+        placeholder="e.g. Production MySQL"
         spellcheck="false"
       />
     </label>
-  {:else}
-    <div class="form-row">
+
+    {#if draft.engine === "sqlite"}
       <label class="field">
-        <span class="field-label">Host</span>
+        <span class="field-label">Database file</span>
         <input
           class="field-input field-input--mono"
           type="text"
-          bind:value={draft.host}
-          placeholder="127.0.0.1"
+          bind:value={draft.path}
+          placeholder="/home/you/data/app.db"
           spellcheck="false"
         />
       </label>
-      <label class="field field--narrow">
-        <span class="field-label">Port</span>
-        <input
-          class="field-input field-input--mono"
-          type="number"
-          min="1"
-          max="65535"
-          bind:value={portStr}
-          placeholder={draft.engine === "redis" ? "6379" : "3306"}
-        />
-      </label>
-    </div>
-
-    {#if draft.engine === "mysql" || draft.engine === "mariadb"}
+    {:else}
       <div class="form-row">
         <label class="field">
-          <span class="field-label">Username</span>
-          <input class="field-input" type="text" bind:value={draft.username} spellcheck="false" />
-        </label>
-        <label class="field">
-          <span class="field-label">Password</span>
-          <input class="field-input" type="password" bind:value={draft.password} spellcheck="false" />
-        </label>
-      </div>
-      <label class="field">
-        <span class="field-label">Database</span>
-        <input
-          class="field-input field-input--mono"
-          type="text"
-          bind:value={draft.database}
-          placeholder="schema name"
-          spellcheck="false"
-        />
-      </label>
-    {/if}
-
-    {#if draft.engine === "redis"}
-      <div class="form-row">
-        <label class="field">
-          <span class="field-label">Password</span>
-          <input class="field-input" type="password" bind:value={draft.password} spellcheck="false" />
+          <span class="field-label">Host</span>
+          <input
+            class="field-input field-input--mono"
+            type="text"
+            bind:value={draft.host}
+            placeholder="127.0.0.1"
+            spellcheck="false"
+          />
         </label>
         <label class="field field--narrow">
+          <span class="field-label">Port</span>
+          <input
+            class="field-input field-input--mono"
+            type="number"
+            min="1"
+            max="65535"
+            bind:value={portStr}
+            placeholder={draft.engine === "redis" ? "6379" : "3306"}
+          />
+        </label>
+      </div>
+
+      {#if draft.engine === "mysql" || draft.engine === "mariadb"}
+        <div class="form-row">
+          <label class="field">
+            <span class="field-label">Username</span>
+            <input class="field-input" type="text" bind:value={draft.username} spellcheck="false" />
+          </label>
+          <label class="field">
+            <span class="field-label">Password</span>
+            <input class="field-input" type="password" bind:value={draft.password} spellcheck="false" />
+          </label>
+        </div>
+        <label class="field">
           <span class="field-label">Database</span>
           <input
             class="field-input field-input--mono"
             type="text"
             bind:value={draft.database}
-            placeholder="0"
+            placeholder="schema name"
             spellcheck="false"
           />
         </label>
-      </div>
-      <p class="field-hint">Redis logical database index (default 0).</p>
+      {/if}
+
+      {#if draft.engine === "redis"}
+        <div class="form-row">
+          <label class="field">
+            <span class="field-label">Password</span>
+            <input class="field-input" type="password" bind:value={draft.password} spellcheck="false" />
+          </label>
+          <label class="field field--narrow">
+            <span class="field-label">Database</span>
+            <input
+              class="field-input field-input--mono"
+              type="text"
+              bind:value={draft.database}
+              placeholder="0"
+              spellcheck="false"
+            />
+          </label>
+        </div>
+        <p class="field-hint">Redis logical database index (default 0).</p>
+      {/if}
     {/if}
-  {/if}
 
-  {#if saveError}
-    <p class="form-error" role="alert">{saveError}</p>
-  {/if}
-
-  <div class="test-area">
-    <button
-      class="btn btn-secondary"
-      type="button"
-      onclick={runTest}
-      disabled={status.kind === "testing"}
-    >
-      Test connection
-    </button>
-    {#if status.kind === "testing"}
-      <span class="test-status" aria-live="polite">
-        <span class="spinner" aria-hidden="true"></span>
-        Testing…
-      </span>
-    {:else if status.kind === "ok"}
-      <span class="test-status test-status--ok" aria-live="polite">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m4.5 12.5 5 5 10-11" />
-        </svg>
-        {status.detail}
-      </span>
-    {:else if status.kind === "error"}
-      <span class="test-status test-status--err" role="alert">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7.5v5.5M12 16.5v.01" />
-        </svg>
-        <span class="test-status-text">{status.message}</span>
-      </span>
+    {#if saveError}
+      <p class="form-error" role="alert">{saveError}</p>
     {/if}
-  </div>
 
-  <footer class="form-footer">
-    <button class="btn btn-ghost" type="button" onclick={onClose} disabled={busy}>Cancel</button>
-    <button class="btn btn-primary" type="submit" onclick={submit} disabled={busy}>
-      {isEditing ? "Save changes" : "Save connection"}
-    </button>
-  </footer>
-</form>
+    <div class="test-area">
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={runTest}
+        disabled={status.kind === "testing"}
+      >
+        Test connection
+      </button>
+      {#if status.kind === "testing"}
+        <span class="test-status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          Testing…
+        </span>
+      {:else if status.kind === "ok"}
+        <span class="test-status test-status--ok" aria-live="polite">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m4.5 12.5 5 5 10-11" />
+          </svg>
+          {status.detail}
+        </span>
+      {:else if status.kind === "error"}
+        <span class="test-status test-status--err" role="alert">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7.5v5.5M12 16.5v.01" />
+          </svg>
+          <span class="test-status-text">{status.message}</span>
+        </span>
+      {/if}
+    </div>
+
+    <footer class="form-footer">
+      <button class="btn btn-ghost" type="button" onclick={onClose} disabled={busy}>Cancel</button>
+      <button class="btn btn-primary" type="submit" onclick={submit} disabled={busy}>
+        {isEditing ? "Save changes" : "Save connection"}
+      </button>
+    </footer>
+  </form>
+</Modal>
 
 <style>
   .form {
