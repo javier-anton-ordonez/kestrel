@@ -820,6 +820,24 @@
         "C7 registrado: VERIFICACION MANUAL PENDIENTE (2026-10-08, sin display en sesion): (a) valor computado real de color/fondo/font-size del editor y de los inputs en WebKitGTK; (b) aspecto del campo de nombre y del foco; (c) botones Save/Create/Rename/Delete con la estetica general; (d) rampa hover->pressed (base->hover 1.34:1, hover->pressed 1.27:1) y direccion del hover (ahora oscurece); (e) alineacion metrica overlay<->textarea y scroll sincronizado; (f) Tab/Shift+Tab y Escape con teclado real en la webview: navegacion por foco fuera del editor, salida con Escape (con y sin popup), caret tras Tab a mitad de linea; (g) popup de completado abrir/cerrar/Escape; (h) legibilidad del placeholder en campos reales; (i) aspecto del .pill-active en la barra de filtros. Todo lo comprobable sin display esta verificado y verde.",
         "C8 (deuda de cobertura, hallazgo reviewer H11): el fix de sincronizacion tecleo->overlay (BUG 1 de tester) y el fix del caret tras Tab (P1, flushSync+setSelectionRange post-flush) no tienen test automatizado en esta rama porque salio antes de que el arnes de componentes entrara en main. Portar ambos casos al arnes cuando se trabaje sobre un main que ya lo tenga."
       ]
+    },
+    {
+      "id": "KES-43",
+      "nombre": "El boton de crear nueva conexion no funciona (bug reportado por el usuario)",
+      "descripcion": "Reporte del usuario (2026-10-09): el boton de crear nueva conexion no funciona. El cableado existe completo y el baseline doble esta verde (main 469562b): App.svelte:170 (New) y :201 (New connection, empty state) llaman a openCreate (App.svelte:53), que pone formOpen=true y monta ConnectionForm (:227); ConnectionForm submit llama a saveConnection (api.ts:33 -> invoke save_connection) y el comando esta registrado (lib.rs:38, config.rb::save_connection). No hay boton de nueva conexion en el rail/WorkspaceShell/QueryWorkspace. El fallo es, por tanto, de runtime (crash al montar el form, error del invoke, overlay/z-index del modal, o el boton concreto que pulsa el usuario), y el ticket exige reproducirlo con evidencia antes de tocar codigo. Se investiga y se arregla el flujo completo crear -> guardar -> listar.",
+      "estado": "Doing",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-10-09",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Se reproduce y se describe el fallo con evidencia: que boton exacto (home New / New connection, u otro), que hace el usuario, y que ocurre (nada visible, modal que no abre, error en consola/UI, invoke que falla)",
+        "Clic en el boton abre el formulario de conexion, guardar persiste via save_connection y la conexion aparece listada sin recargar la app (flujo crear -> guardar -> listar completo)",
+        "Si el fallo es backend/save_connection hay test de regresion en Rust; si es frontend, cobertura en modulo puro cuando aplique (patron KES-5: logica en src/lib/*.ts con su .test.ts, componentes finos)",
+        "Baseline doble verde: cargo build/test/clippy --all-targets --all-features -- -D warnings/fmt, npm test/build/check:ts/check",
+        "Editar y borrar conexion siguen funcionando; la home no sufre regresion visual (legibilidad KES-41/42 intacta)",
+        "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
+      ]
     }
   ]
 }
