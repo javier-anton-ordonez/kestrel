@@ -6,7 +6,7 @@
 /** At or below this window width the rail stops being docked beside the area. */
 export const COMPACT_WIDTH = 959;
 
-export type RailMode = "docked" | "hidden" | "overlay";
+type RailMode = "docked" | "hidden" | "overlay";
 
 /**
  * How the rail has to be presented at a window width: docked beside the area

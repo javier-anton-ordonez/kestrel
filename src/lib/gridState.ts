@@ -68,7 +68,7 @@ export interface GridFilterRequest {
 }
 
 /** The control set a grid request is built from. */
-export interface GridControls {
+interface GridControls {
   sortColumn: string | null;
   sortAscending: boolean;
   filters: ColumnFilter[];

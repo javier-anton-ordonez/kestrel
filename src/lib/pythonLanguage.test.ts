@@ -184,7 +184,7 @@ test("the sqlite handle's public methods are exactly what db. offers", () => {
 });
 
 test("the globals the launcher mounts are the ones the editor offers", () => {
-  const launcher = /pub const LAUNCHER: &str = r#"([\s\S]*?)"#;/.exec(RUNNER);
+  const launcher = /const LAUNCHER: &str = r#"([\s\S]*?)"#;/.exec(RUNNER);
   assert.ok(launcher !== null, "python.rs must define LAUNCHER");
   const mounted = new Set<string>();
   for (const [, key] of launcher[1].matchAll(/_globals\[\s*"(\w+)"\s*\]/g)) mounted.add(key);

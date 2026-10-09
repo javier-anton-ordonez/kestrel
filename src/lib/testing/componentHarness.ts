@@ -90,7 +90,7 @@ registerHooks({
 });
 
 /** What a fake Tauri command answers: a value, or a thrown error, per command. */
-export type InvokeHandler = (command: string, args: Record<string, unknown>) => unknown;
+type InvokeHandler = (command: string, args: Record<string, unknown>) => unknown;
 
 /**
  * Stand in for the Tauri IPC bridge, exactly where `@tauri-apps/api/core` looks
@@ -103,10 +103,6 @@ export function setInvoke(handler: InvokeHandler): void {
     transformCallback: () => 0,
     unregisterCallback: () => {},
   };
-}
-
-export function clearInvoke(): void {
-  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 }
 
 /** The component's default export behind a `.svelte` URL, resolved on demand. */

@@ -9,7 +9,7 @@
  * test can reach it without a webview.
  */
 
-export type ConsoleStream = "stdout" | "stderr" | "system";
+type ConsoleStream = "stdout" | "stderr" | "system";
 
 export interface ConsoleLine {
   stream: ConsoleStream;

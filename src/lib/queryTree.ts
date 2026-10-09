@@ -12,7 +12,7 @@ import type { QueryNode, QueryNodeKind } from "./types";
 export type { QueryNode, QueryNodeKind } from "./types";
 
 /** A node placed in its tree, with everything a row needs to draw itself. */
-export interface TreeNode {
+interface TreeNode {
   name: string;
   path: string;
   kind: QueryNodeKind;

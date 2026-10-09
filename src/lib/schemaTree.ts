@@ -12,10 +12,10 @@
 import type { SchemaColumn, SchemaObject, SchemaObjectKind } from "./types";
 
 /** Whether a column is a primary key, a foreign key, or neither. */
-export type ColumnKey = "primary" | "foreign" | null;
+type ColumnKey = "primary" | "foreign" | null;
 
 /** How one column's row shows the order the grid is in. */
-export type SortDirection = "ascending" | "descending" | "none";
+type SortDirection = "ascending" | "descending" | "none";
 
 /** Which objects of the tree are expanded, by object name. */
 export type Expanded = Readonly<Record<string, boolean>>;

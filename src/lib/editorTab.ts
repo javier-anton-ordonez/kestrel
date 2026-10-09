@@ -11,7 +11,7 @@
  * pasted with spaces is still a line Shift+Tab can fix.
  */
 
-export interface TabEdit {
+interface TabEdit {
   text: string;
   /** Where the selection's ends land in `text`, ready for `setSelectionRange`. */
   start: number;

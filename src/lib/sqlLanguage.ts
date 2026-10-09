@@ -18,7 +18,7 @@ import type { SchemaTree } from "./types.ts";
 
 export { lineColumnAt, lineStarts, replaceRange, wordAt } from "./editorLanguage.ts";
 
-export type SqlTokenKind =
+type SqlTokenKind =
   | "keyword"
   | "string"
   | "number"
@@ -26,7 +26,7 @@ export type SqlTokenKind =
   | "punctuation"
   | "identifier";
 
-export interface SqlToken {
+interface SqlToken {
   kind: SqlTokenKind;
   /** The token's text, verbatim, so the tokens of a document concatenate back to it. */
   text: string;
@@ -35,7 +35,7 @@ export interface SqlToken {
 }
 
 /** Words the engines reserve. Offered by completion, coloured as keywords. */
-export const SQL_KEYWORDS = [
+const SQL_KEYWORDS = [
   "add", "all", "alter", "and", "any", "as", "asc", "autoincrement", "begin", "between",
   "by", "case", "cast", "check", "collate", "column", "commit", "constraint", "create",
   "cross", "current_date", "current_time", "current_timestamp", "database", "default",

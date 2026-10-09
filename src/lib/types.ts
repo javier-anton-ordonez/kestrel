@@ -53,7 +53,7 @@ export interface SchemaColumn {
 }
 
 /** One foreign-key pair: local column → referencedTable.referencedColumn. */
-export interface SchemaForeignKey {
+interface SchemaForeignKey {
   /** Constraint name when the engine exposes one (MySQL); null for SQLite. */
   name: string | null;
   column: string;
@@ -62,7 +62,7 @@ export interface SchemaForeignKey {
 }
 
 /** One index (PRIMARY KEY excluded — exposed separately as primaryKey). */
-export interface SchemaIndex {
+interface SchemaIndex {
   name: string;
   columns: string[];
   unique: boolean;
@@ -281,7 +281,7 @@ export interface QuerySet {
   column: number;
 }
 
-export interface QueryFailure {
+interface QueryFailure {
   message: string;
   line: number;
   column: number;

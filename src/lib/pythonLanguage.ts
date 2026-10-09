@@ -13,14 +13,14 @@ import type { Completion, EditorLanguage, Token } from "./editorLanguage.ts";
 import { isWordChar, tokenAt, wordAt } from "./editorLanguage.ts";
 import type { SchemaTree } from "./types.ts";
 
-export const PYTHON_KEYWORDS = [
+const PYTHON_KEYWORDS = [
   "False", "None", "True", "and", "as", "assert", "async", "await", "break",
   "class", "continue", "def", "del", "elif", "else", "except", "finally",
   "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
   "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ] as const;
 
-export const PYTHON_BUILTINS = [
+const PYTHON_BUILTINS = [
   "abs", "all", "any", "bool", "bytes", "callable", "chr", "dict", "dir",
   "enumerate", "filter", "float", "format", "frozenset", "getattr", "globals",
   "hasattr", "hash", "help", "id", "input", "int", "isinstance", "issubclass",

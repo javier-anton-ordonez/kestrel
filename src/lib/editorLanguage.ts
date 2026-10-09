@@ -21,7 +21,7 @@ export interface Token {
   start: number;
 }
 
-export type CompletionKind =
+type CompletionKind =
   | "keyword"
   | "builtin"
   | "helper"

@@ -63,17 +63,17 @@ export type EditValue =
 export type EditValues = Record<string, EditValue>;
 
 /** What the user typed, by column name. A column absent from it holds nothing. */
-export type DraftValues = Record<string, string>;
+type DraftValues = Record<string, string>;
 
 /**
  * The cells a draft opened on, by column name. Empty for a row that does not exist
  * yet, which is why "what the row holds" is a question the draft can answer on its
  * own — it never has to go back to the page it was opened on.
  */
-export type DraftOriginals = Record<string, TableCell>;
+type DraftOriginals = Record<string, TableCell>;
 
 /** Which row the draft is about: one that exists, or one that does not yet. */
-export type DraftKind = "new" | "stored";
+type DraftKind = "new" | "stored";
 
 /** Which way the walk goes: Tab, or Shift+Tab. */
 export type DraftStep = "next" | "previous";
@@ -102,16 +102,16 @@ interface DraftFill {
  * would be no write to make, and an editor there would only collect typing that
  * cannot be stored.
  */
-export type RowDraft = NewRowDraft | StoredRowDraft;
+type RowDraft = NewRowDraft | StoredRowDraft;
 
 /** A row that does not exist yet: nothing to anchor to, and nothing to write back. */
-export interface NewRowDraft extends DraftFill {
+interface NewRowDraft extends DraftFill {
   kind: "new";
   anchor: null;
 }
 
 /** A row that existed when the draft opened: the write names it by these values. */
-export interface StoredRowDraft extends DraftFill {
+interface StoredRowDraft extends DraftFill {
   kind: "stored";
   /** The values that named the row, captured from its own cells as it opened. */
   anchor: EditValues;
@@ -129,7 +129,7 @@ export interface RowEditingState {
 }
 
 /** The row a draft is opened on, and where its editor starts. */
-export interface DraftTarget {
+interface DraftTarget {
   kind: DraftKind;
   /** The connection and table the draft belongs to. */
   key: string;
@@ -200,7 +200,7 @@ export function cellEditValue(cell: TableCell | undefined): EditValue | null {
 }
 
 /** Typed text is a value of the column's own type, decided by the backend. */
-export function textEditValue(text: string): EditValue {
+function textEditValue(text: string): EditValue {
   return { type: "text", value: text };
 }
 
@@ -261,7 +261,7 @@ export function anchorFor(
  * Whether a cell can be written back. A binary cell cannot: the grid only ever
  * reported its length, so there is no value to send. It stays readable.
  */
-export function isEditableCell(cell: TableCell | undefined): boolean {
+function isEditableCell(cell: TableCell | undefined): boolean {
   return cell !== undefined && cell.type !== "blob";
 }
 
@@ -593,7 +593,7 @@ export function buildUpdateRequest(
 }
 
 /** What Enter on a draft does: the write it sends, or how it ends without one. */
-export type DraftConfirmation =
+type DraftConfirmation =
   | { write: "insert"; request: { table: string; values: EditValues } }
   | { write: "update"; request: { table: string; values: EditValues; anchor: EditValues } }
   /** Nothing to send, so the row is simply not there: the editor closes. */
