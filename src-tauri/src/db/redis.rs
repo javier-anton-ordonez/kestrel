@@ -98,43 +98,21 @@ fn query_result_from_reply(reply: RedisValue) -> QueryResult {
     };
     match reply {
         RedisValue::Nil => QueryResult::default(),
-        RedisValue::Int(i) => single(Cell::Integer(i)),
-        RedisValue::BulkString(bytes) => single(cell_from_value(RedisValue::BulkString(bytes))),
-        RedisValue::SimpleString(text) => single(Cell::Text(text)),
-        RedisValue::Okay => single(Cell::Text("OK".to_string())),
-        RedisValue::Double(d) => single(Cell::Real(d)),
-        RedisValue::Boolean(b) => single(Cell::Text(b.to_string())),
-        RedisValue::BigNumber(big) => single(Cell::Text(big.to_string())),
-        RedisValue::VerbatimString { text, .. } => single(Cell::Text(text)),
-        // Nested structures: one row per element under a single "result" column.
-        RedisValue::Array(items) | RedisValue::Set(items) => {
-            let rows = items
-                .into_iter()
-                .map(|item| vec![cell_from_value(item)])
-                .collect();
-            QueryResult {
-                columns: vec!["result".to_string()],
-                rows,
-                affected_rows: 0,
-            }
-        }
-        RedisValue::Push { data, .. } => {
-            let rows = data
-                .into_iter()
-                .map(|item| vec![cell_from_value(item)])
-                .collect();
-            QueryResult {
-                columns: vec!["result".to_string()],
-                rows,
-                affected_rows: 0,
-            }
-        }
-        // Key/value pairs (e.g. HGETALL) keep their structure as text for now.
-        RedisValue::Map(pairs) => single(Cell::Text(format!("{pairs:?}"))),
-        RedisValue::ServerError(err) => single(Cell::Text(err.to_string())),
+        RedisValue::Array(items) | RedisValue::Set(items) => rows_from_items(items),
+        RedisValue::Push { data, .. } => rows_from_items(data),
         RedisValue::Attribute { data, .. } => query_result_from_reply(*data),
-        // `Value` is #[non_exhaustive]; keep future RESP types displayable.
-        other => single(Cell::Text(format!("{other:?}"))),
+        other => single(cell_from_value(other)),
+    }
+}
+
+fn rows_from_items(items: Vec<RedisValue>) -> QueryResult {
+    QueryResult {
+        columns: vec!["result".to_string()],
+        rows: items
+            .into_iter()
+            .map(|item| vec![cell_from_value(item)])
+            .collect(),
+        affected_rows: 0,
     }
 }
 
