@@ -838,6 +838,61 @@
         "Editar y borrar conexion siguen funcionando; la home no sufre regresion visual (legibilidad KES-41/42 intacta)",
         "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
       ]
+    },
+    {
+      "id": "KES-44",
+      "nombre": "La barra de busqueda de la home no busca nada: filtrar conexiones guardadas",
+      "descripcion": "Reporte del usuario (2026-10-09): la barra de busqueda de la pantalla principal no funciona; espera que busque en sus bases de datos. Alcance decidido con el usuario: filtrado LOCAL de las conexiones guardadas (nombre/engine/host), sin llamadas al backend. El input existe en App.svelte:136-143 (placeholder \"Search connections, pins, and recents...\", hint Ctrl K) sin bind:value ni oninput. El filtrado debe vivir en un modulo puro (patron KES-5: src/lib/*.ts + .test.ts) y el componente quedarse fino.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Escribir en la barra filtra la lista de conexiones guardadas al instante por nombre, engine y host, sin distinguir mayusculas y sin invocar al backend",
+        "El filtrado vive en un modulo puro de src/lib/ con su .test.ts propio; el componente solo lo consume",
+        "Con filtro activo y cero resultados se muestra un estado vacio claro (\"No connections match\") y un boton para limpiar el filtro cuando hay texto",
+        "Ctrl+K enfoca la barra de busqueda (el hint Ctrl K ya se muestra en la UI)",
+        "Baseline doble verde: cargo build/test/clippy --all-targets --all-features -- -D warnings/fmt, npm test/build/check:ts/check",
+        "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
+      ]
+    },
+    {
+      "id": "KES-45",
+      "nombre": "Recents: conexiones abiertas recientemente, persistidas entre sesiones",
+      "descripcion": "Reporte del usuario (2026-10-09): los Recientes de la home no funcionan. Hoy son 5 tarjetas hardcodeadas en App.svelte (const recents, linea 152, sin onclick ni datos reales). Alcance decidido con el usuario: recents = conexiones abiertas recientemente, persistidas entre sesiones; clic en la tarjeta para reabrir. Requiere un pequeno backend (p.ej. lista ordenada de ids en config.json, comando list_recents, patron config.rs) o derivacion equivalente; las 5 tarjetas de ejemplo desaparecen.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Abrir una conexion la mueve al frente de Recents; las 5 tarjetas hardcodeadas desaparecen",
+        "Los recents persisten entre sesiones (almacenamiento en Rust, patron config.rs; nuevo comando o extension de uno existente)",
+        "Clic en una tarjeta recent abre esa conexion con el mismo flujo que abrirla desde Saved Connections",
+        "La lista tiene tope (p.ej. 5), no repite la misma conexion y una conexion borrada no queda en recents; hay test Rust para el tope y la poda",
+        "Baseline doble verde: cargo build/test/clippy --all-targets --all-features -- -D warnings/fmt, npm test/build/check:ts/check",
+        "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
+      ]
+    },
+    {
+      "id": "KES-46",
+      "nombre": "Importar conexion desde fichero JSON (boton Import/Export de la home)",
+      "descripcion": "Reporte del usuario (2026-10-09): el boton \"Import / Export\" de la home no hace nada (App.svelte:166, sin onclick). Alcance decidido con el usuario (textual): \"Deberia de Importar una base de datos, se selecciona un fichero json con el tipo de db y ahi ya difiere: si es mysql pues la configuracion de usuario contrasena tabla ip puerto y todo eso; en sqlite pues lo necesario. exportar no hace falta\". Es decir: importar SOLO (sin exportar), desde un fichero JSON que describe la conexion, con campos segun engine (espejo del CONTRACT de ConnectionForm: sqlite -> nombre+ruta; mysql/mariadb -> nombre+host+puerto+usuario+contrasena+bbdd; redis -> nombre+host+puerto+contrasena+indice). Implica anadir el plugin de dialogo nativo (tauri-plugin-dialog + @tauri-apps/plugin-dialog + capability) porque hoy no hay picker en el proyecto (KES-10 exporta a un directorio). Las credenciales del fichero se guardan igual que las escritas a mano (en claro; pendiente KES-13 cifrado).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El boton de la home abre un selector nativo de fichero JSON (plugin dialog Tauri; el label puede pasar a \"Import\") y ya no es un boton muerto",
+        "El JSON se valida contra el esquema por engine antes de guardar; formato invalido o engine desconocido muestran un error claro sin tocar el estado",
+        "Campos por engine, espejo del CONTRACT de ConnectionForm: sqlite -> nombre+ruta; mysql/mariadb -> nombre+host+puerto+usuario+contrasena+bbdd; redis -> nombre+host+puerto+contrasena+indice",
+        "Al importar, la conexion se guarda via save_connection y aparece en la lista; importar un duplicado (misma ruta, o mismo host+bbdd) se detecta y avisa antes de guardar",
+        "Parseo/validacion en modulo puro de src/lib/ con .test.ts propio (KS-5 pattern); el picker y el guardado quedan en el componente",
+        "Baseline doble verde: cargo build/test/clippy --all-targets --all-features -- -D warnings/fmt, npm test/build/check:ts/check",
+        "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
+      ]
     }
   ]
 }
