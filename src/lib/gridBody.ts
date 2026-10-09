@@ -12,7 +12,7 @@
  * input alive — a thousand rows of DOM for a single editor.
  */
 
-export interface BodyPlan {
+interface BodyPlan {
   /** First page row the window mounts, inclusive. */
   first: number;
   /** Last page row the window mounts, exclusive. */
