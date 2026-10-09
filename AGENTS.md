@@ -6,16 +6,15 @@
 
 ## Code style — comments
 
-**The default is no comment.** A comment is not how you explain code — it is how you record a fact the code cannot state. Write one only when something is true that the code, the types, the tests and the history all fail to carry, and prefer to carry it *structurally* instead: a name, a type, a test, a doc comment. A comment is paid for by every future reader, including the ones who skip it.
+**Zero comments in the body of code.** No comment is written inside a function body or mid-code — not to explain a line, not to narrate a change, not to mark a section. If the code cannot be understood, the fix is to rewrite it: rename, extract, split, delete. Commenting confusing code hides the problem instead of solving it; a comment is paid for by every future reader, including the ones who skip it.
 
-- **Do not restate the code.** `// increment the counter`, `// returns Ok on success`, `// loop over rows` — the next line says it better. Never explain code that is not complicated.
-- **No change narration, ticket banners or decorative rules.** No `// KES-5: ...` headers, no `/* ---- section ---- */` dividers. The owner considers that style noise: **do not add more, and remove it in code you touch.** It is a small, bounded debt, not a sweep — measured at `main` (`a4c93f5`), **8** inline `// KES-N` banners (of the 77 lines under `src/`, `src-tauri/src/` and `src-tauri/tests/` that mention a ticket id — the rest are `//!`/`///` docs, string data and UI copy) and **2** `// ----` divider pairs, in `config.rs` and `queries.rs`. Ticket traceability belongs in the **commit message** and `backlog.json`, never in the source.
+- **The only inline comment admitted is a TODO** that records genuinely pending work, has no ticket yet, and names the ticket it belongs to (e.g. `// TODO: wire the KES-N key browser, then drop MAX_KEYS_LISTED.`). Everything else inline — restating the code, change narration, ticket banners, section dividers, commented-out code — is out.
 - **No commented-out code.** Delete it — `git log` remembers it. A parked dead block hides the behaviour that is actually live.
-- **Explain WHY, not WHAT** — only when the reason is not recoverable from the code, the types, the tests or the history: a non-obvious invariant, a deliberate trade-off, a driver/server quirk being worked around, a security constraint.
-- **Needing a comment is a code smell to fix first.** Before commenting hard-to-read code, treat it as a candidate for simplification — rename, extract, split, delete. Only what survives and is *still* non-obvious earns a comment; comments are not a substitute for readable structure.
+- **No change narration, ticket banners or decorative rules.** No `// KES-5: ...` headers, no `/* ---- section ---- */` or `// ----` dividers. Ticket traceability belongs in the **commit message** and `backlog.json`, never in the source. Do not add more, and remove it in code you touch. It is a small, bounded debt, not a sweep — measured at `main` (`337394e`): **8** inline `// KES-N` banners under `src/`, `src-tauri/src/` and `src-tauri/tests/` — **5** inside function bodies (`config.rs:733`, `db/redis.rs:78`, `python.rs:504` & `:593`, `test_env.rs:46`) and **3** in file-header blocks, which the rule protects (`QueryExplorer.svelte:2`, `SchemaTree.svelte:9`, `QueryWorkspace.svelte:3`) — of the **77** lines that mention a ticket id; the rest are `//!`/`///` docs (50) and string data / UI copy (19). Decorative dividers: **2** `// ----` pairs (`config.rs`, `queries.rs`) and **5** `/* ==== */` section blocks in `src/app.css`.
 
-**This does not forbid meaningful documentation**, which is expected wherever it carries information the code cannot state about itself:
+**This does not forbid documentation**, which is expected wherever it carries information the code cannot state about itself:
 
+- The file-header block: the documentation comment at the top of a file saying what the file owns — e.g. `DataGrid.svelte`'s header, which explains the race between a background read and an in-flight write.
 - ADRs and design notes in `docs/` (`adr-001-stack.md` … `adr-007-import-export.md`).
 - Module-level docs (`//!`) saying what a module owns and pointing to its ADR — e.g. `db/redis.rs`, `db/connector.rs`.
 - `///` doc comments on public items and contracts — e.g. the KES-3 config contract in `config.rs`, or why the `Connector` trait requires `Send` (`db/connector.rs`, rationale in `adr-002-connectors.md`).
@@ -24,15 +23,17 @@
 Good / bad:
 
 ```rust
-// Bad: restates the signature, narrates the ticket — which is already in the
-// commit message and backlog.json.
-// KES-5: list keys using SCAN instead of KEYS.
-fn list_keys(conn: &Conn, pattern: &str) -> Result<Vec<String>> { … }
-
-// Good: the reason, plus the cost of getting it wrong.
+// Bad: an inline comment in the body. The rule admits only a TODO here; this
+// reason belongs in the file header, a //! module doc or an ADR instead.
 fn list_keys(conn: &Conn, pattern: &str) -> Result<Vec<String>> {
     // SCAN is cursor-based and incremental; KEYS would block the server for the
     // whole keyspace, so the listing is bounded by MAX_KEYS_LISTED instead.
+    …
+}
+
+// Good: the only inline comment the rule allows — pending work naming its ticket.
+fn list_keys(conn: &Conn, pattern: &str) -> Result<Vec<String>> {
+    // TODO: wire the KES-N key browser, then drop MAX_KEYS_LISTED.
     …
 }
 ```
