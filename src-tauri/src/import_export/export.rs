@@ -75,7 +75,7 @@ pub struct TableExportRequest {
 ///
 /// Same precedent as `queries/` (KES-9): the backend owns the path, no dialog
 /// plugin, and the command hands the absolute path back to the UI.
-pub fn exports_dir() -> PathBuf {
+pub(crate) fn exports_dir() -> PathBuf {
     kestrel_config_dir().join("exports")
 }
 

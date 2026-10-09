@@ -112,20 +112,20 @@ fn lock_err(_: std::sync::PoisonError<std::sync::MutexGuard<'_, Option<Running>>
 
 /// Evento de salida por línea (payload de `python://output`).
 #[derive(Debug, Clone, Serialize)]
-pub struct OutputEvent {
+pub(crate) struct OutputEvent {
     pub stream: &'static str,
     pub line: String,
 }
 
 /// Evento de arranque (payload de `python://start`).
 #[derive(Debug, Clone, Serialize)]
-pub struct StartEvent {
+pub(crate) struct StartEvent {
     pub pid: u32,
 }
 
 /// Evento final (payload de `python://exit`).
 #[derive(Debug, Clone, Serialize)]
-pub struct ExitEvent {
+pub(crate) struct ExitEvent {
     pub code: i32,
 }
 
@@ -137,7 +137,7 @@ pub struct ExitEvent {
 /// podía divergir del path que usa la app). El path resuelto se pasa al hijo
 /// vía la env `KESTREL_CONFIG` en [`spawn_python`] — esa env es *salida* hacia
 /// el subproceso, no un override de entrada para el runner.
-pub fn config_path() -> PathBuf {
+pub(crate) fn config_path() -> PathBuf {
     crate::config::kestrel_config_dir().join("connections.json")
 }
 
@@ -147,7 +147,7 @@ pub fn find_python3() -> Option<PathBuf> {
 }
 
 /// Busca `python3` en un PATH dado (inyectable para tests).
-pub fn find_python3_from(path_env: &std::ffi::OsStr) -> Option<PathBuf> {
+pub(crate) fn find_python3_from(path_env: &std::ffi::OsStr) -> Option<PathBuf> {
     let exe = if cfg!(windows) {
         "python3.exe"
     } else {
@@ -184,7 +184,7 @@ fn unique_run_dir() -> PathBuf {
 /// `db` solo se inyecta si hay conexión: sin ella el script falla con
 /// `NameError: name 'db' is not defined`, que dice lo que falta, en vez de un
 /// `AttributeError` sobre `None`.
-pub const LAUNCHER: &str = r#"
+pub(crate) const LAUNCHER: &str = r#"
 import os
 import runpy
 
@@ -201,22 +201,21 @@ runpy.run_path(os.environ["KESTREL_SCRIPT"], init_globals=_globals, run_name="__
 /// Los tres ficheros de una ejecución, todos en el mismo directorio temporal
 /// (el que va en `PYTHONPATH`, de modo que el launcher importe el helper de al
 /// lado).
-pub struct PreparedRun {
+pub(crate) struct PreparedRun {
     pub dir: PathBuf,
     pub script_path: PathBuf,
     pub launcher_path: PathBuf,
-    pub helper_path: PathBuf,
 }
 
 /// Escribe `script.py` (verbatim), `launcher.py` y `kestrel.py` en un directorio
 /// temporal nuevo.
-pub fn prepare_run_dir(script: &str) -> Result<PreparedRun, String> {
+pub(crate) fn prepare_run_dir(script: &str) -> Result<PreparedRun, String> {
     let dir = unique_run_dir();
     fs::create_dir_all(&dir)
         .map_err(|e| format!("no se pudo crear el directorio temporal: {e}"))?;
     let script_path = write_run_file(&dir, "script.py", script, "el script temporal")?;
     let launcher_path = write_run_file(&dir, "launcher.py", LAUNCHER, "el launcher")?;
-    let helper_path = write_run_file(
+    write_run_file(
         &dir,
         "kestrel.py",
         include_str!("python/kestrel.py"),
@@ -226,7 +225,6 @@ pub fn prepare_run_dir(script: &str) -> Result<PreparedRun, String> {
         dir,
         script_path,
         launcher_path,
-        helper_path,
     })
 }
 
@@ -241,7 +239,7 @@ fn write_run_file(dir: &Path, name: &str, contents: &str, what: &str) -> Result<
 /// `connection_id` es el de la conexión activa: se exporta como
 /// `KESTREL_CONNECTION_ID` y, si falta o está vacío, se **suprime** del entorno
 /// del hijo para que un valor heredado no pueda montar una conexión fantasma.
-pub fn spawn_python(
+pub(crate) fn spawn_python(
     python: &Path,
     run: &PreparedRun,
     config: &Path,

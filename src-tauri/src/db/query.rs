@@ -360,7 +360,7 @@ pub async fn run_query(
 /// Kept off the trait until an engine needs its own batch semantics: one round
 /// trip per statement costs nothing for the handful of statements a person runs
 /// from an editor, and it is what makes the failing line exact.
-pub fn execute_statements(
+pub(crate) fn execute_statements(
     connector: &mut dyn Connector,
     statements: &[QueryStatement],
 ) -> (Vec<QueryResult>, Option<StatementFailure>) {
@@ -386,7 +386,7 @@ pub fn execute_statements(
 
 /// A statement that failed, with the place it started and the engine's own message.
 #[derive(Debug)]
-pub struct StatementFailure {
+pub(crate) struct StatementFailure {
     pub error: ConnectorError,
     /// 0-based index of the statement inside the run.
     pub index: usize,

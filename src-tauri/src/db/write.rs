@@ -82,7 +82,7 @@ impl EditValue {
 
 /// A value ready to bind, independent of the engine's binding type.
 #[derive(Debug, Clone, PartialEq)]
-pub enum BindValue {
+pub(crate) enum BindValue {
     Null,
     Integer(i64),
     Real(f64),
@@ -181,7 +181,7 @@ struct AnchorPredicate {
 
 /// A statement ready to run, with the values to bind in order.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WritePlan {
+pub(crate) struct WritePlan {
     pub sql: String,
     pub values: Vec<BindValue>,
     /// The query that proves a keyless anchor names exactly one row. `None` when
@@ -195,7 +195,7 @@ pub struct WritePlan {
 /// "one, or not one", and counting a whole table to learn that would be the most
 /// expensive thing in the request.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RowMatchCheck {
+pub(crate) struct RowMatchCheck {
     pub sql: String,
     pub values: Vec<BindValue>,
 }
@@ -438,7 +438,7 @@ fn known_column<'a>(
 /// text has to be read as the column the user is filling in. Numbers the grid did
 /// report therefore take the same path as typed text, and the two spellings of
 /// "42" cannot end up stored differently.
-pub fn bind_column_value(
+pub(crate) fn bind_column_value(
     column: &SchemaColumn,
     value: EditValue,
 ) -> Result<BindValue, ConnectorError> {
@@ -469,7 +469,7 @@ pub fn bind_column_value(
 /// compares storage classes for a column that carries no affinity, so the integer
 /// `5` and the text `'5'` of such a column are not the same value, and a re-typed
 /// anchor would match nothing at all.
-pub fn bind_anchor_value(value: EditValue) -> Result<BindValue, ConnectorError> {
+pub(crate) fn bind_anchor_value(value: EditValue) -> Result<BindValue, ConnectorError> {
     Ok(match value {
         EditValue::Null => BindValue::Null,
         EditValue::Integer(value) => BindValue::Integer(value),
