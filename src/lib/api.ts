@@ -44,6 +44,12 @@ export function testConnection(config: ConnectionEntry): Promise<ConnectionTestI
   return invoke("test_connection", { config });
 }
 
+/** Import a connection from a JSON file the user picked; resolves with the
+ *  persisted entry (fresh uuid). Backend: `config::import_connection`. */
+export function importConnection(path: string): Promise<ConnectionEntry> {
+  return invoke("import_connection", { path });
+}
+
 /** Introspect the schema of a saved connection (tables/views → columns,
  * PK/FKs/indexes). Runs on a blocking thread pool in Rust. */
 export function getSchema(config: ConnectionEntry): Promise<SchemaTree> {

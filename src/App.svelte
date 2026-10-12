@@ -1,13 +1,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
   import ConnectionCard from "./lib/components/ConnectionCard.svelte";
   import ConnectionForm from "./lib/components/ConnectionForm.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import LineIcon from "./lib/components/LineIcon.svelte";
+  import NoticeBanner from "./lib/components/NoticeBanner.svelte";
   import WindowControls from "./lib/components/WindowControls.svelte";
   import WorkspaceShell from "./lib/components/WorkspaceShell.svelte";
-  import { deleteConnection, describeInvokeError, listConnections } from "./lib/api";
+  import {
+    deleteConnection,
+    describeInvokeError,
+    importConnection,
+    listConnections,
+  } from "./lib/api";
   import { filterConnections } from "./lib/connectionFilter";
+  import type { TransferNotice } from "./lib/importExport";
   import type { ConnectionEntry } from "./lib/types";
   import type { LineIconName } from "./lib/icons";
 
@@ -34,6 +42,8 @@
   let deleting = $state<ConnectionEntry | null>(null);
   let deletingBusy = $state(false);
   let deleteError = $state<string | null>(null);
+  let importBusy = $state(false);
+  let importNotice = $state<TransferNotice | null>(null);
   let opened = $state<ConnectionEntry | null>(null);
   let query = $state("");
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -104,6 +114,26 @@
   function clearSearch() {
     query = "";
     searchInput?.focus();
+  }
+
+  async function onImportClick() {
+    importNotice = null;
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (typeof selected !== "string") return;
+    importBusy = true;
+    try {
+      const saved = await importConnection(selected);
+      importNotice = { tone: "ok", message: `Imported ${saved.name}`, path: null };
+      await loadConnections();
+    } catch (err) {
+      importNotice = { tone: "error", message: describeInvokeError(err), path: null };
+    } finally {
+      importBusy = false;
+    }
   }
 </script>
 
@@ -205,9 +235,13 @@
           <div class="section-header">
             <h2 class="section-title">Saved Connections</h2>
             <div class="section-actions">
-              <button class="btn btn-secondary" type="button">
-                Import / Export
-                <LineIcon name="chevronDown" />
+              <button
+                class="btn btn-secondary"
+                type="button"
+                onclick={onImportClick}
+                disabled={importBusy}
+              >
+                Import
               </button>
               <button class="btn btn-primary" type="button" onclick={openCreate}>
                 <LineIcon name="plus" />
@@ -223,6 +257,12 @@
               New folder
             </button>
           </div>
+
+          {#if importNotice}
+            <div class="import-notice">
+              <NoticeBanner notice={importNotice} />
+            </div>
+          {/if}
 
           {#if backendError}
             <p class="backend-error" role="alert">
@@ -303,6 +343,10 @@
   }
   .backend-error-detail {
     color: var(--text-muted);
+  }
+
+  .import-notice {
+    margin-top: 12px;
   }
 
   .grid-note {
