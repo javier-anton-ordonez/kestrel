@@ -843,9 +843,9 @@
       "id": "KES-44",
       "nombre": "La barra de busqueda de la home no busca nada: filtrar conexiones guardadas",
       "descripcion": "Reporte del usuario (2026-10-09): la barra de busqueda de la pantalla principal no funciona; espera que busque en sus bases de datos. Alcance decidido con el usuario: filtrado LOCAL de las conexiones guardadas (nombre/engine/host), sin llamadas al backend. El input existe en App.svelte:136-143 (placeholder \"Search connections, pins, and recents...\", hint Ctrl K) sin bind:value ni oninput. El filtrado debe vivir en un modulo puro (patron KES-5: src/lib/*.ts + .test.ts) y el componente quedarse fino.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-12",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
