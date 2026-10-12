@@ -879,6 +879,14 @@ mod tests {
             "an id with no saved connection is skipped"
         );
 
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("read")).expect("parse");
+        assert_eq!(
+            after["recents"],
+            serde_json::json!(["ghost", beta.id.clone()]),
+            "resolving is read-only: the dangling id is still in the file"
+        );
+
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -927,10 +935,16 @@ mod tests {
         store
             .upsert(sqlite_entry("alpha", "/tmp/alpha.db"))
             .expect("seed");
+        let before = std::fs::read_to_string(store.config_file()).expect("read");
 
         let err = store.touch_recent("missing").expect_err("unknown id");
         assert!(err.contains("missing"), "the error names the id: {err}");
         assert!(store.list_recents().expect("list recents").is_empty());
+        assert_eq!(
+            std::fs::read_to_string(store.config_file()).expect("read"),
+            before,
+            "a rejected touch rewrites nothing"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
