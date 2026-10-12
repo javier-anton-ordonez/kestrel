@@ -21,6 +21,7 @@ function installFakeBackend(initial: ConnectionEntry[]): void {
   };
   setInvoke(async (command: string) => {
     if (command === "list_connections") return [...db.connections.values()];
+    if (command === "list_recents") return [];
     if (command === "plugin:dialog|open") return db.dialogPath;
     if (command === "import_connection") {
       db.importCalls += 1;

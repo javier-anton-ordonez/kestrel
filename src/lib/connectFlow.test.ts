@@ -17,6 +17,7 @@ function installFakeBackend(initial: ConnectionEntry[]): void {
   };
   setInvoke(async (command: string, args: Record<string, unknown>) => {
     if (command === "list_connections") return [...db.connections.values()];
+    if (command === "list_recents") return [];
     if (command === "save_connection") {
       const config = args.config as ConnectionEntry;
       db.saveCalls += 1;
