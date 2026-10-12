@@ -369,10 +369,6 @@ pub fn run_connection_test(entry: &ConnectionEntry) -> Result<ConnectionTestInfo
     })
 }
 
-// ---------------------------------------------------------------------------
-// Tauri commands — registered in `lib.rs`.
-// ---------------------------------------------------------------------------
-
 /// List all saved connections.
 #[tauri::command]
 pub fn list_connections(store: State<'_, ConfigStore>) -> Result<Vec<ConnectionEntry>, String> {
@@ -490,7 +486,9 @@ fn parse_connection_json(input: &str) -> Result<ConnectionEntry, ImportError> {
         _ => match payload.database {
             None | Some(serde_json::Value::Null) => None,
             Some(serde_json::Value::String(value)) => trim_to_option(&value),
-            Some(_) => return Err(ImportError::Schema("database must be a string".to_string())),
+            Some(_) => {
+                return Err(ImportError::Schema("database must be a string".to_string()));
+            }
         },
     };
     let entry = ConnectionEntry {
@@ -1013,5 +1011,284 @@ mod tests {
             std::env::remove_var("HOME");
         }
         // `_guard` restaura el entorno original al salir (incluido HOME).
+    }
+
+    #[test]
+    fn parse_sqlite_connection() {
+        let entry =
+            parse_connection_json(r#"{"engine":"sqlite","name":"local","path":"/tmp/app.db"}"#)
+                .expect("sqlite import parses");
+        assert_eq!(entry.engine, EngineKind::Sqlite);
+        assert_eq!(entry.name, "local");
+        assert_eq!(entry.path.as_deref(), Some("/tmp/app.db"));
+        assert_eq!(entry.host, "");
+        assert_eq!(entry.port, None);
+    }
+
+    #[test]
+    fn parse_mysql_and_mariadb_connections() {
+        let mysql = parse_connection_json(
+            r#"{"engine":"mysql","name":"prod","host":"db.internal","port":3307,"username":"root","password":"secret","database":"app"}"#,
+        )
+        .expect("mysql import parses");
+        assert_eq!(mysql.engine, EngineKind::MySql);
+        assert_eq!(mysql.host, "db.internal");
+        assert_eq!(mysql.port, Some(3307));
+        assert_eq!(mysql.username.as_deref(), Some("root"));
+        assert_eq!(mysql.password.as_deref(), Some("secret"));
+        assert_eq!(mysql.database.as_deref(), Some("app"));
+
+        let mariadb = parse_connection_json(
+            r#"{"engine":"mariadb","name":"m","host":"h","username":"u","database":"d"}"#,
+        )
+        .expect("mariadb import parses");
+        assert_eq!(mariadb.engine, EngineKind::MariaDb);
+        assert_eq!(
+            mariadb.port, None,
+            "absent port stays None; the default applies at connect"
+        );
+    }
+
+    #[test]
+    fn parse_redis_connection_accepts_index_as_string_or_number() {
+        let redis = parse_connection_json(
+            r#"{"engine":"redis","name":"cache","host":"127.0.0.1","password":"pw","database":"2"}"#,
+        )
+        .expect("redis import parses");
+        assert_eq!(redis.engine, EngineKind::Redis);
+        assert_eq!(redis.password.as_deref(), Some("pw"));
+        assert_eq!(redis.database.as_deref(), Some("2"));
+
+        let numeric = parse_connection_json(
+            r#"{"engine":"redis","name":"cache2","host":"127.0.0.1","database":3}"#,
+        )
+        .expect("numeric index parses");
+        assert_eq!(numeric.database.as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn parse_rejects_unknown_engines() {
+        for input in [
+            r#"{"engine":"postgres","name":"p","host":"h"}"#,
+            r#"{"engine":"MySQL","name":"p","host":"h"}"#,
+            r#"{"engine":"","name":"p","host":"h"}"#,
+        ] {
+            let err = parse_connection_json(input).expect_err("engine must be one of the four");
+            assert!(matches!(err, ImportError::Schema(_)), "got {err:?}");
+            assert!(err.to_string().contains("unsupported engine"), "got {err}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_invalid_ports() {
+        for port in ["0", "65536", "\"3306\"", "3306.5"] {
+            let input = format!(r#"{{"engine":"mysql","name":"p","host":"h","port":{port}}}"#);
+            let err = parse_connection_json(&input).expect_err("invalid port must fail");
+            assert!(matches!(err, ImportError::Schema(_)), "got {err:?}");
+            assert!(err.to_string().contains("port"), "got {err}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_blank_required_fields() {
+        let sqlite_no_path = r#"{"engine":"sqlite","name":"n"}"#;
+        let err = parse_connection_json(sqlite_no_path).expect_err("sqlite needs a path");
+        assert!(err.to_string().contains("path"), "got {err}");
+
+        let sqlite_blank_path = r#"{"engine":"sqlite","name":"n","path":"  "}"#;
+        assert!(parse_connection_json(sqlite_blank_path).is_err());
+
+        let mysql_no_host = r#"{"engine":"mysql","name":"n"}"#;
+        let err = parse_connection_json(mysql_no_host).expect_err("mysql needs a host");
+        assert!(err.to_string().contains("host"), "got {err}");
+
+        let redis_no_host = r#"{"engine":"redis","name":"n"}"#;
+        let err = parse_connection_json(redis_no_host).expect_err("redis needs a host");
+        assert!(err.to_string().contains("host"), "got {err}");
+
+        let no_name = r#"{"engine":"sqlite","path":"/tmp/a.db"}"#;
+        assert!(parse_connection_json(no_name).is_err());
+
+        let blank_name = r#"{"engine":"mysql","name":"  ","host":"h"}"#;
+        assert!(parse_connection_json(blank_name).is_err());
+    }
+
+    #[test]
+    fn parse_rejects_bad_redis_indexes() {
+        let err =
+            parse_connection_json(r#"{"engine":"redis","name":"n","host":"h","database":"abc"}"#)
+                .expect_err("index must be an integer");
+        assert!(matches!(err, ImportError::Schema(_)), "got {err:?}");
+        assert!(err.to_string().contains("integer"), "got {err}");
+
+        let err =
+            parse_connection_json(r#"{"engine":"redis","name":"n","host":"h","database":true}"#)
+                .expect_err("boolean index is not a string or number");
+        assert!(matches!(err, ImportError::Schema(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn parse_trims_text_fields_like_the_form() {
+        let entry = parse_connection_json(
+            r#"{"engine":"mysql","name":"  shop  ","host":"  db.local  ","username":"  root  ","password":"  ","database":"  app  "}"#,
+        )
+        .expect("whitespace is normalized");
+        assert_eq!(entry.name, "shop");
+        assert_eq!(entry.host, "db.local");
+        assert_eq!(entry.username.as_deref(), Some("root"));
+        assert_eq!(
+            entry.password, None,
+            "whitespace-only password becomes unset"
+        );
+        assert_eq!(entry.database.as_deref(), Some("app"));
+    }
+
+    #[test]
+    fn parse_ignores_unknown_keys() {
+        let entry = parse_connection_json(
+            r#"{"engine":"sqlite","name":"n","path":"/tmp/a.db","id":"do-not-use","version":2,"color":"blue"}"#,
+        )
+        .expect("extra keys are ignored");
+        assert_eq!(entry.id, "", "the file can never dictate the stored id");
+    }
+
+    #[test]
+    fn parse_rejects_malformed_json() {
+        let err = parse_connection_json(r#"{ this is not json"#).expect_err("malformed");
+        assert!(matches!(err, ImportError::Parse(_)), "got {err:?}");
+        assert!(err.to_string().contains("not valid JSON"), "got {err}");
+    }
+
+    #[test]
+    fn parse_rejects_non_string_text_fields() {
+        let err = parse_connection_json(r#"{"engine":"mysql","name":42,"host":"h"}"#)
+            .expect_err("name must be a string");
+        assert!(matches!(err, ImportError::Parse(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn duplicate_by_name_is_rejected_first() {
+        let existing = vec![mysql_entry("shop")];
+        let candidate = ConnectionEntry {
+            path: Some("/other.db".to_string()),
+            ..mysql_entry("shop")
+        };
+        let err = check_duplicate(&existing, &candidate).expect_err("name collides");
+        assert!(err.to_string().contains("shop"), "got {err}");
+    }
+
+    #[test]
+    fn duplicate_sqlite_path_is_rejected() {
+        let existing = vec![sqlite_entry("a", "/tmp/same.db")];
+        let candidate = sqlite_entry("b", "/tmp/same.db");
+        let err = check_duplicate(&existing, &candidate).expect_err("path collides");
+        assert!(err.to_string().contains("/tmp/same.db"), "got {err}");
+
+        let different = sqlite_entry("b", "/tmp/other.db");
+        assert!(check_duplicate(&existing, &different).is_ok());
+    }
+
+    #[test]
+    fn duplicate_mysql_server_target_is_rejected() {
+        let existing = vec![ConnectionEntry {
+            host: "db.local".to_string(),
+            port: None,
+            database: Some("app".to_string()),
+            ..entry("a", EngineKind::MySql)
+        }];
+        let same_target = ConnectionEntry {
+            host: "db.local".to_string(),
+            port: Some(3306),
+            database: Some("app".to_string()),
+            ..entry("b", EngineKind::MariaDb)
+        };
+        let err = check_duplicate(&existing, &same_target).expect_err("host+port+db collides");
+        assert!(err.to_string().contains("db.local:3306/app"), "got {err}");
+
+        let other_db = ConnectionEntry {
+            host: "db.local".to_string(),
+            database: Some("other".to_string()),
+            ..entry("b", EngineKind::MySql)
+        };
+        assert!(check_duplicate(&existing, &other_db).is_ok());
+    }
+
+    #[test]
+    fn duplicate_redis_server_target_is_rejected() {
+        let existing = vec![ConnectionEntry {
+            host: "cache.local".to_string(),
+            port: None,
+            database: None,
+            ..entry("a", EngineKind::Redis)
+        }];
+        let same_index = ConnectionEntry {
+            host: "cache.local".to_string(),
+            port: Some(6379),
+            database: Some("0".to_string()),
+            ..entry("b", EngineKind::Redis)
+        };
+        let err = check_duplicate(&existing, &same_index).expect_err("host+port+index collides");
+        assert!(err.to_string().contains("cache.local:6379"), "got {err}");
+
+        let other_index = ConnectionEntry {
+            host: "cache.local".to_string(),
+            database: Some("2".to_string()),
+            ..entry("b", EngineKind::Redis)
+        };
+        assert!(check_duplicate(&existing, &other_index).is_ok());
+    }
+
+    #[test]
+    fn import_connection_file_saves_and_lists_the_entry() {
+        let (store, dir) = temp_store("import-e2e");
+        let file = dir.join("conn.json");
+        std::fs::write(
+            &file,
+            r#"{"engine":"sqlite","name":"imported","path":"/tmp/imported.db"}"#,
+        )
+        .expect("write import file");
+
+        let saved = import_connection_file(&store, file.to_str().unwrap()).expect("import ok");
+        assert!(!saved.id.is_empty(), "the store generated a fresh uuid");
+        assert_eq!(saved.name, "imported");
+        assert_eq!(store.list().expect("list").len(), 1);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn import_connection_file_unreadable_path_fails_cleanly() {
+        let (store, dir) = temp_store("import-unreadable");
+        let missing = dir.join("missing.json");
+        let err =
+            import_connection_file(&store, missing.to_str().unwrap()).expect_err("missing file");
+        assert!(matches!(err, ImportError::Read(_)), "got {err:?}");
+        assert!(err.to_string().contains("missing.json"), "got {err}");
+        assert_eq!(store.list().expect("list").len(), 0, "nothing was saved");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn import_duplicate_leaves_the_store_untouched() {
+        let (store, dir) = temp_store("import-dup");
+        store.upsert(mysql_entry("shop")).expect("seed");
+        let file = dir.join("dup.json");
+        std::fs::write(
+            &file,
+            r#"{"engine":"mysql","name":"shop","host":"other","database":"other"}"#,
+        )
+        .expect("write import file");
+
+        let err =
+            import_connection_file(&store, file.to_str().unwrap()).expect_err("duplicate name");
+        assert!(matches!(err, ImportError::Duplicate(_)), "got {err:?}");
+        assert_eq!(
+            store.list().expect("list").len(),
+            1,
+            "the duplicate was not saved"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
