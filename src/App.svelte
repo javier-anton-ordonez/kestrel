@@ -94,7 +94,7 @@
 
   async function onSaved() {
     closeForm();
-    await loadConnections();
+    await Promise.all([loadConnections(), loadRecents()]);
   }
 
   function cancelDelete() {

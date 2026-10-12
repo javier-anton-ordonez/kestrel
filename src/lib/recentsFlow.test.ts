@@ -37,6 +37,11 @@ function installFakeBackend(initial: ConnectionEntry[], recentIds: string[] = []
       db.recents = [id, ...db.recents.filter((recent) => recent !== id)];
       return db.recents.map(resolve).filter((conn) => conn !== null);
     }
+    if (command === "save_connection") {
+      const config = args.config as ConnectionEntry;
+      db.connections.set(config.id, config);
+      return config;
+    }
     if (command === "delete_connection") {
       const id = args.id as string;
       db.connections.delete(id);
@@ -94,6 +99,17 @@ async function settle(mounted: Awaited<ReturnType<typeof mountHome>>): Promise<v
   mounted.flush();
 }
 
+function buttonByText(
+  mounted: Awaited<ReturnType<typeof mountHome>>,
+  text: string,
+): HTMLButtonElement {
+  const button = mounted
+    .queryAll("button")
+    .find((candidate) => (candidate.textContent ?? "").trim() === text);
+  assert.ok(button, `button "${text}" is rendered`);
+  return button as HTMLButtonElement;
+}
+
 test("the Recents row renders the persisted connections, not the old sample cards", async () => {
   installFakeBackend([entry("c1", "shop"), entry("c2", "analytics")], ["c2", "c1"]);
   const mounted = await mountHome();
@@ -130,6 +146,42 @@ test("clicking a saved connection opens it and moves it to the front of Recents"
   back.click();
   await settle(mounted);
   assert.deepEqual(recentLabels(mounted), ["shop", "analytics"], "the home shows the new order");
+  mounted.unmount();
+});
+
+test("editing a connection present in Recents refreshes the card and what it opens", async () => {
+  installFakeBackend([entry("c1", "shop"), entry("c2", "analytics")], ["c1", "c2"]);
+  const mounted = await mountHome();
+  assert.deepEqual(recentLabels(mounted), ["shop", "analytics"]);
+
+  const edit = mounted.query<HTMLButtonElement>('button[aria-label="Edit connection"]');
+  assert.ok(edit, "the first card offers edit");
+  edit.click();
+  mounted.flush();
+  const name = mounted.query<HTMLInputElement>('input[placeholder="e.g. Production MySQL"]');
+  assert.ok(name, "the edit form is pre-filled");
+  name.value = "shop-2";
+  name.dispatchEvent(new window.Event("input", { bubbles: true }));
+  buttonByText(mounted, "Save changes").click();
+  await settle(mounted);
+
+  assert.deepEqual(
+    recentLabels(mounted),
+    ["shop-2", "analytics"],
+    "the Recents card follows the saved edit",
+  );
+
+  const recent = recentCards(mounted).find((card) => (card.textContent ?? "").includes("shop-2"));
+  assert.ok(recent, "the edited connection is still the first recent");
+  recent.click();
+  await settle(mounted);
+
+  assert.equal(mounted.query(".connection-card"), null, "the workspace replaced the home");
+  assert.equal(
+    mounted.query(".topbar-title")?.textContent?.trim(),
+    "shop-2",
+    "the workspace opened the entry as saved, not the stale cached one",
+  );
   mounted.unmount();
 });
 
