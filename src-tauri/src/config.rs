@@ -806,6 +806,136 @@ mod tests {
     }
 
     #[test]
+    fn recents_move_to_front_dedupe_and_cap() {
+        let (store, dir) = temp_store("recents-order");
+        let mut ids = Vec::new();
+        for name in ["one", "two", "three", "four", "five", "six"] {
+            let saved = store
+                .upsert(sqlite_entry(name, &format!("/tmp/{name}.db")))
+                .expect("seed");
+            ids.push(saved.id);
+        }
+
+        for id in &ids {
+            store.touch_recent(id).expect("touch");
+        }
+
+        let recents = store.list_recents().expect("list recents");
+        assert_eq!(recents.len(), MAX_RECENTS, "the list is capped");
+        assert_eq!(
+            recents.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            vec!["six", "five", "four", "three", "two"],
+            "most-recent-first, oldest dropped past the cap"
+        );
+
+        store.touch_recent(&ids[4]).expect("re-touch an older id");
+        let recents = store.list_recents().expect("list recents");
+        assert_eq!(
+            recents.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            vec!["five", "six", "four", "three", "two"],
+            "a re-touched id moves to the front"
+        );
+        assert_eq!(
+            recents.iter().filter(|c| c.id == ids[4]).count(),
+            1,
+            "a re-touched id is not repeated"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn recents_prune_deleted_and_unknown_ids() {
+        let (store, dir) = temp_store("recents-prune");
+        let alpha = store
+            .upsert(sqlite_entry("alpha", "/tmp/alpha.db"))
+            .expect("alpha");
+        let beta = store
+            .upsert(sqlite_entry("beta", "/tmp/beta.db"))
+            .expect("beta");
+        store.touch_recent(&alpha.id).expect("touch alpha");
+        store.touch_recent(&beta.id).expect("touch beta");
+
+        store.delete(&alpha.id).expect("delete alpha");
+        let recents = store.list_recents().expect("list recents");
+        assert_eq!(recents.len(), 1);
+        assert_eq!(recents[0].id, beta.id, "the deleted connection is gone");
+
+        let file = store.config_file();
+        let mut raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("read")).expect("parse");
+        assert_eq!(
+            raw["recents"],
+            serde_json::json!([beta.id.clone()]),
+            "delete dropped the id from the stored list"
+        );
+
+        raw["recents"] = serde_json::json!(["ghost", beta.id.clone()]);
+        std::fs::write(&file, raw.to_string()).expect("write a dangling id");
+        let recents = store.list_recents().expect("list recents");
+        assert_eq!(
+            recents.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            vec!["beta"],
+            "an id with no saved connection is skipped"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn recents_store_written_before_the_key_still_loads() {
+        let (store, dir) = temp_store("recents-backcompat");
+        std::fs::write(
+            store.config_file(),
+            r#"{"version":1,"connections":[{"id":"c1","name":"legacy","engine":"sqlite","host":"","port":null,"username":null,"password":null,"database":null,"path":"/tmp/legacy.db"}]}"#,
+        )
+        .expect("write a store without a recents key");
+
+        assert_eq!(
+            store.list().expect("list").len(),
+            1,
+            "connections still load"
+        );
+        assert_eq!(
+            store.list_recents().expect("list recents"),
+            Vec::<ConnectionEntry>::new(),
+            "an absent recents key means no recents"
+        );
+
+        let recents = store
+            .touch_recent("c1")
+            .expect("touching a legacy connection works");
+        assert_eq!(recents.len(), 1);
+        assert_eq!(recents[0].name, "legacy");
+
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(store.config_file()).expect("read"))
+                .expect("parse");
+        assert_eq!(
+            raw["connections"].as_array().expect("array").len(),
+            1,
+            "the next save keeps the connections"
+        );
+        assert_eq!(raw["recents"], serde_json::json!(["c1"]));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn touch_unknown_id_leaves_the_store_untouched() {
+        let (store, dir) = temp_store("recents-unknown");
+        store
+            .upsert(sqlite_entry("alpha", "/tmp/alpha.db"))
+            .expect("seed");
+
+        let err = store.touch_recent("missing").expect_err("unknown id");
+        assert!(err.contains("missing"), "the error names the id: {err}");
+        assert!(store.list_recents().expect("list recents").is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn missing_file_starts_empty_and_first_save_writes_contract_shape() {
         let (store, dir) = temp_store("missing");
         assert_eq!(store.list().expect("empty"), Vec::<ConnectionEntry>::new());
