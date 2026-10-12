@@ -861,7 +861,7 @@
       "id": "KES-45",
       "nombre": "Recents: conexiones abiertas recientemente, persistidas entre sesiones",
       "descripcion": "Reporte del usuario (2026-10-09): los Recientes de la home no funcionan. Hoy son 5 tarjetas hardcodeadas en App.svelte (const recents, linea 152, sin onclick ni datos reales). Alcance decidido con el usuario: recents = conexiones abiertas recientemente, persistidas entre sesiones; clic en la tarjeta para reabrir. Requiere un pequeno backend (p.ej. lista ordenada de ids en config.json, comando list_recents, patron config.rs) o derivacion equivalente; las 5 tarjetas de ejemplo desaparecen.",
-      "estado": "Doing",
+      "estado": "Review",
       "prioridad": "P2",
       "fecha_inicio": "2026-10-12",
       "fecha_fin": null,
