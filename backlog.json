@@ -879,17 +879,17 @@
       "id": "KES-46",
       "nombre": "Importar conexion desde fichero JSON (boton Import/Export de la home)",
       "descripcion": "Reporte del usuario (2026-10-09): el boton \"Import / Export\" de la home no hace nada (App.svelte:166, sin onclick). Alcance decidido con el usuario (textual): \"Deberia de Importar una base de datos, se selecciona un fichero json con el tipo de db y ahi ya difiere: si es mysql pues la configuracion de usuario contrasena tabla ip puerto y todo eso; en sqlite pues lo necesario. exportar no hace falta\". Es decir: importar SOLO (sin exportar), desde un fichero JSON que describe la conexion, con campos segun engine (espejo del CONTRACT de ConnectionForm: sqlite -> nombre+ruta; mysql/mariadb -> nombre+host+puerto+usuario+contrasena+bbdd; redis -> nombre+host+puerto+contrasena+indice). Implica anadir el plugin de dialogo nativo (tauri-plugin-dialog + @tauri-apps/plugin-dialog + capability) porque hoy no hay picker en el proyecto (KES-10 exporta a un directorio). Las credenciales del fichero se guardan igual que las escritas a mano (en claro; pendiente KES-13 cifrado).",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-10-12",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "El boton de la home abre un selector nativo de fichero JSON (plugin dialog Tauri; el label puede pasar a \"Import\") y ya no es un boton muerto",
-        "El JSON se valida contra el esquema por engine antes de guardar; formato invalido o engine desconocido muestran un error claro sin tocar el estado",
+        "El boton de la home abre un selector nativo de fichero JSON (plugin dialog de Tauri; el label puede pasar a \"Import\") y ya no es un boton muerto",
+        "El JSON se valida contra el esquema por engine antes de guardar; formato invalido o engine desconocido muestran un error claro sin tocar el estado de conexiones",
         "Campos por engine, espejo del CONTRACT de ConnectionForm: sqlite -> nombre+ruta; mysql/mariadb -> nombre+host+puerto+usuario+contrasena+bbdd; redis -> nombre+host+puerto+contrasena+indice",
         "Al importar, la conexion se guarda via save_connection y aparece en la lista; importar un duplicado (misma ruta, o mismo host+bbdd) se detecta y avisa antes de guardar",
-        "Parseo/validacion en modulo puro de src/lib/ con .test.ts propio (KS-5 pattern); el picker y el guardado quedan en el componente",
+        "Parseo y validacion del JSON en Rust, como funcion pura junto al modelo de conexion de config.rs (patron KES-3, una sola fuente de verdad sin drift TS/Rust), con tests unitarios Rust; el frontend queda fino (boton -> plugin dialog -> invoke -> aviso de resultado); el picker nativo no es testeable headless, el flujo se verifica manualmente en tauri dev y los casos de parseo en los tests",
         "Baseline doble verde: cargo build/test/clippy --all-targets --all-features -- -D warnings/fmt, npm test/build/check:ts/check",
         "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
       ]
