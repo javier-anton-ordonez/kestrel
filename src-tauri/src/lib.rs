@@ -17,7 +17,7 @@ use tauri::Manager;
 /// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
 ///   managed as app state.
 /// - Commands: `list_connections`, `save_connection`, `delete_connection`,
-///   `test_connection` (see `config.rs`), `get_schema` (see `db::schema`),
+///   `test_connection`, `import_connection` (see `config.rs`), `get_schema` (see `db::schema`),
 ///   `get_table_page` (see `db::grid`), `insert_row`, `update_row`,
 ///   `delete_rows` (see `db::write`), the seven `queries::*` commands (see
 ///   `queries.rs`),
@@ -39,6 +39,7 @@ pub fn run() {
             config::save_connection,
             config::delete_connection,
             config::test_connection,
+            config::import_connection,
             db::schema::get_schema,
             db::grid::get_table_page,
             db::write::insert_row,
