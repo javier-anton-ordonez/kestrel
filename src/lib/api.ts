@@ -50,6 +50,18 @@ export function importConnection(path: string): Promise<ConnectionEntry> {
   return invoke("import_connection", { path });
 }
 
+/** The recently opened connections, most-recent-first. The backend caps the
+ *  list, drops repeats and skips an id with no saved connection. */
+export function listRecents(): Promise<ConnectionEntry[]> {
+  return invoke("list_recents");
+}
+
+/** Mark a connection as just opened: it moves to the front of Recents.
+ *  Resolves with the list as it now stands. */
+export function touchRecent(id: string): Promise<ConnectionEntry[]> {
+  return invoke("touch_recent", { id });
+}
+
 /** Introspect the schema of a saved connection (tables/views → columns,
  * PK/FKs/indexes). Runs on a blocking thread pool in Rust. */
 export function getSchema(config: ConnectionEntry): Promise<SchemaTree> {

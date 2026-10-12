@@ -13,28 +13,17 @@
     describeInvokeError,
     importConnection,
     listConnections,
+    listRecents,
+    touchRecent,
   } from "./lib/api";
   import { filterConnections } from "./lib/connectionFilter";
   import type { TransferNotice } from "./lib/importExport";
   import type { ConnectionEntry } from "./lib/types";
-  import type { LineIconName } from "./lib/icons";
-
-  interface RecentItem {
-    label: string;
-    icon: LineIconName;
-  }
-
-  const recents: RecentItem[] = [
-    { label: "Sample: Export orders by sta...", icon: "nodes" },
-    { label: "Demo Database", icon: "drum" },
-    { label: "users", icon: "table" },
-    { label: "user_skills", icon: "table" },
-    { label: "skills", icon: "table" },
-  ];
 
   const version = "Version 0.1.0";
 
   let connections = $state<ConnectionEntry[]>([]);
+  let recents = $state<ConnectionEntry[]>([]);
   let loading = $state(true);
   let backendError = $state<string | null>(null);
   let formOpen = $state(false);
@@ -62,7 +51,31 @@
     }
   }
 
-  onMount(loadConnections);
+  async function loadRecents() {
+    try {
+      recents = await listRecents();
+    } catch {
+      recents = [];
+    }
+  }
+
+  async function loadHome() {
+    await Promise.all([loadConnections(), loadRecents()]);
+  }
+
+  onMount(loadHome);
+
+  /**
+   * Open the workspace for a connection and record it as recent. Recording is
+   * bookkeeping: if the write fails the workspace stays open and Recents keeps
+   * the list the home last loaded.
+   */
+  function openConnection(conn: ConnectionEntry) {
+    opened = conn;
+    void touchRecent(conn.id)
+      .then((next) => (recents = next))
+      .catch(() => {});
+  }
 
   function openCreate() {
     editing = null;
@@ -81,7 +94,7 @@
 
   async function onSaved() {
     closeForm();
-    await loadConnections();
+    await Promise.all([loadConnections(), loadRecents()]);
   }
 
   function cancelDelete() {
@@ -96,7 +109,7 @@
     try {
       await deleteConnection(deleting.id);
       deleting = null;
-      await loadConnections();
+      await Promise.all([loadConnections(), loadRecents()]);
     } catch (err) {
       deleteError = describeInvokeError(err);
     } finally {
@@ -217,19 +230,25 @@
           <span class="kbd">Ctrl K</span>
         </div>
 
-        <section class="home-section">
-          <h2 class="section-title">Recents</h2>
-          <div class="recents-row">
-            {#each recents as item (item.label)}
-              <button class="recent-card" type="button">
-                <span class="recent-card-icon {item.icon === 'table' ? 'recent-card-icon--table' : ''}">
-                  <LineIcon name={item.icon} />
-                </span>
-                <span class="recent-card-label">{item.label}</span>
-              </button>
-            {/each}
-          </div>
-        </section>
+        {#if recents.length > 0}
+          <section class="home-section">
+            <h2 class="section-title">Recents</h2>
+            <div class="recents-row">
+              {#each recents as recent (recent.id)}
+                <button
+                  class="recent-card"
+                  type="button"
+                  title={`Open ${recent.name}`}
+                  aria-label={`Open ${recent.name}`}
+                  onclick={() => openConnection(recent)}
+                >
+                  <span class="recent-card-icon"><LineIcon name="drum" /></span>
+                  <span class="recent-card-label">{recent.name}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
 
         <section class="home-section">
           <div class="section-header">
@@ -298,7 +317,7 @@
               {#each filtered as conn (conn.id)}
                 <ConnectionCard
                   connection={conn}
-                  onOpen={() => (opened = conn)}
+                  onOpen={openConnection}
                   onEdit={openEdit}
                   onDelete={(del) => {
                     deleting = del;

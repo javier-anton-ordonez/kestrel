@@ -532,9 +532,6 @@ button {
   color: var(--text-primary);
 }
 
-/* ============================================================
-   Recents row (spec §Sección de elementos recientes)
-   ============================================================ */
 .recents-row {
   display: flex;
   flex-wrap: wrap;
@@ -573,9 +570,6 @@ button {
   place-items: center;
   flex-shrink: 0;
   color: inherit;
-}
-.recent-card-icon--table {
-  color: var(--green);
 }
 
 .recent-card-label {
