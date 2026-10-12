@@ -574,9 +574,6 @@ button {
   flex-shrink: 0;
   color: inherit;
 }
-.recent-card-icon--table {
-  color: var(--green);
-}
 
 .recent-card-label {
   overflow: hidden;
