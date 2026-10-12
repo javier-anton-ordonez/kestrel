@@ -893,6 +893,23 @@
         "Baseline doble verde: cargo build/test/clippy --all-targets --all-features -- -D warnings/fmt, npm test/build/check:ts/check",
         "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con ticket"
       ]
+    },
+    {
+      "id": "KES-47",
+      "nombre": "Corregir el censo desactualizado de comentarios en AGENTS.md (Code style)",
+      "descripcion": "meta detecto (2026-10-12, auditoria de la convencion de tests) que el censo numerico de AGENTS.md seccion \"Code style - comments\", fijado en 337394e (v13), ha envejecido con KES-44/45: banners inline `// KES-N` = 9 (no 8; connectionFilter.test.ts:1 es nuevo), pares de divisores `// ----` = 1 (no 2; solo queries.rs, config.rs ya no tiene), lineas que mencionan un ticket = 78 (no 77); los sub-totales 50 docs / 19 no-comentario siguen valiendo, y los numeros de linea citados se han movido (config.rs:974, python.rs:502/:591). Ademas KES-45 elimino un banner decorativo en app.css (ebbffbb), asi que el recuento de bloques `/* ==== */` tambien puede haber cambiado (AGENTS.md dice 10). Solo meta puede editar AGENTS.md.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Cifras re-medidas en el HEAD del momento (no heredadas), con los comandos del censo citados en el CHANGELOG",
+        "AGENTS.md seccion \"Code style - comments\" actualizado con las cifras reales: banners inline, pares // ----, bloques /* ==== */ de app.css, lineas totales con ticket y el split docs/no-comentario; numeros de linea corregidos",
+        "La regla en si NO cambia: solo cifras, ficheros y numeros de linea",
+        "Entrada en .opencode/CHANGELOG.md documentando la correccion (version nueva o nota en la vigente)",
+        "Los comandos del censo reproducen exactamente lo escrito (verificacion byte a byte del texto del censo)"
+      ]
     }
   ]
 }
