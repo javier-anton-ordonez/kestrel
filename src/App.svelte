@@ -7,6 +7,7 @@
   import WindowControls from "./lib/components/WindowControls.svelte";
   import WorkspaceShell from "./lib/components/WorkspaceShell.svelte";
   import { deleteConnection, describeInvokeError, listConnections } from "./lib/api";
+  import { filterConnections } from "./lib/connectionFilter";
   import type { ConnectionEntry } from "./lib/types";
   import type { LineIconName } from "./lib/icons";
 
@@ -34,6 +35,9 @@
   let deletingBusy = $state(false);
   let deleteError = $state<string | null>(null);
   let opened = $state<ConnectionEntry | null>(null);
+  let query = $state("");
+  let searchInput = $state<HTMLInputElement | null>(null);
+  const filtered = $derived(filterConnections(connections, query));
 
   async function loadConnections() {
     loading = true;
@@ -89,7 +93,21 @@
       deletingBusy = false;
     }
   }
+
+  function onHomeKeydown(event: KeyboardEvent) {
+    if (event.key.toLowerCase() === "k" && event.ctrlKey) {
+      event.preventDefault();
+      searchInput?.focus();
+    }
+  }
+
+  function clearSearch() {
+    query = "";
+    searchInput?.focus();
+  }
 </script>
+
+<svelte:window onkeydown={onHomeKeydown} />
 
 {#if opened}
   <WorkspaceShell connection={opened} onClose={() => (opened = null)} />
@@ -141,7 +159,31 @@
             placeholder="Search connections, pins, and recents..."
             spellcheck="false"
             aria-label="Search connections, pins, and recents"
+            bind:value={query}
+            bind:this={searchInput}
           />
+          {#if query !== ""}
+            <button
+              class="search-clear"
+              type="button"
+              aria-label="Clear search"
+              title="Clear search"
+              onclick={clearSearch}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          {/if}
           <span class="kbd">Ctrl K</span>
         </div>
 
@@ -203,9 +245,17 @@
                 New connection
               </button>
             </div>
+          {:else if filtered.length === 0}
+            <div class="empty-state">
+              <p class="empty-title">No connections match</p>
+              <p class="empty-copy">Nothing matches “{query}”.</p>
+              <button class="btn btn-secondary" type="button" onclick={clearSearch}>
+                Clear search
+              </button>
+            </div>
           {:else}
             <div class="connections-grid">
-              {#each connections as conn (conn.id)}
+              {#each filtered as conn (conn.id)}
                 <ConnectionCard
                   connection={conn}
                   onOpen={() => (opened = conn)}
@@ -285,5 +335,23 @@
     margin: 0 0 14px;
     font-size: var(--font-size-body);
     color: var(--text-muted);
+  }
+
+  .search-clear {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .search-clear:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
   }
 </style>
