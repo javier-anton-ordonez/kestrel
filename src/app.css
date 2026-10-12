@@ -532,9 +532,6 @@ button {
   color: var(--text-primary);
 }
 
-/* ============================================================
-   Recents row (spec §Sección de elementos recientes)
-   ============================================================ */
 .recents-row {
   display: flex;
   flex-wrap: wrap;
