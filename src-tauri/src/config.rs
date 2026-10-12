@@ -19,6 +19,12 @@
 //! Robustness: a missing **or corrupt** file starts the app with an empty store
 //! (never a crash); writes are atomic-ish (temp file + rename) so a crash in the
 //! middle cannot leave a truncated `connections.json` behind.
+//!
+//! KES-45 extends the same file with a `recents` list (connection ids, most
+//! recent first, at most [`MAX_RECENTS`]), so the home's Recents row survives a
+//! restart. The key is `serde(default)`: a file written before KES-45 loads
+//! unchanged and starts with no recents. Rationale in
+//! `docs/adr-010-recents-store.md`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -74,6 +80,10 @@ pub struct ConnectionEntry {
     pub path: Option<String>,
 }
 
+/// Number of recently opened connections the store keeps. Opening one moves it
+/// to the front; the tail beyond this cap is dropped.
+const MAX_RECENTS: usize = 5;
+
 /// Top-level file shape. A future v2 format would bump `version` and add a
 /// migration here; unknown versions are treated as empty (see [`ConfigStore`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +92,11 @@ pub struct ConnectionsFile {
     pub version: u32,
     #[serde(default)]
     pub connections: Vec<ConnectionEntry>,
+    /// Ids of the recently opened connections, most recent first, at most
+    /// [`MAX_RECENTS`] and never repeated. Absent in a file written before
+    /// KES-45 (defaults to empty).
+    #[serde(default)]
+    pub recents: Vec<String>,
 }
 
 impl Default for ConnectionsFile {
@@ -89,6 +104,7 @@ impl Default for ConnectionsFile {
         Self {
             version: 1,
             connections: Vec::new(),
+            recents: Vec::new(),
         }
     }
 }
@@ -250,12 +266,38 @@ impl ConfigStore {
         Ok(entry)
     }
 
-    /// Remove a connection by id. Idempotent: deleting an unknown id is Ok
-    /// (the UI can refresh without treating a stale row as an error).
+    /// Remove a connection by id, and the recent entry it owned. Idempotent:
+    /// deleting an unknown id is Ok (the UI can refresh without treating a
+    /// stale row as an error).
     pub fn delete(&self, id: &str) -> Result<(), String> {
         let mut file = self.load_file()?;
         file.connections.retain(|c| c.id != id);
+        file.recents.retain(|recent| recent != id);
         self.write_file(&file)
+    }
+
+    /// The recently opened connections, most-recent-first. An id that no longer
+    /// matches a saved connection is skipped, so a hand-edited or foreign id
+    /// can never reach the UI. Read-only: resolving never rewrites the file.
+    pub fn list_recents(&self) -> Result<Vec<ConnectionEntry>, String> {
+        let file = self.load_file()?;
+        Ok(resolve_recents(&file))
+    }
+
+    /// Move `id` to the front of the recent list and persist it: any earlier
+    /// occurrence is removed first (no repeats) and the tail is capped at
+    /// [`MAX_RECENTS`]. An id with no saved connection is rejected, so a stored
+    /// recent never dangles. Resolves with the list as it now stands.
+    pub fn touch_recent(&self, id: &str) -> Result<Vec<ConnectionEntry>, String> {
+        let mut file = self.load_file()?;
+        if !file.connections.iter().any(|conn| conn.id == id) {
+            return Err(format!("no saved connection with id {id}"));
+        }
+        file.recents.retain(|recent| recent != id);
+        file.recents.insert(0, id.to_string());
+        file.recents.truncate(MAX_RECENTS);
+        self.write_file(&file)?;
+        Ok(resolve_recents(&file))
     }
 
     /// Load the file, never crashing on bad content:
@@ -329,6 +371,15 @@ fn new_id() -> String {
     Uuid::new_v4().to_string()
 }
 
+/// Resolve the stored recent ids against the saved connections, keeping the
+/// stored order and dropping every id without a matching connection.
+fn resolve_recents(file: &ConnectionsFile) -> Vec<ConnectionEntry> {
+    file.recents
+        .iter()
+        .filter_map(|id| file.connections.iter().find(|conn| conn.id == *id).cloned())
+        .collect()
+}
+
 /// Map a connector error into a short, user-facing message. The engine label
 /// is kept as a prefix; driver messages ("Connection refused", access-denied,
 /// "unable to open database file") are already readable and pass through.
@@ -388,6 +439,22 @@ pub fn save_connection(
 #[tauri::command]
 pub fn delete_connection(store: State<'_, ConfigStore>, id: String) -> Result<(), String> {
     store.delete(&id)
+}
+
+/// The recently opened connections, most-recent-first (bounded, pruned).
+#[tauri::command]
+pub fn list_recents(store: State<'_, ConfigStore>) -> Result<Vec<ConnectionEntry>, String> {
+    store.list_recents()
+}
+
+/// Mark a saved connection as just opened: it moves to the front of Recents.
+/// Resolves with the new list so the home updates without a second call.
+#[tauri::command]
+pub fn touch_recent(
+    store: State<'_, ConfigStore>,
+    id: String,
+) -> Result<Vec<ConnectionEntry>, String> {
+    store.touch_recent(&id)
 }
 
 /// Test a connection against its engine and return metadata (engine version,
