@@ -404,6 +404,249 @@ pub async fn test_connection(config: ConnectionEntry) -> Result<ConnectionTestIn
         .map_err(|err| format!("connection test task failed: {err}"))?
 }
 
+/// Why importing a connection file failed, by stage. `Display` is the message
+/// the UI shows unchanged, so the command and the unit tests share one wording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportError {
+    Read(String),
+    Parse(String),
+    Schema(String),
+    Duplicate(String),
+    Save(String),
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImportError::Read(msg) => write!(f, "cannot read import file: {msg}"),
+            ImportError::Parse(msg) => write!(f, "import file is not valid JSON: {msg}"),
+            ImportError::Schema(msg) | ImportError::Duplicate(msg) | ImportError::Save(msg) => {
+                write!(f, "{msg}")
+            }
+        }
+    }
+}
+
+/// The import file's fields, all optional: the required ones are enforced per
+/// engine after deserialization, so a missing field reports exactly what is
+/// missing instead of a generic serde error. Unknown keys are ignored
+/// (forward compatibility), including `id` — an import is always a NEW
+/// connection, the store generates the uuid (see ADR-009).
+#[derive(Deserialize)]
+struct ImportPayload {
+    engine: String,
+    name: Option<String>,
+    host: Option<String>,
+    port: Option<serde_json::Value>,
+    username: Option<String>,
+    password: Option<String>,
+    database: Option<serde_json::Value>,
+    path: Option<String>,
+}
+
+/// Parse one connection from the JSON text of an import file.
+///
+/// The file mirrors the ConnectionForm CONTRACT, engine-driven: sqlite →
+/// name + path; mysql/mariadb → name + host + port + username + password +
+/// database; redis → name + host + port + password + database (the logical
+/// index). Text fields are trimmed like the form trims them; a blank optional
+/// field becomes unset, an absent port means the engine default (3306/6379)
+/// at connect time, and the redis index defaults to 0. Validation reuses
+/// [`ConnectionEntry::validate`], so the import accepts exactly what
+/// `save_connection` accepts.
+fn parse_connection_json(input: &str) -> Result<ConnectionEntry, ImportError> {
+    let payload: ImportPayload =
+        serde_json::from_str(input).map_err(|err| ImportError::Parse(err.to_string()))?;
+    let engine = match payload.engine.trim() {
+        "sqlite" => EngineKind::Sqlite,
+        "mysql" => EngineKind::MySql,
+        "mariadb" => EngineKind::MariaDb,
+        "redis" => EngineKind::Redis,
+        other => {
+            return Err(ImportError::Schema(format!(
+                "unsupported engine \"{other}\" (expected sqlite, mysql, mariadb or redis)"
+            )));
+        }
+    };
+    let port = match payload.port {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Number(number)) => match number.as_u64() {
+            Some(valid) if (1..=65535).contains(&valid) => Some(valid as u16),
+            _ => return Err(ImportError::Schema(invalid_port_message())),
+        },
+        Some(_) => return Err(ImportError::Schema(invalid_port_message())),
+    };
+    let database = match engine {
+        EngineKind::Redis => match payload.database {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(value)) => trim_to_option(&value),
+            Some(serde_json::Value::Number(number)) => Some(number.to_string()),
+            Some(_) => {
+                return Err(ImportError::Schema(
+                    "redis database must be a string or an integer index".to_string(),
+                ));
+            }
+        },
+        _ => match payload.database {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(value)) => trim_to_option(&value),
+            Some(_) => return Err(ImportError::Schema("database must be a string".to_string())),
+        },
+    };
+    let entry = ConnectionEntry {
+        id: String::new(),
+        name: payload
+            .name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string(),
+        engine,
+        host: payload
+            .host
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string(),
+        port,
+        username: payload.username.as_deref().and_then(trim_to_option),
+        password: payload.password.as_deref().and_then(trim_to_option),
+        database,
+        path: payload.path.as_deref().and_then(trim_to_option),
+    };
+    entry.validate().map_err(ImportError::Schema)?;
+    Ok(entry)
+}
+
+fn invalid_port_message() -> String {
+    "port must be an integer between 1 and 65535".to_string()
+}
+
+/// Trim like ConnectionForm's `toTrimmed`: whitespace-only optional text
+/// becomes unset, everything else keeps its trimmed value.
+fn trim_to_option(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// The redis logical index a database field connects to: absent/blank means 0,
+/// mirroring [`ConnectionEntry::to_db_config`].
+fn redis_index(database: Option<&str>) -> i64 {
+    database
+        .map(str::trim)
+        .and_then(|db| db.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Reject an import that would collide with a saved connection: same name,
+/// same sqlite path, or the same server target (host + effective port +
+/// database/index, with the engine's default port and redis index 0 applied
+/// exactly like `to_db_config` applies them at connect time).
+fn check_duplicate(
+    existing: &[ConnectionEntry],
+    candidate: &ConnectionEntry,
+) -> Result<(), ImportError> {
+    if existing.iter().any(|conn| conn.name == candidate.name) {
+        return Err(ImportError::Duplicate(format!(
+            "a connection named \"{}\" already exists",
+            candidate.name
+        )));
+    }
+    match candidate.engine {
+        EngineKind::Sqlite => {
+            let path = candidate.path.as_deref().unwrap_or("").trim();
+            if existing
+                .iter()
+                .any(|conn| conn.engine == EngineKind::Sqlite && conn.path.as_deref() == Some(path))
+            {
+                return Err(ImportError::Duplicate(format!(
+                    "a sqlite connection for \"{path}\" already exists"
+                )));
+            }
+        }
+        EngineKind::MySql | EngineKind::MariaDb => {
+            let port = candidate.port.unwrap_or(3306);
+            let database = candidate.database.as_deref().unwrap_or("");
+            if existing.iter().any(|conn| {
+                matches!(conn.engine, EngineKind::MySql | EngineKind::MariaDb)
+                    && conn.host == candidate.host
+                    && conn.port.unwrap_or(3306) == port
+                    && conn.database.as_deref().unwrap_or("") == database
+            }) {
+                return Err(ImportError::Duplicate(format!(
+                    "a {} connection to {} already exists",
+                    candidate.engine.as_str(),
+                    server_target(&candidate.host, port, database)
+                )));
+            }
+        }
+        EngineKind::Redis => {
+            let port = candidate.port.unwrap_or(6379);
+            let index = redis_index(candidate.database.as_deref());
+            if existing.iter().any(|conn| {
+                conn.engine == EngineKind::Redis
+                    && conn.host == candidate.host
+                    && conn.port.unwrap_or(6379) == port
+                    && redis_index(conn.database.as_deref()) == index
+            }) {
+                return Err(ImportError::Duplicate(format!(
+                    "a redis connection to {} already exists",
+                    server_target(&candidate.host, port, &index.to_string())
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn server_target(host: &str, port: u16, database: &str) -> String {
+    if database.is_empty() {
+        format!("{host}:{port}")
+    } else {
+        format!("{host}:{port}/{database}")
+    }
+}
+
+/// Save a parsed import after the duplicate check; the store is untouched on
+/// any error. Shared by [`import_connection_file`] and the unit tests.
+fn import_entry(
+    store: &ConfigStore,
+    entry: ConnectionEntry,
+) -> Result<ConnectionEntry, ImportError> {
+    let existing = store
+        .list()
+        .map_err(|err| ImportError::Save(format!("cannot list saved connections: {err}")))?;
+    check_duplicate(&existing, &entry)?;
+    store
+        .upsert(entry)
+        .map_err(|err| ImportError::Save(format!("cannot save the connection: {err}")))
+}
+
+/// Read an import file and save the connection it describes, exactly the
+/// sequence the `import_connection` command runs.
+fn import_connection_file(store: &ConfigStore, path: &str) -> Result<ConnectionEntry, ImportError> {
+    let raw =
+        std::fs::read_to_string(path).map_err(|err| ImportError::Read(format!("{path}: {err}")))?;
+    let entry = parse_connection_json(&raw)?;
+    import_entry(store, entry)
+}
+
+/// Import a connection from a JSON file the user picked through the native
+/// dialog plugin. Reads the file in Rust, parses and validates it per engine,
+/// rejects duplicates against the saved store and saves via the same upsert
+/// path as `save_connection`; the persisted entry (fresh uuid) is returned.
+#[tauri::command]
+pub fn import_connection(
+    store: State<'_, ConfigStore>,
+    path: String,
+) -> Result<ConnectionEntry, String> {
+    import_connection_file(store.inner(), &path).map_err(|err| err.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
