@@ -200,13 +200,16 @@ pub(crate) struct RowMatchCheck {
     pub values: Vec<BindValue>,
 }
 
-/// How many rows a write changed.
+/// How many rows a write touched.
 ///
-/// A write that changed nothing is not an error, and 0 is not a verdict to read
-/// one into: the key it named may be gone or never have been there, and on
-/// MySQL/MariaDB an UPDATE that writes the value a row already holds reports 0
-/// affected. The grid reloads the page and shows what is there, which is the only
-/// thing that can say what landed.
+/// A write that touched zero rows is not an error; it means the row the grid
+/// was looking at no longer matches what is stored anymore (another client
+/// changed or deleted it, or the value had not actually changed). The engines
+/// here report rows *matched* rather than rows *changed* (MySQL/MariaDB through
+/// `CLIENT_FOUND_ROWS`), so 0 carries that meaning rather than "nothing changed":
+/// it is "no row matched that anchor", which the frontend renders as "the row
+/// no longer matches what you saw". An engine fault travels separately and never
+/// arrives as a zero count.
 pub type AffectedRows = u64;
 
 /// Resolve the target of a write and refuse anything that is not a writable
@@ -341,14 +344,31 @@ fn anchor_bindings(
         }
     }
     for name in anchor.keys() {
-        if !required.contains(name) {
+        if !required.contains(name) && target.column(name).is_none() {
             return Err(ConnectorError::Other(format!(
                 "column '{name}' does not identify a row of '{table}'"
             )));
         }
+        if let Some(column) = target.column(name) {
+            if is_opaque_column(&column.data_type) {
+                return Err(ConnectorError::Other(format!(
+                    "a binary value of column '{}' ({}) cannot identify a row",
+                    column.name, column.data_type
+                )));
+            }
+        }
     }
-    let mut bound = Vec::with_capacity(required.len());
-    for name in &required {
+    // Compare-and-set: extra entries in the anchor are previous values of the
+    // columns being written, applied as additional equality predicates so a row
+    // that changed underneath matches nothing instead of silently overwriting.
+    let mut names_to_bind = required.clone();
+    for column in &target.columns {
+        if !names_to_bind.contains(&column.name) && anchor.contains_key(&column.name) {
+            names_to_bind.push(column.name.clone());
+        }
+    }
+    let mut bound = Vec::with_capacity(names_to_bind.len());
+    for name in &names_to_bind {
         bound.push(AnchorColumn {
             name: name.clone(),
             value: bind_anchor_value(anchor[name].clone())?,
@@ -438,10 +458,35 @@ fn known_column<'a>(
 /// text has to be read as the column the user is filling in. Numbers the grid did
 /// report therefore take the same path as typed text, and the two spellings of
 /// "42" cannot end up stored differently.
+pub fn is_opaque_column(data_type: &str) -> bool {
+    let lowered = data_type.trim().to_ascii_lowercase();
+    let head = match lowered.find('(') {
+        Some(index) => &lowered[..index],
+        None => lowered.as_str(),
+    };
+    let base = head.split_whitespace().next().unwrap_or_default();
+    matches!(
+        base,
+        // Binary types (SQLite reports none of these by name, but MySQL/MariaDB
+        // and the schema introspection do, and the abstract classifier lives
+        // here rather than in the value).
+        "blob" | "binary" | "varbinary" | "tinyblob" | "mediumblob" | "longblob"
+            // Spatial / geometry types.
+            | "geometry" | "point" | "linestring" | "polygon" | "multipoint"
+            | "multilinestring" | "multipolygon" | "geometrycollection"
+    )
+}
+
 pub(crate) fn bind_column_value(
     column: &SchemaColumn,
     value: EditValue,
 ) -> Result<BindValue, ConnectorError> {
+    if is_opaque_column(&column.data_type) {
+        return Err(ConnectorError::Other(format!(
+            "column '{}' is a binary/spatial column and cannot be written",
+            column.name
+        )));
+    }
     match value {
         EditValue::Null => Ok(BindValue::Null),
         EditValue::Blob { byte_length } => Err(binary_value_error(byte_length)),
@@ -732,15 +777,16 @@ mod tests {
             .expect_err("an empty anchor is a write to the whole table");
         assert!(err.to_string().contains("'id'"), "{err}");
 
-        // A column that is not part of the key cannot stand in for one, even with
-        // the key itself present.
+        // A value column in the anchor is not a key error with compare-and-set:
+        // it becomes an extra equality predicate, so the write only lands if the
+        // row still holds the value the grid saw.
         let request = UpdateRowRequest {
             anchor: pairs(&[("id", EditValue::Integer(4)), ("name", text("Ada"))]),
             ..request.clone()
         };
-        let err = plan_update(SqlDialect::Sqlite, "items", &target(&["id"]), &request)
-            .expect_err("a value column is not a key");
-        assert!(err.to_string().contains("does not identify a row"), "{err}");
+        let plan = plan_update(SqlDialect::Sqlite, "items", &target(&["id"]), &request)
+            .expect("a value column in the anchor is a compare-and-set predicate");
+        assert!(plan.sql.contains("AND \"name\" = ?"), "{plan:?}");
 
         let request = UpdateRowRequest {
             values: BTreeMap::new(),

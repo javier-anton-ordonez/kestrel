@@ -50,7 +50,7 @@
 // page it was showing rather than patching the row in place (`writeSucceeded`
 // says so with its `reload` flag). A failed write keeps the draft, because the
 // user's typing is still what they want to store.
-import type { SchemaObject, TableCell } from "./types";
+import type { SchemaColumn, SchemaObject, TableCell } from "./types";
 
 /** One value in the shape the backend takes (`db/write.rs`: `EditValue`). */
 export type EditValue =
@@ -63,7 +63,7 @@ export type EditValue =
 export type EditValues = Record<string, EditValue>;
 
 /** What the user typed, by column name. A column absent from it holds nothing. */
-type DraftValues = Record<string, string>;
+type DraftValues = Record<string, string | null>;
 
 /**
  * The cells a draft opened on, by column name. Empty for a row that does not exist
@@ -152,6 +152,48 @@ export function isWritable(object: Pick<SchemaObject, "kind">): boolean {
   return object.kind !== "view";
 }
 
+const OPAQUE_COLUMN_BASE_TYPES = new Set([
+  "blob",
+  "binary",
+  "varbinary",
+  "tinyblob",
+  "mediumblob",
+  "longblob",
+  "geometry",
+  "point",
+  "linestring",
+  "polygon",
+  "multipoint",
+  "multilinestring",
+  "multipolygon",
+  "geometrycollection",
+]);
+
+export function columnBaseType(dataType: string): string {
+  const lowered = dataType.trim().toLowerCase();
+  const head = lowered.includes("(") ? lowered.slice(0, lowered.indexOf("(")) : lowered;
+  return head.split(/\s+/)[0] ?? "";
+}
+
+export function columnIsOpaque(dataType: string): boolean {
+  return OPAQUE_COLUMN_BASE_TYPES.has(columnBaseType(dataType));
+}
+
+export function isOpaqueColumn(column: Pick<SchemaColumn, "dataType">): boolean {
+  return columnIsOpaque(column.dataType);
+}
+
+export function isOpaqueDataType(dataType: string): boolean {
+  return columnIsOpaque(dataType);
+}
+
+export function isEditableColumn(column: Pick<SchemaColumn, "dataType">): boolean {
+  return !isOpaqueColumn(column);
+}
+
+export const isBinaryColumn = isOpaqueColumn;
+export const isBinaryDataType = columnIsOpaque;
+
 /**
  * The text a cell shows: the wire value's own text, never a re-parsed number, so a
  * large i64 keeps every digit and a non-finite real stays visible.
@@ -194,9 +236,22 @@ export function editorPlaceholder(cell: TableCell | undefined): string {
  * A binary cell has no text to write back (the grid only ever reported its
  * length), so it is not sent rather than sent as its own description.
  */
-export function cellEditValue(cell: TableCell | undefined): EditValue | null {
+export function cellEditValue(cell: TableCell | undefined, column?: Pick<SchemaColumn, "dataType">): EditValue | null {
   if (cell === undefined || cell.type === "blob") return null;
+  if (column !== undefined && isOpaqueColumn(column)) return null;
   return cell;
+}
+
+export function cellEditValueForColumn(column: Pick<SchemaColumn, "dataType">, cell: TableCell | undefined): EditValue | null {
+  return cellEditValue(cell, column);
+}
+
+export function columnEditValue(column: Pick<SchemaColumn, "dataType">, cell: TableCell | undefined): EditValue | null {
+  return cellEditValue(cell, column);
+}
+
+export function editValueForColumn(column: Pick<SchemaColumn, "dataType">, cell: TableCell | undefined): EditValue | null {
+  return cellEditValue(cell, column);
 }
 
 /** Typed text is a value of the column's own type, decided by the backend. */
@@ -248,9 +303,10 @@ export function anchorFor(
       : object.columns.map((column) => column.name);
   const anchor: EditValues = {};
   for (const name of names) {
-    const index = object.columns.findIndex((column) => column.name === name);
-    if (index < 0) return null;
-    const value = cellEditValue(cells[index]);
+    const columnIndex = object.columns.findIndex((column) => column.name === name);
+    if (columnIndex < 0) return null;
+    const column = object.columns[columnIndex];
+    const value = cellEditValue(cells[columnIndex], column);
     if (value === null) return null;
     anchor[name] = value;
   }
@@ -261,17 +317,20 @@ export function anchorFor(
  * Whether a cell can be written back. A binary cell cannot: the grid only ever
  * reported its length, so there is no value to send. It stays readable.
  */
-function isEditableCell(cell: TableCell | undefined): boolean {
-  return cell !== undefined && cell.type !== "blob";
+function isEditableCell(cell: TableCell | undefined, column?: Pick<SchemaColumn, "dataType">): boolean {
+  if (cell === undefined || cell.type === "blob") return false;
+  if (column !== undefined && isOpaqueColumn(column)) return false;
+  return true;
 }
 
 /** Whether the editor may open on a cell of this row. */
 export function canEditCell(
-  object: Pick<SchemaObject, "kind">,
+  object: Pick<SchemaObject, "kind" | "columns">,
   cells: TableCell[],
   columnIndex: number,
 ): boolean {
-  return isWritable(object) && isEditableCell(cells[columnIndex]);
+  const column = object.columns?.[columnIndex];
+  return isWritable(object) && isEditableCell(cells[columnIndex], column);
 }
 
 /**
@@ -296,7 +355,8 @@ export function canOpenStoredDraft(
   cells: TableCell[],
   columnIndex: number,
 ): boolean {
-  return rowTakesEdits(object, cells) && isEditableCell(cells[columnIndex]);
+  const column = object.columns?.[columnIndex];
+  return rowTakesEdits(object, cells) && isEditableCell(cells[columnIndex], column);
 }
 
 /**
@@ -337,7 +397,8 @@ function newRowDraft(target: DraftTarget, originals: DraftOriginals): NewRowDraf
 function storedRowDraft(target: DraftTarget, originals: DraftOriginals): StoredRowDraft | null {
   const { object, cells, columnIndex } = target;
   const anchor = anchorFor(object, cells);
-  if (anchor === null || !isEditableCell(cells[columnIndex])) return null;
+  const column = object.columns?.[columnIndex];
+  if (anchor === null || !isEditableCell(cells[columnIndex], column)) return null;
   return {
     kind: "stored",
     values: {},
@@ -395,6 +456,17 @@ export function withDraftText(
   return { ...state, draft: { ...draft, values } };
 }
 
+/** Mark the draft's current column as an explicit NULL (distinct from untouched). */
+export function withDraftNull(state: RowEditingState, object: Pick<SchemaObject, "columns">): RowEditingState {
+  const draft = state.draft;
+  if (draft === null) return state;
+  const column = object.columns[draft.columnIndex];
+  if (column === undefined) return state;
+  const values = { ...draft.values };
+  values[column.name] = null;
+  return { ...state, draft: { ...draft, values } };
+}
+
 export function withDraftColumn(state: RowEditingState, columnIndex: number): RowEditingState {
   const draft = state.draft;
   if (draft === null) return state;
@@ -419,8 +491,9 @@ export function isDraftColumnEditable(
   const draft = state.draft;
   const column = object.columns[columnIndex];
   if (draft === null || column === undefined) return false;
+  if (isOpaqueColumn(column)) return false;
   if (draft.kind === "new") return true;
-  return isEditableCell(draft.originals[column.name]);
+  return isEditableCell(draft.originals[column.name], column);
 }
 
 /** The columns the walk visits, in table order. */
@@ -466,7 +539,8 @@ export function draftText(
   const column = object.columns[columnIndex];
   if (draft === null || column === undefined) return "";
   const typed = draft.values[column.name];
-  return typed ?? editorText(draft.originals[column.name]);
+  if (typed === undefined) return editorText(draft.originals[column.name]);
+  return typed === null ? "" : typed;
 }
 
 /**
@@ -540,11 +614,19 @@ export function draftValues(
   const draft = state.draft;
   if (draft === null) return null;
   const values: EditValues = {};
-  for (const [name, text] of Object.entries(draft.values)) {
-    if (text === "" || !object.columns.some((column) => column.name === name)) continue;
+  for (const [name, typed] of Object.entries(draft.values)) {
+    if (typed === undefined || !object.columns.some((column) => column.name === name)) continue;
     const original = draft.originals[name];
-    if (original !== undefined && editorText(original) === text) continue;
-    values[name] = textEditValue(text);
+    if (typed === null) {
+      // An explicit NULL. Leaving a NULL as it already is changes nothing, so
+      // suppress it like an unchanged text value.
+      if (original !== undefined && original.type === "null") continue;
+      values[name] = { type: "null" };
+      continue;
+    }
+    if (typed === "") continue;
+    if (original !== undefined && editorText(original) === typed) continue;
+    values[name] = textEditValue(typed);
   }
   return Object.keys(values).length > 0 ? values : null;
 }
