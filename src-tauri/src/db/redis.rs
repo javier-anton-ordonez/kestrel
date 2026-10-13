@@ -1,15 +1,19 @@
 //! Redis connector — sync `redis@1.7`.
 //!
-//! See `docs/adr-002-connectors.md` for the crate decision. Key listing uses
-//! **SCAN** (cursor based) — never KEYS, which blocks the server.
+//! See `docs/adr-002-connectors.md` for the crate decision and
+//! `docs/adr-011-redis-workspace.md` for the key browser and CLI contract. Key
+//! listing uses **SCAN** (cursor based) — never KEYS, which blocks the server —
+//! and is bounded to one page; the paginated browser lives in
+//! [`super::redis_browser`].
+//!
+//! [`parse_command`] is the CLI's argument splitter: quotes group a token that
+//! contains spaces and a backslash escapes the next character. It replaces the
+//! `split_whitespace` the spike shipped with.
 
-use redis::{Client, Commands, Connection, Value as RedisValue};
+use redis::{Client, Connection, Value as RedisValue};
 
 use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
-
-/// Spike cap for `list_objects`; the production key browser (KES-11) will
-/// paginate with explicit cursors instead of collecting everything.
-const MAX_KEYS_LISTED: usize = 100_000;
+use super::redis_browser::REDIS_PAGE_DEFAULT;
 
 /// A live Redis connection to one logical database.
 pub struct RedisConnector {
@@ -24,11 +28,24 @@ impl RedisConnector {
         password: Option<&str>,
         db_index: i64,
     ) -> Result<Self, ConnectorError> {
-        let url = build_url(host, port, password, db_index);
-        let client = Client::open(url.as_str())?;
-        let conn = client.get_connection()?;
+        let conn = open_connection(host, port, password, db_index)?;
         Ok(Self { conn, db_index })
     }
+}
+
+/// Open a blocking connection to one logical database.
+///
+/// Shared with [`super::redis_browser`] so the browser and the trait path build
+/// the URL the same way and support the same credentials.
+pub(crate) fn open_connection(
+    host: &str,
+    port: u16,
+    password: Option<&str>,
+    db_index: i64,
+) -> Result<Connection, ConnectorError> {
+    let url = build_url(host, port, password, db_index);
+    let client = Client::open(url.as_str())?;
+    Ok(client.get_connection()?)
 }
 
 /// `redis://[password@]host:port/db_index`
@@ -41,6 +58,106 @@ fn build_url(host: &str, port: u16, password: Option<&str>, db_index: i64) -> St
         .map(|p| format!("{p}@"))
         .unwrap_or_default();
     format!("redis://{auth}{host}:{port}/{db_index}")
+}
+
+/// Split one Redis command line into its arguments.
+///
+/// The rules are the ones a person typing a command expects:
+///
+/// - unquoted whitespace separates arguments;
+/// - `'…'` and `"…"` group an argument that contains spaces;
+/// - a backslash escapes the next character outside quotes and inside `"…"`,
+///   so `\ ` is a space and `\"` is a quote; inside `'…'` only `\'` is special,
+///   because a single-quoted argument is meant to be literal;
+/// - an empty line (or one holding only whitespace) is an error, because the
+///   CLI must not send it;
+/// - an unterminated quote or a dangling backslash is an error.
+///
+/// It is a pure function — no connection, no I/O — so the argument rules are
+/// unit tested without a server.
+pub fn parse_command(line: &str) -> Result<Vec<String>, ConnectorError> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut has_token = false;
+    let mut chars = line.chars().peekable();
+
+    while let Some(character) = chars.next() {
+        match character {
+            ' ' | '\t' | '\r' | '\n' => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            '\\' => {
+                let escaped = chars.next().ok_or_else(dangling_backslash)?;
+                current.push(escaped);
+                has_token = true;
+            }
+            '\'' => {
+                read_single_quoted(&mut chars, &mut current)?;
+                has_token = true;
+            }
+            '"' => {
+                read_double_quoted(&mut chars, &mut current)?;
+                has_token = true;
+            }
+            other => {
+                current.push(other);
+                has_token = true;
+            }
+        }
+    }
+
+    if has_token {
+        tokens.push(current);
+    }
+    if tokens.is_empty() {
+        return Err(ConnectorError::Other("empty Redis command".to_string()));
+    }
+    Ok(tokens)
+}
+
+fn read_single_quoted(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    current: &mut String,
+) -> Result<(), ConnectorError> {
+    loop {
+        match chars.next() {
+            Some('\\') if chars.peek() == Some(&'\'') => {
+                chars.next();
+                current.push('\'');
+            }
+            Some('\'') => return Ok(()),
+            Some(other) => current.push(other),
+            None => return Err(unterminated("a single quote")),
+        }
+    }
+}
+
+fn read_double_quoted(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    current: &mut String,
+) -> Result<(), ConnectorError> {
+    loop {
+        match chars.next() {
+            Some('\\') => {
+                let escaped = chars.next().ok_or_else(dangling_backslash)?;
+                current.push(escaped);
+            }
+            Some('"') => return Ok(()),
+            Some(other) => current.push(other),
+            None => return Err(unterminated("a double quote")),
+        }
+    }
+}
+
+fn dangling_backslash() -> ConnectorError {
+    ConnectorError::Other("Redis command ends with a dangling backslash".to_string())
+}
+
+fn unterminated(what: &str) -> ConnectorError {
+    ConnectorError::Other(format!("Redis command has an unterminated {what}"))
 }
 
 impl Connector for RedisConnector {
@@ -64,58 +181,74 @@ impl Connector for RedisConnector {
     }
 
     fn list_objects(&mut self) -> Result<Vec<String>, ConnectorError> {
-        // `scan_match("*")` issues SCAN under the hood (cursor-based, non-blocking).
-        let iter = self.conn.scan_match::<&str, String>("*")?;
-        let mut keys = Vec::new();
-        for item in iter.take(MAX_KEYS_LISTED) {
-            keys.push(item?);
-        }
-        Ok(keys)
+        let (keys, _) =
+            super::redis_browser::scan_batch(&mut self.conn, 0, None, None, REDIS_PAGE_DEFAULT)?;
+        Ok(keys
+            .into_iter()
+            .take(REDIS_PAGE_DEFAULT as usize)
+            .map(|key| String::from_utf8_lossy(&key).into_owned())
+            .collect())
     }
 
     fn execute(&mut self, command: &str) -> Result<QueryResult, ConnectorError> {
-        // Minimal v1 parsing: whitespace-separated tokens. Quoted arguments are
-        // not supported yet — the Redis CLI (KES-11) will bring a real parser.
-        let mut tokens = command.split_whitespace();
-        let name = tokens
-            .next()
-            .ok_or_else(|| ConnectorError::Other("empty Redis command".to_string()))?;
+        let tokens = parse_command(command)?;
         let mut cmd = redis::Cmd::new();
-        cmd.arg(name);
-        for token in tokens {
+        for token in &tokens {
             cmd.arg(token);
         }
         let reply: RedisValue = cmd.query(&mut self.conn)?;
-        Ok(query_result_from_reply(reply))
+        query_result_from_reply(reply)
     }
 }
 
-fn query_result_from_reply(reply: RedisValue) -> QueryResult {
+/// Project one reply into the shared result shape.
+///
+/// Two cases carry a decision the UI depends on:
+///
+/// - a **server error** is an error, never a value: the CLI shows `-ERR …` in
+///   the error channel, not as a cell the user could mistake for data;
+/// - a **nil reply** is an empty list with the `result` column, so it renders
+///   as "returned no rows" — distinct from a scalar reply, which has one row.
+///   `QueryResult::default()` would instead render as "affected 0 rows".
+fn query_result_from_reply(reply: RedisValue) -> Result<QueryResult, ConnectorError> {
     let single = |cell| QueryResult {
         columns: vec!["result".to_string()],
         rows: vec![vec![cell]],
         affected_rows: 0,
     };
     match reply {
-        RedisValue::Nil => QueryResult::default(),
+        RedisValue::Nil => Ok(QueryResult {
+            columns: vec!["result".to_string()],
+            rows: Vec::new(),
+            affected_rows: 0,
+        }),
         RedisValue::Array(items) | RedisValue::Set(items) => rows_from_items(items),
         RedisValue::Push { data, .. } => rows_from_items(data),
         RedisValue::Attribute { data, .. } => query_result_from_reply(*data),
-        other => single(cell_from_value(other)),
+        RedisValue::ServerError(err) => Err(ConnectorError::Redis(err.into())),
+        other => Ok(single(cell_from_value(other))),
     }
 }
 
-fn rows_from_items(items: Vec<RedisValue>) -> QueryResult {
-    QueryResult {
+fn rows_from_items(items: Vec<RedisValue>) -> Result<QueryResult, ConnectorError> {
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        if let RedisValue::ServerError(err) = item {
+            return Err(ConnectorError::Redis(err.into()));
+        }
+        rows.push(vec![cell_from_value(item)]);
+    }
+    Ok(QueryResult {
         columns: vec!["result".to_string()],
-        rows: items
-            .into_iter()
-            .map(|item| vec![cell_from_value(item)])
-            .collect(),
+        rows,
         affected_rows: 0,
-    }
+    })
 }
 
+/// Display one nested reply value. A top-level `ServerError` never reaches here:
+/// the projection intercepts it and reports an error instead. `Value` is
+/// `#[non_exhaustive]`, so an unknown RESP variant falls back to its debug form
+/// rather than being dropped.
 fn cell_from_value(value: RedisValue) -> Cell {
     match value {
         RedisValue::Nil => Cell::Null,
@@ -130,25 +263,117 @@ fn cell_from_value(value: RedisValue) -> Cell {
         RedisValue::Boolean(b) => Cell::Text(b.to_string()),
         RedisValue::BigNumber(big) => Cell::Text(big.to_string()),
         RedisValue::VerbatimString { text, .. } => Cell::Text(text),
-        RedisValue::Array(items) | RedisValue::Set(items) => Cell::Text(format!(
-            "[{}]",
-            items
-                .into_iter()
-                .map(|item| cell_from_value(item).display())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-        RedisValue::Push { data, .. } => Cell::Text(format!(
-            "[{}]",
-            data.into_iter()
-                .map(|item| cell_from_value(item).display())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+        RedisValue::Array(items) | RedisValue::Set(items) => {
+            Cell::Text(format!("[{}]", joined(&items)))
+        }
+        RedisValue::Push { data, .. } => Cell::Text(format!("[{}]", joined(&data))),
         RedisValue::Map(pairs) => Cell::Text(format!("{pairs:?}")),
-        RedisValue::ServerError(err) => Cell::Text(err.to_string()),
-        RedisValue::Attribute { data, .. } => cell_from_value(*data),
-        // `Value` is #[non_exhaustive]; keep future RESP types displayable.
         other => Cell::Text(format!("{other:?}")),
+    }
+}
+
+fn joined(items: &[RedisValue]) -> String {
+    items
+        .iter()
+        .map(|item| cell_from_value(item.clone()).display())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(line: &str) -> Vec<String> {
+        parse_command(line).expect("a valid command line")
+    }
+
+    #[test]
+    fn a_plain_command_splits_on_whitespace() {
+        assert_eq!(parsed("SET key value"), vec!["SET", "key", "value"]);
+        assert_eq!(parsed("  GET   key  "), vec!["GET", "key"]);
+        assert_eq!(parsed("PING"), vec!["PING"]);
+    }
+
+    #[test]
+    fn double_quotes_group_a_token_and_a_backslash_escapes_inside_them() {
+        assert_eq!(
+            parsed("SET key \"hello world\""),
+            vec!["SET", "key", "hello world"]
+        );
+        assert_eq!(parsed("SET key \"a\\\"b\""), vec!["SET", "key", "a\"b"]);
+        assert_eq!(parsed("SET key \"a\\\\b\""), vec!["SET", "key", "a\\b"]);
+    }
+
+    #[test]
+    fn single_quotes_are_literal_except_for_an_escaped_quote() {
+        assert_eq!(
+            parsed("SET key 'hello world'"),
+            vec!["SET", "key", "hello world"]
+        );
+        assert_eq!(parsed("SET key 'a\\'b'"), vec!["SET", "key", "a'b"]);
+    }
+
+    #[test]
+    fn a_backslash_before_a_non_quote_stays_literal_inside_single_quotes() {
+        assert_eq!(parsed("SET key 'a\\nb'"), vec!["SET", "key", "a\\nb"]);
+    }
+
+    #[test]
+    fn a_backslash_outside_quotes_escapes_the_next_character() {
+        assert_eq!(parsed("SET my\\ key value"), vec!["SET", "my key", "value"]);
+        assert_eq!(parsed("GET a\\\"b"), vec!["GET", "a\"b"]);
+    }
+
+    #[test]
+    fn an_empty_or_blank_line_is_refused() {
+        for line in ["", "   ", "\t\n"] {
+            assert!(parse_command(line).is_err(), "{line:?} must not be sent");
+        }
+    }
+
+    #[test]
+    fn unbalanced_quotes_and_a_dangling_backslash_are_refused() {
+        for line in ["SET key \"oops", "SET key 'oops", "SET key oops\\"] {
+            let err = parse_command(line).expect_err("malformed input");
+            assert!(
+                err.to_string().contains("Redis command"),
+                "readable error expected, got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_group_with_a_quoted_token_survives() {
+        assert_eq!(parsed("SET key \"\""), vec!["SET", "key", ""]);
+    }
+
+    #[test]
+    fn a_scalar_reply_has_one_row_and_a_nil_reply_has_none() {
+        let scalar = query_result_from_reply(RedisValue::Int(7)).expect("scalar");
+        assert_eq!(scalar.columns, vec!["result".to_string()]);
+        assert_eq!(scalar.rows, vec![vec![Cell::Integer(7)]]);
+
+        let nil = query_result_from_reply(RedisValue::Nil).expect("nil");
+        assert_eq!(nil.columns, vec!["result".to_string()]);
+        assert!(nil.rows.is_empty(), "nil renders as an empty list");
+    }
+
+    #[test]
+    fn a_list_reply_has_one_row_per_element() {
+        let reply = RedisValue::Array(vec![
+            RedisValue::BulkString(b"a".to_vec()),
+            RedisValue::BulkString(b"b".to_vec()),
+        ]);
+        let result = query_result_from_reply(reply).expect("list");
+        assert_eq!(result.rows.len(), 2);
+        assert_eq!(result.rows[0], vec![Cell::Text("a".to_string())]);
+    }
+
+    #[test]
+    fn a_server_error_is_an_error_and_never_a_value() {
+        let reply = redis::parse_redis_value(b"-ERR unknown command\r\n").expect("parse a reply");
+        let result = query_result_from_reply(reply);
+        assert!(result.is_err(), "a server error must not become a cell");
     }
 }

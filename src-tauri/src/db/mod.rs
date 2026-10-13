@@ -9,6 +9,7 @@ pub mod grid;
 pub mod mysql;
 pub mod query;
 pub mod redis;
+pub mod redis_browser;
 pub mod schema;
 pub mod sqlite;
 pub mod type_family;
