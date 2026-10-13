@@ -5,8 +5,8 @@
   // What a row means — expanded or not, ascending or descending, primary key or
   // foreign key — is decided by `../schemaTree`, so the markup below only lays
   // out rows the module produced. Manual refresh re-invokes `get_schema` for
-  // this panel alone; a Redis connection shows the honest placeholder instead,
-  // since its browser arrives in KES-11.
+  // this panel alone; a Redis connection shows a note pointing to the Redis
+  // workspace instead.
   import { untrack } from "svelte";
   import { describeInvokeError, getSchema } from "../api";
   import LineIcon from "./LineIcon.svelte";
@@ -178,7 +178,7 @@
     {#if isRedis}
       <p class="panel-note">
         <span class="note-icon"><LineIcon name="drum" size={15} /></span>
-        La vista de Redis (keys, tipos, TTL) se gestiona en KES-11.
+        Los keys, tipos y TTL de Redis viven en el workspace Redis del rail inferior.
       </p>
     {:else}
       {#if error !== null && tree === null}
