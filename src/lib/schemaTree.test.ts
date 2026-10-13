@@ -24,7 +24,7 @@ import {
 } from "./schemaTree.ts";
 
 function column(name: string, dataType = "TEXT", nullable = true): SchemaColumn {
-  return { name, dataType, nullable };
+  return { name, dataType, nullable, binary: false };
 }
 
 function object(overrides: Partial<SchemaObject> & { name: string }): SchemaObject {

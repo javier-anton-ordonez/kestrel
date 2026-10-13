@@ -399,6 +399,7 @@ impl MySqlConnector {
         Ok(rows
             .into_iter()
             .map(|(name, data_type, is_nullable)| SchemaColumn {
+                binary: crate::db::type_family::is_opaque_type(&data_type),
                 name,
                 data_type,
                 nullable: is_nullable.eq_ignore_ascii_case("YES"),

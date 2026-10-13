@@ -58,7 +58,7 @@ function loadedGrid(): GridViewState {
 }
 
 function columns(...specs: [string, string][]): SchemaColumn[] {
-  return specs.map(([name, dataType]) => ({ name, dataType, nullable: true }));
+  return specs.map(([name, dataType]) => ({ name, dataType, nullable: true, binary: false }));
 }
 
 /** Point the composer at `column`+`operator`, type `value` and commit the chip. */

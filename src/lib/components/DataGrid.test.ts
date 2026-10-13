@@ -28,8 +28,8 @@ function tableOf(columns: SchemaObject["columns"]): SchemaObject {
 }
 
 const TABLE = tableOf([
-  { name: "id", dataType: "INTEGER", nullable: false },
-  { name: "name", dataType: "TEXT", nullable: true },
+  { name: "id", dataType: "INTEGER", nullable: false, binary: false },
+  { name: "name", dataType: "TEXT", nullable: true, binary: false },
 ]);
 
 const cell = (value: string): TableCell => ({ type: "text", value });
@@ -255,7 +255,7 @@ test("a write that cannot be built keeps the editor and says nothing was saved",
   fire(editor, "input");
   await settle(grid);
 
-  grid.props.table = tableOf([{ name: "id", dataType: "INTEGER", nullable: false }]);
+  grid.props.table = tableOf([{ name: "id", dataType: "INTEGER", nullable: false, binary: false }]);
   grid.flush();
   fireKey(editor, "Enter");
   await settle(grid);

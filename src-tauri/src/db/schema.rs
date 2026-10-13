@@ -41,6 +41,10 @@ pub struct SchemaColumn {
     pub data_type: String,
     /// `true` when the column accepts NULL.
     pub nullable: bool,
+    /// `true` when the column holds binary or spatial data the grid cannot
+    /// faithfully represent or write back. Decided by the catalog
+    /// (`type_family::is_opaque_type`), never by the cell value.
+    pub binary: bool,
 }
 
 /// One foreign-key pair: local `column` → `referenced_table.referenced_column`.

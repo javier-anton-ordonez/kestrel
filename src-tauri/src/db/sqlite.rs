@@ -380,6 +380,7 @@ impl SqliteConnector {
         Ok(rows
             .into_iter()
             .map(|(name, data_type, notnull)| SchemaColumn {
+                binary: crate::db::type_family::is_opaque_type(&data_type),
                 name,
                 data_type,
                 nullable: notnull == 0,
@@ -657,16 +658,19 @@ mod tests {
                     name: "id".to_string(),
                     data_type: "INTEGER".to_string(),
                     nullable: false,
+                    binary: false,
                 },
                 SchemaColumn {
                     name: "name".to_string(),
                     data_type: "TEXT".to_string(),
                     nullable: false,
+                    binary: false,
                 },
                 SchemaColumn {
                     name: "email".to_string(),
                     data_type: "TEXT".to_string(),
                     nullable: true,
+                    binary: false,
                 },
             ]
         );

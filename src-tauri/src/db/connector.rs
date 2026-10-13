@@ -1041,6 +1041,7 @@ mod tests {
             name: name.to_string(),
             data_type: data_type.to_string(),
             nullable: true,
+            binary: crate::db::type_family::is_opaque_type(data_type),
         }
     }
 

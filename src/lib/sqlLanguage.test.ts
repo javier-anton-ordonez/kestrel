@@ -19,14 +19,14 @@ const SCHEMA: SchemaTree = {
       name: "orders",
       kind: "table",
       columns: [
-        { name: "id", dataType: "INTEGER", nullable: false },
-        { name: "customer", dataType: "TEXT", nullable: true },
+        { name: "id", dataType: "INTEGER", nullable: false, binary: false },
+        { name: "customer", dataType: "TEXT", nullable: true, binary: false },
       ],
       primaryKey: ["id"],
       foreignKeys: [],
       indexes: [],
     },
-    { name: "customers", kind: "table", columns: [{ name: "name", dataType: "TEXT", nullable: true }], primaryKey: [], foreignKeys: [], indexes: [] },
+    { name: "customers", kind: "table", columns: [{ name: "name", dataType: "TEXT", nullable: true, binary: false }], primaryKey: [], foreignKeys: [], indexes: [] },
     { name: "active_orders", kind: "view", columns: [], primaryKey: [], foreignKeys: [], indexes: [] },
   ],
 };

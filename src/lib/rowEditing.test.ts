@@ -64,9 +64,9 @@ const TABLE: Object_ = {
   name: "people",
   kind: "table",
   columns: [
-    { name: "id", dataType: "INTEGER", nullable: false },
-    { name: "name", dataType: "TEXT", nullable: false },
-    { name: "score", dataType: "REAL", nullable: true },
+    { name: "id", dataType: "INTEGER", nullable: false, binary: false },
+    { name: "name", dataType: "TEXT", nullable: false, binary: false },
+    { name: "score", dataType: "REAL", nullable: true, binary: false },
   ],
   primaryKey: ["id"],
 };
@@ -75,8 +75,8 @@ const KEYLESS: Object_ = {
   name: "readings",
   kind: "table",
   columns: [
-    { name: "label", dataType: "TEXT", nullable: false },
-    { name: "value", dataType: "REAL", nullable: true },
+    { name: "label", dataType: "TEXT", nullable: false, binary: false },
+    { name: "value", dataType: "REAL", nullable: true, binary: false },
   ],
   primaryKey: [],
 };
@@ -88,10 +88,10 @@ const WITH_BLOB: Object_ = {
   name: "assets",
   kind: "table",
   columns: [
-    { name: "id", dataType: "INTEGER", nullable: false },
-    { name: "label", dataType: "TEXT", nullable: true },
-    { name: "bytes", dataType: "BLOB", nullable: true },
-    { name: "note", dataType: "TEXT", nullable: true },
+    { name: "id", dataType: "INTEGER", nullable: false, binary: false },
+    { name: "label", dataType: "TEXT", nullable: true, binary: false },
+    { name: "bytes", dataType: "BLOB", nullable: true, binary: true },
+    { name: "note", dataType: "TEXT", nullable: true, binary: false },
   ],
   primaryKey: ["id"],
 };
@@ -291,8 +291,8 @@ test("the walk steps over a column that cannot be written, both ways", () => {
 
   assert.deepEqual(
     walkableColumnIndexes(startNewRowFor(WITH_BLOB), WITH_BLOB),
-    [0, 1, 2, 3],
-    "a row that does not exist yet has reported no cell, so no column is refused",
+    [0, 1, 3],
+    "an opaque column is skipped even in a new row, where no cell exists yet",
   );
 });
 

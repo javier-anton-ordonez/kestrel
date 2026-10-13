@@ -34,7 +34,7 @@ use crate::db::connector::{
     real_cell_text, serialize_integer_cell, serialize_real_cell, validate_table_identifier,
 };
 use crate::db::schema::{SchemaColumn, SchemaObjectKind};
-use crate::db::type_family::{ColumnFamily, column_family};
+use crate::db::type_family::{ColumnFamily, column_family, is_opaque_type};
 
 /// One value the user typed, encoded exactly as the grid sends a cell.
 ///
@@ -350,7 +350,7 @@ fn anchor_bindings(
             )));
         }
         if let Some(column) = target.column(name) {
-            if is_opaque_column(&column.data_type) {
+            if is_opaque_type(&column.data_type) {
                 return Err(ConnectorError::Other(format!(
                     "a binary value of column '{}' ({}) cannot identify a row",
                     column.name, column.data_type
@@ -458,30 +458,11 @@ fn known_column<'a>(
 /// text has to be read as the column the user is filling in. Numbers the grid did
 /// report therefore take the same path as typed text, and the two spellings of
 /// "42" cannot end up stored differently.
-pub fn is_opaque_column(data_type: &str) -> bool {
-    let lowered = data_type.trim().to_ascii_lowercase();
-    let head = match lowered.find('(') {
-        Some(index) => &lowered[..index],
-        None => lowered.as_str(),
-    };
-    let base = head.split_whitespace().next().unwrap_or_default();
-    matches!(
-        base,
-        // Binary types (SQLite reports none of these by name, but MySQL/MariaDB
-        // and the schema introspection do, and the abstract classifier lives
-        // here rather than in the value).
-        "blob" | "binary" | "varbinary" | "tinyblob" | "mediumblob" | "longblob"
-            // Spatial / geometry types.
-            | "geometry" | "point" | "linestring" | "polygon" | "multipoint"
-            | "multilinestring" | "multipolygon" | "geometrycollection"
-    )
-}
-
 pub(crate) fn bind_column_value(
     column: &SchemaColumn,
     value: EditValue,
 ) -> Result<BindValue, ConnectorError> {
-    if is_opaque_column(&column.data_type) {
+    if is_opaque_type(&column.data_type) {
         return Err(ConnectorError::Other(format!(
             "column '{}' is a binary/spatial column and cannot be written",
             column.name
@@ -626,6 +607,7 @@ mod tests {
             name: name.to_string(),
             data_type: data_type.to_string(),
             nullable: true,
+            binary: crate::db::type_family::is_opaque_type(data_type),
         }
     }
 

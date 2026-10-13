@@ -152,48 +152,6 @@ export function isWritable(object: Pick<SchemaObject, "kind">): boolean {
   return object.kind !== "view";
 }
 
-const OPAQUE_COLUMN_BASE_TYPES = new Set([
-  "blob",
-  "binary",
-  "varbinary",
-  "tinyblob",
-  "mediumblob",
-  "longblob",
-  "geometry",
-  "point",
-  "linestring",
-  "polygon",
-  "multipoint",
-  "multilinestring",
-  "multipolygon",
-  "geometrycollection",
-]);
-
-export function columnBaseType(dataType: string): string {
-  const lowered = dataType.trim().toLowerCase();
-  const head = lowered.includes("(") ? lowered.slice(0, lowered.indexOf("(")) : lowered;
-  return head.split(/\s+/)[0] ?? "";
-}
-
-export function columnIsOpaque(dataType: string): boolean {
-  return OPAQUE_COLUMN_BASE_TYPES.has(columnBaseType(dataType));
-}
-
-export function isOpaqueColumn(column: Pick<SchemaColumn, "dataType">): boolean {
-  return columnIsOpaque(column.dataType);
-}
-
-export function isOpaqueDataType(dataType: string): boolean {
-  return columnIsOpaque(dataType);
-}
-
-export function isEditableColumn(column: Pick<SchemaColumn, "dataType">): boolean {
-  return !isOpaqueColumn(column);
-}
-
-export const isBinaryColumn = isOpaqueColumn;
-export const isBinaryDataType = columnIsOpaque;
-
 /**
  * The text a cell shows: the wire value's own text, never a re-parsed number, so a
  * large i64 keeps every digit and a non-finite real stays visible.
@@ -236,21 +194,21 @@ export function editorPlaceholder(cell: TableCell | undefined): string {
  * A binary cell has no text to write back (the grid only ever reported its
  * length), so it is not sent rather than sent as its own description.
  */
-export function cellEditValue(cell: TableCell | undefined, column?: Pick<SchemaColumn, "dataType">): EditValue | null {
+export function cellEditValue(cell: TableCell | undefined, column?: Pick<SchemaColumn, "dataType" | "binary">): EditValue | null {
   if (cell === undefined || cell.type === "blob") return null;
-  if (column !== undefined && isOpaqueColumn(column)) return null;
+  if (column !== undefined && column.binary) return null;
   return cell;
 }
 
-export function cellEditValueForColumn(column: Pick<SchemaColumn, "dataType">, cell: TableCell | undefined): EditValue | null {
+export function cellEditValueForColumn(column: Pick<SchemaColumn, "dataType" | "binary">, cell: TableCell | undefined): EditValue | null {
   return cellEditValue(cell, column);
 }
 
-export function columnEditValue(column: Pick<SchemaColumn, "dataType">, cell: TableCell | undefined): EditValue | null {
+export function columnEditValue(column: Pick<SchemaColumn, "dataType" | "binary">, cell: TableCell | undefined): EditValue | null {
   return cellEditValue(cell, column);
 }
 
-export function editValueForColumn(column: Pick<SchemaColumn, "dataType">, cell: TableCell | undefined): EditValue | null {
+export function editValueForColumn(column: Pick<SchemaColumn, "dataType" | "binary">, cell: TableCell | undefined): EditValue | null {
   return cellEditValue(cell, column);
 }
 
@@ -317,9 +275,9 @@ export function anchorFor(
  * Whether a cell can be written back. A binary cell cannot: the grid only ever
  * reported its length, so there is no value to send. It stays readable.
  */
-function isEditableCell(cell: TableCell | undefined, column?: Pick<SchemaColumn, "dataType">): boolean {
+function isEditableCell(cell: TableCell | undefined, column?: Pick<SchemaColumn, "dataType" | "binary">): boolean {
   if (cell === undefined || cell.type === "blob") return false;
-  if (column !== undefined && isOpaqueColumn(column)) return false;
+  if (column !== undefined && column.binary) return false;
   return true;
 }
 
@@ -491,7 +449,7 @@ export function isDraftColumnEditable(
   const draft = state.draft;
   const column = object.columns[columnIndex];
   if (draft === null || column === undefined) return false;
-  if (isOpaqueColumn(column)) return false;
+  if (column.binary) return false;
   if (draft.kind === "new") return true;
   return isEditableCell(draft.originals[column.name], column);
 }

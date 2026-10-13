@@ -45,11 +45,12 @@ export const ENGINE_ORDER: EngineKind[] = ["sqlite", "mysql", "mariadb", "redis"
 
 export type SchemaObjectKind = "table" | "view";
 
-/** One column of a table/view (name, engine type, nullability). */
+/** One column of a table/view (name, engine type, nullability, binary flag). */
 export interface SchemaColumn {
   name: string;
   dataType: string;
   nullable: boolean;
+  binary: boolean;
 }
 
 /** One foreign-key pair: local column → referencedTable.referencedColumn. */

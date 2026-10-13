@@ -50,6 +50,33 @@ const REAL_TYPES: &[&str] = &[
 /// Base type names that store a date and/or a clock time.
 const DATE_TYPES: &[&str] = &["date", "datetime", "timestamp", "timestamptz", "time"];
 
+/// Base type names whose values the grid cannot faithfully represent or write
+/// back: raw binary (BLOB and friends) and spatial geometries. These columns are
+/// marked non-editable by the catalog projection (`SchemaColumn::binary`).
+const OPAQUE_TYPES: &[&str] = &[
+    "blob",
+    "binary",
+    "varbinary",
+    "tinyblob",
+    "mediumblob",
+    "longblob",
+    "geometry",
+    "point",
+    "linestring",
+    "polygon",
+    "multipoint",
+    "multilinestring",
+    "multipolygon",
+    "geometrycollection",
+];
+
+/// Whether a declared type is opaque — binary or spatial — so the catalog
+/// projection can mark the column non-editable without a second source of truth
+/// in the frontend.
+pub(crate) fn is_opaque_type(data_type: &str) -> bool {
+    OPAQUE_TYPES.contains(&base_type_name(data_type).as_str())
+}
+
 /// The base name is matched whole, never as a substring: `POINT` contains "int"
 /// and a spatial column is not an integer. A type outside every list is text,
 /// the safe reading — SQLite re-applies the column's own affinity to a bound
@@ -107,6 +134,32 @@ mod tests {
         }
         for name in ["TEXT", "varchar(255)", "POINT", "", "unsigned big int"] {
             assert_eq!(column_family(name), ColumnFamily::Text, "{name}");
+        }
+    }
+
+    #[test]
+    fn opaque_types_are_binary_or_spatial() {
+        for name in [
+            "BLOB",
+            "blob",
+            "BINARY(16)",
+            "varbinary(255)",
+            "tinyblob",
+            "mediumblob",
+            "longblob",
+            "GEOMETRY",
+            "point",
+            "linestring",
+            "polygon",
+            "multipoint",
+            "multilinestring",
+            "multipolygon",
+            "geometrycollection",
+        ] {
+            assert!(is_opaque_type(name), "{name}");
+        }
+        for name in ["TEXT", "varchar(255)", "INTEGER", "int(11)", "REAL", "datetime"] {
+            assert!(!is_opaque_type(name), "{name}");
         }
     }
 }
