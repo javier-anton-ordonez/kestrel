@@ -148,6 +148,7 @@
     toggleSelectAll,
     unnamedSelectedRowMessage,
     withDraftColumn,
+    withDraftNull,
     withDraftText,
     writeFailed,
     writeNotSent,
@@ -823,6 +824,11 @@
     editing = withDraftColumn(editing, columnIndex);
   }
 
+  function writeNullToDraft() {
+    if (editing.busy || editing.draft === null) return;
+    editing = withDraftNull(editing, table);
+  }
+
   /** Enter on the draft: the whole row, from whichever column the editor is on. */
   async function sendDraft() {
     if (editing.busy) return;
@@ -1357,15 +1363,29 @@
                       autocomplete="off"
                       spellcheck="false"
                     />
+                    {#if table.columns[columnIndex]?.nullable}
+                      <button
+                        class="null-button"
+                        type="button"
+                        title="Write NULL"
+                        aria-label={`Write NULL to ${column}`}
+                        disabled={editing.busy}
+                        onclick={() => writeNullToDraft()}
+                      >
+                        NULL
+                      </button>
+                    {/if}
                   </div>
                 {:else}
+                  {@const editable = isDraftColumnEditable(editing, table, columnIndex)}
+                  {@const opaqueReason = table.columns[columnIndex]?.binary ? ` (${table.columns[columnIndex]?.dataType ?? "binary"} data cannot be written)` : ""}
                   <div
                     class="data-cell"
                     class:data-cell--null={!newRow && cellIsNull(cell)}
                     class:data-cell--nonfinite={cellIsNonFinite(cell)}
-                    class:data-cell--editable={isDraftColumnEditable(editing, table, columnIndex)}
+                    class:data-cell--editable={editable}
                     role="gridcell"
-                    title={draftCellText(columnIndex)}
+                    title={editable ? draftCellText(columnIndex) : `${draftCellText(columnIndex)}${opaqueReason}`}
                     tabindex={editing.draft?.columnIndex === columnIndex ? 0 : -1}
                     onclick={() => draftColumnFocused(columnIndex)}
                     onkeydown={(event) => {
@@ -2065,6 +2085,26 @@
     outline: none;
     font-family: var(--font-code);
     font-size: var(--font-size-body);
+  }
+
+  .null-button {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 2px 6px;
+    font-size: var(--font-size-small);
+    font-family: var(--font-code);
+    color: var(--text-secondary);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .null-button:hover {
+    color: var(--text-primary);
+    border-color: var(--accent);
   }
 
   .new-row-value {

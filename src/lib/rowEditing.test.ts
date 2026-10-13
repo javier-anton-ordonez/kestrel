@@ -46,6 +46,7 @@ import {
   unnamedSelectedRowMessage,
   walkableColumnIndexes,
   withDraftColumn,
+  withDraftNull,
   withDraftText,
   writeFailed,
   writeNotSent,
@@ -943,4 +944,65 @@ test("the values a draft sends are the whole of what a write is", () => {
   );
   assert.equal(draftValues(createRowEditingState(), TABLE), null);
   assert.equal(draftValues(startNewRowFor(), TABLE), null);
+});
+
+test("an explicit NULL is a value the write sends, and one already NULL is not a write", () => {
+  const empty = createRowEditingState();
+  assert.equal(withDraftNull(empty, TABLE), empty, "no draft, no change");
+
+  const nulled = withDraftNull(storedDraft(1), TABLE);
+  assert.equal(nulled.draft?.values.name, null, "the current column is marked NULL");
+  assert.equal(draftText(nulled, TABLE, 1), "", "a NULL shows as the editor's empty box");
+  assert.deepEqual(
+    buildUpdateRequest(nulled, TABLE),
+    {
+      table: "people",
+      values: { name: { type: "null" } },
+      anchor: { id: { type: "integer", value: "1" } },
+    },
+    "an explicit NULL is a value the write sends",
+  );
+
+  const alreadyNull = storedDraft(2, 1);
+  assert.equal(
+    buildUpdateRequest(withDraftNull(alreadyNull, TABLE), TABLE),
+    null,
+    "a NULL left as it already is changes nothing, like an unchanged text value",
+  );
+  assert.equal(hasPendingChange(withDraftNull(alreadyNull, TABLE), TABLE), false);
+  assert.deepEqual(
+    confirmDraft(withDraftNull(alreadyNull, TABLE), TABLE),
+    { end: "closed" },
+    "nothing to send closes the editor",
+  );
+
+  const overText = withDraftNull(withDraftText(storedDraft(1), TABLE, "Ada Lovelace"), TABLE);
+  assert.equal(hasPendingChange(overText, TABLE), true, "the explicit NULL replaces the text");
+  assert.deepEqual(buildUpdateRequest(overText, TABLE)?.values, { name: { type: "null" } });
+
+  const retyped = withDraftText(withDraftNull(storedDraft(1), TABLE), TABLE, "Grace");
+  assert.deepEqual(
+    buildUpdateRequest(retyped, TABLE)?.values,
+    { name: { type: "text", value: "Grace" } },
+    "a NULL then text is the text: the last thing typed wins",
+  );
+
+  assert.deepEqual(
+    buildUpdateRequest(withDraftNull(storedDraft(0), TABLE), TABLE)?.values,
+    { id: { type: "null" } },
+    "the grid does not decide nullability: a NOT NULL column still sends NULL and the engine's error is what the user sees",
+  );
+});
+
+test("a new row can be inserted with an explicit NULL in a nullable column", () => {
+  let state = startNewRowFor();
+  state = tabTo(state, TABLE);
+  state = tabTo(state, TABLE);
+  assert.equal(state.draft?.columnIndex, 2, "on the nullable score column");
+  const nulled = withDraftNull(state, TABLE);
+  assert.deepEqual(
+    buildInsertRequest(nulled, TABLE),
+    { table: "people", values: { score: { type: "null" } } },
+    "NULL opens the insert, and the request is what the engine takes",
+  );
 });

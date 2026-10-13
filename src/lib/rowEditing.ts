@@ -31,10 +31,9 @@
 // - **An untouched column is not sent.** An emptied cell means "leave alone", and a
 //   draft equal to the text the cell opened with is a value the row already holds
 //   — an `UPDATE` for it would fire triggers and bump a `rowversion` to store what
-//   it already had. This is also why no NULL can be written from the grid: a NULL
-//   cell opens as an empty box whose placeholder says `NULL`, and saving it empty
-//   leaves the value alone. The rule has this one home, so an explicit NULL
-//   (a later ticket) is a change here and nowhere else.
+//   it already had. An explicit NULL (`withDraftNull`) is the one value a cell can
+//   take without typing text, and it follows the same rule: a NULL on a column that
+//   already holds one changes nothing. The rule has this one home.
 // - **A write is anchored to the row the user was looking at.** The anchor is
 //   captured from the row's own cells when the draft opens, and `draftIsAt` then
 //   recognises that same row by comparing anchors rather than by index — so a
@@ -558,8 +557,9 @@ export function draftRowIndex(
  * The columns the draft would send, or `null` when it sends nothing: every column
  * that was emptied back to nothing (leave it alone), every column whose text is what
  * the row already holds (an `UPDATE` for it would fire triggers and bump a
- * `rowversion` to store what it had), and every column the table no longer has (a
- * schema change while the draft was open — there is nothing to name it with).
+ * `rowversion` to store what it had), every column the table no longer has (a
+ * schema change while the draft was open — there is nothing to name it with), and
+ * an explicit NULL on a column that already holds one, which changes nothing.
  *
  * The comparison is textual because that is all the frontend knows: a draft spelling
  * a number differently ("1.50" for 1.5) is a change here, and only the backend's
@@ -576,8 +576,6 @@ export function draftValues(
     if (typed === undefined || !object.columns.some((column) => column.name === name)) continue;
     const original = draft.originals[name];
     if (typed === null) {
-      // An explicit NULL. Leaving a NULL as it already is changes nothing, so
-      // suppress it like an unchanged text value.
       if (original !== undefined && original.type === "null") continue;
       values[name] = { type: "null" };
       continue;
