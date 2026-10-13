@@ -294,9 +294,8 @@ export interface QueryRun {
   failure: QueryFailure | null;
 }
 
-// Redis browser types — mirror src-tauri/src/db/redis_browser.rs (serde
-// camelCase). Keep both sides in sync when the contract evolves.
-
+/** Redis browser types — mirror src-tauri/src/db/redis_browser.rs (serde camelCase). Keep
+ * both sides in sync when the contract evolves. */
 export interface RedisScanRequest {
   cursor?: string;
   limit?: number;
