@@ -12,6 +12,7 @@ import {
   collectionTotal,
   collectionElements,
   formatScalar,
+  formatScalarHex,
   formatScalarCli,
   viewNextCursor,
   viewHasMore,
@@ -190,6 +191,13 @@ test("formatScalarCli renders for CLI output", () => {
   assert.equal(formatScalarCli(scalarNil()), "(nil)");
   assert.equal(formatScalarCli(scalarBinary(3, "ff00fe", false)), "<binary 3 bytes ff00fe>");
   assert.equal(formatScalarCli(scalarBinary(300, "abc", true)), "<binary 300 bytes abc…>");
+});
+
+test("formatScalarHex renders hex for binary and empty otherwise", () => {
+  assert.equal(formatScalarHex(scalarBinary(3, "ff00fe", false)), "ff00fe");
+  assert.equal(formatScalarHex(scalarBinary(300, "abc", true)), "abc…");
+  assert.equal(formatScalarHex(scalarText("hello")), "");
+  assert.equal(formatScalarHex(scalarNil()), "");
 });
 
 test("viewNextCursor and viewHasMore reflect inspect page state", () => {

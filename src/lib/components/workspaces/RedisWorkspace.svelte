@@ -25,6 +25,7 @@
     buildScanRequest,
     cliRequiresConfirm,
     formatScalar,
+    formatScalarHex,
     collectionTotal,
     isMissing,
     makeAppendItem,
@@ -396,7 +397,7 @@
           {@const v = page.view}
           {#if v.kind === "scalar"}
             <div class="scalar-view">
-              <pre class="scalar-value">{formatScalar(v.value)}</pre>
+              <pre class="scalar-value">{formatScalar(v.value)}{formatScalarHex(v.value) ? `\n${formatScalarHex(v.value)}` : ""}</pre>
               {#if availableEditActions("scalar").includes("setString")}
                 <div class="edit-row">
                   <input class="edit-input" bind:value={stringEdit} placeholder="new value" />

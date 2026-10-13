@@ -148,6 +148,12 @@ export function formatScalar(scalar: RedisScalar): string {
   }
 }
 
+/** Hex view for the value panel; empty for non-binary scalars. */
+export function formatScalarHex(scalar: RedisScalar): string {
+  if (scalar.kind !== "binary") return "";
+  return `${scalar.hex}${scalar.truncated ? "…" : ""}`;
+}
+
 /** Format a scalar for the CLI output channel. */
 export function formatScalarCli(scalar: RedisScalar): string {
   switch (scalar.kind) {
@@ -156,7 +162,7 @@ export function formatScalarCli(scalar: RedisScalar): string {
     case "text":
       return scalar.text;
     case "binary":
-      return `<binary ${scalar.byteLength} bytes ${scalar.hex}${scalar.truncated ? "…" : ""}>`;
+      return `<binary ${scalar.byteLength} bytes ${formatScalarHex(scalar)}>`;
   }
 }
 
