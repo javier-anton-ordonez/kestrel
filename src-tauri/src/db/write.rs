@@ -115,7 +115,11 @@ pub struct UpdateRowRequest {
     /// the key itself, so a request cannot widen its own write.
     pub values: BTreeMap<String, EditValue>,
     /// Values of the row's key columns, as the grid reported them: the primary
-    /// key, or every column when the table has no primary key.
+    /// key, or every column when the table has no primary key — plus the
+    /// previous values of the columns being written, which the `WHERE`
+    /// compares against (compare-and-set, [`crate::db::write`]'s module doc,
+    /// ADR-012) so a row that changed underneath matches nothing instead of
+    /// being overwritten.
     pub anchor: BTreeMap<String, EditValue>,
 }
 

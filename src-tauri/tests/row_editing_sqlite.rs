@@ -363,18 +363,41 @@ fn an_unanchored_write_is_refused_before_the_engine_sees_it() {
         .to_string();
     assert!(short.contains("not anchored to column"), "{short}");
 
-    // A key that names a row cannot be widened by a request that adds columns.
-    let wide = connector
+    // An anchor naming a column the table does not have is still refused:
+    // there is nothing to compare, so the WHERE would name no row at all.
+    let ghost = connector
         .update_row(&update(
             "people",
             &[("name", text("x"))],
-            &[("id", integer(1)), ("name", text("Ada"))],
+            &[("id", integer(1)), ("ghost", text("Ada"))],
         ))
-        .expect_err("an anchor wider than the key must be refused")
+        .expect_err("a column the table does not have cannot anchor")
         .to_string();
-    assert!(
-        wide.contains("column 'name' does not identify a row"),
-        "{wide}"
+    assert!(ghost.contains("does not identify a row"), "{ghost}");
+
+    // An anchor wider than the key is the compare-and-set guard (ADR-012):
+    // the extra columns are previous values the WHERE must still match, so a
+    // row that changed underneath is left alone and the write lands on 0 rows
+    // instead of overwriting in silence.
+    assert_eq!(
+        connector
+            .update_row(&update(
+                "people",
+                &[("name", text("x"))],
+                &[("id", integer(1)), ("name", text("Nope"))],
+            ))
+            .expect("a guarded write that matches nothing is 0 rows, not an error"),
+        0
+    );
+    assert_eq!(
+        connector
+            .update_row(&update(
+                "people",
+                &[("name", text("x"))],
+                &[("id", integer(1)), ("name", text("Ada"))],
+            ))
+            .expect("the guard with the real previous value lands"),
+        1
     );
 
     // An empty selection deletes nothing at all rather than everything.
