@@ -349,13 +349,13 @@ fn anchor_bindings(
                 "column '{name}' does not identify a row of '{table}'"
             )));
         }
-        if let Some(column) = target.column(name) {
-            if is_opaque_type(&column.data_type) {
-                return Err(ConnectorError::Other(format!(
-                    "a binary value of column '{}' ({}) cannot identify a row",
-                    column.name, column.data_type
-                )));
-            }
+        if let Some(column) = target.column(name)
+            && is_opaque_type(&column.data_type)
+        {
+            return Err(ConnectorError::Other(format!(
+                "a binary value of column '{}' ({}) cannot identify a row",
+                column.name, column.data_type
+            )));
         }
     }
     // Compare-and-set: extra entries in the anchor are previous values of the

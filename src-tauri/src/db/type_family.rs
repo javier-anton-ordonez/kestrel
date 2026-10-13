@@ -158,7 +158,14 @@ mod tests {
         ] {
             assert!(is_opaque_type(name), "{name}");
         }
-        for name in ["TEXT", "varchar(255)", "INTEGER", "int(11)", "REAL", "datetime"] {
+        for name in [
+            "TEXT",
+            "varchar(255)",
+            "INTEGER",
+            "int(11)",
+            "REAL",
+            "datetime",
+        ] {
             assert!(!is_opaque_type(name), "{name}");
         }
     }
