@@ -293,3 +293,245 @@ export interface QueryRun {
   sets: QuerySet[];
   failure: QueryFailure | null;
 }
+
+// Redis browser types — mirror src-tauri/src/db/redis_browser.rs (serde
+// camelCase). Keep both sides in sync when the contract evolves.
+
+export interface RedisScanRequest {
+  cursor?: string;
+  limit?: number;
+  match?: string;
+  type?: string;
+}
+
+export type RedisScalarKind = "nil" | "text" | "binary";
+
+export interface RedisScalarBase {
+  kind: RedisScalarKind;
+}
+
+export interface RedisScalarNil extends RedisScalarBase {
+  kind: "nil";
+}
+
+export interface RedisScalarText extends RedisScalarBase {
+  kind: "text";
+  text: string;
+}
+
+export interface RedisScalarBinary extends RedisScalarBase {
+  kind: "binary";
+  byteLength: number;
+  hex: string;
+  truncated: boolean;
+}
+
+export type RedisScalar = RedisScalarNil | RedisScalarText | RedisScalarBinary;
+
+export interface RedisScanKey {
+  key: RedisScalar;
+  type: string;
+  ttl: number;
+}
+
+export interface RedisScanPage {
+  keys: RedisScanKey[];
+  nextCursor: string | null;
+  done: boolean;
+}
+
+export interface RedisInspectRequest {
+  key: RedisScalar;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface RedisField {
+  field: RedisScalar;
+  value: RedisScalar;
+}
+
+export interface RedisListItem {
+  index: number;
+  value: RedisScalar;
+}
+
+export interface RedisScoredMember {
+  member: RedisScalar;
+  score: string;
+}
+
+export interface RedisStreamEntry {
+  id: string;
+  fields: RedisField[];
+}
+
+export type RedisValueViewKind =
+  | "missing"
+  | "scalar"
+  | "hash"
+  | "list"
+  | "set"
+  | "zset"
+  | "stream";
+
+export interface RedisValueViewBase {
+  kind: RedisValueViewKind;
+}
+
+export interface RedisValueViewMissing extends RedisValueViewBase {
+  kind: "missing";
+}
+
+export interface RedisValueViewScalar extends RedisValueViewBase {
+  kind: "scalar";
+  value: RedisScalar;
+}
+
+export interface RedisValueViewHash extends RedisValueViewBase {
+  kind: "hash";
+  entries: RedisField[];
+  total: number;
+}
+
+export interface RedisValueViewList extends RedisValueViewBase {
+  kind: "list";
+  items: RedisListItem[];
+  total: number;
+}
+
+export interface RedisValueViewSet extends RedisValueViewBase {
+  kind: "set";
+  members: RedisScalar[];
+  total: number;
+}
+
+export interface RedisValueViewZSet extends RedisValueViewBase {
+  kind: "zset";
+  members: RedisScoredMember[];
+  total: number;
+}
+
+export interface RedisValueViewStream extends RedisValueViewBase {
+  kind: "stream";
+  entries: RedisStreamEntry[];
+  total: number;
+}
+
+export type RedisValueView =
+  | RedisValueViewMissing
+  | RedisValueViewScalar
+  | RedisValueViewHash
+  | RedisValueViewList
+  | RedisValueViewSet
+  | RedisValueViewZSet
+  | RedisValueViewStream;
+
+export interface RedisInspectPage {
+  ttl: number;
+  view: RedisValueView;
+  nextCursor: string | null;
+  done: boolean;
+}
+
+export type RedisEditActionKind =
+  | "setString"
+  | "setField"
+  | "deleteField"
+  | "setListItem"
+  | "appendItem"
+  | "removeListItem"
+  | "addMember"
+  | "removeMember"
+  | "expire"
+  | "persist"
+  | "delete";
+
+export interface RedisEditActionBase {
+  action: RedisEditActionKind;
+}
+
+export interface RedisEditActionSetString extends RedisEditActionBase {
+  action: "setString";
+  anchor?: RedisScalar;
+  value: string;
+}
+
+export interface RedisEditActionSetField extends RedisEditActionBase {
+  action: "setField";
+  field: RedisScalar;
+  value: string;
+  anchor?: RedisScalar;
+}
+
+export interface RedisEditActionDeleteField extends RedisEditActionBase {
+  action: "deleteField";
+  field: RedisScalar;
+  anchor: RedisScalar;
+}
+
+export interface RedisEditActionSetListItem extends RedisEditActionBase {
+  action: "setListItem";
+  index: number;
+  value: string;
+  anchor: RedisScalar;
+}
+
+export interface RedisEditActionAppendItem extends RedisEditActionBase {
+  action: "appendItem";
+  value: string;
+}
+
+export interface RedisEditActionRemoveListItem extends RedisEditActionBase {
+  action: "removeListItem";
+  index: number;
+  anchor: RedisScalar;
+}
+
+export interface RedisEditActionAddMember extends RedisEditActionBase {
+  action: "addMember";
+  member: RedisScalar;
+  score?: string;
+}
+
+export interface RedisEditActionRemoveMember extends RedisEditActionBase {
+  action: "removeMember";
+  member: RedisScalar;
+  anchor?: RedisScalar;
+}
+
+export interface RedisEditActionExpire extends RedisEditActionBase {
+  action: "expire";
+  seconds: number;
+}
+
+export interface RedisEditActionPersist extends RedisEditActionBase {
+  action: "persist";
+}
+
+export interface RedisEditActionDelete extends RedisEditActionBase {
+  action: "delete";
+}
+
+export type RedisEditAction =
+  | RedisEditActionSetString
+  | RedisEditActionSetField
+  | RedisEditActionDeleteField
+  | RedisEditActionSetListItem
+  | RedisEditActionAppendItem
+  | RedisEditActionRemoveListItem
+  | RedisEditActionAddMember
+  | RedisEditActionRemoveMember
+  | RedisEditActionExpire
+  | RedisEditActionPersist
+  | RedisEditActionDelete;
+
+export interface RedisEditRequest {
+  key: RedisScalar;
+  action: RedisEditAction;
+}
+
+export interface RedisEditResult {
+  affected: number;
+  page: RedisInspectPage;
+}
