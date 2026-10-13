@@ -28,11 +28,7 @@
       "prioridad": "P0",
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-23",
-      "commit": {
-        "hash": "7b8b9048a700b760f7a220a4cd980ac8ef1f8f86",
-        "mensaje": "KES-1: bootstrap Tauri 2 + Svelte app, rename Rust package to kestrel",
-        "fecha": "2026-09-23"
-      },
+      "commit": "7b8b904",
       "criterios_aceptacion": [
         "cargo build y cargo run abren la ventana Tauri",
         "cargo test, cargo clippy -D warnings y cargo fmt --check pasan",
@@ -48,11 +44,7 @@
       "prioridad": "P0",
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-23",
-      "commit": {
-        "hash": "11b462f",
-        "mensaje": "KES-2: fix reviewer findings (mysql multi-set execute, spike exit code, ADR accepted)",
-        "fecha": "2026-09-23"
-      },
+      "commit": "11b462f",
       "criterios_aceptacion": [
         "Conectar a SQLite (archivo local), MariaDB/MySQL local y Redis",
         "Listar tablas (motores SQL) y keys (Redis)",
@@ -68,11 +60,7 @@
       "prioridad": "P1",
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-24",
-      "commit": {
-        "hash": "6e94f69e6f1407ebc8267c40d89a4950bc681e73",
-        "mensaje": "KES-3: fix parallel-test temp dir collision in sqlite probe test",
-        "fecha": "2026-09-23"
-      },
+      "commit": "6e94f69",
       "criterios_aceptacion": [
         "Crear/editar/eliminar conexion desde la UI",
         "Se guarda en disco y persiste entre lanzamientos",
@@ -245,11 +233,7 @@
       "prioridad": "P1",
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-24",
-      "commit": {
-        "hash": "278e02d",
-        "mensaje": "KES-12: Python serverless - subprocess runner (spawn_blocking, Tauri events, process-group stop), kestrel.py helper API (sqlite full, mysql/redis optional), PythonPanel UI + topbar button, ADR-003",
-        "fecha": "2026-09-23"
-      },
+      "commit": "278e02d",
       "criterios_aceptacion": [
         "Ejecutar script -> salida en consola",
         "Errores de proceso visibles",
@@ -280,11 +264,7 @@
       "prioridad": "P0",
       "fecha_inicio": "2026-09-23",
       "fecha_fin": "2026-09-23",
-      "commit": {
-        "hash": "030ca43",
-        "mensaje": "KES-14: fix icon spec nits (chevron 14px, plus stroke 1.5)",
-        "fecha": "2026-09-23"
-      },
+      "commit": "030ca43",
       "criterios_aceptacion": [
         "Tokens de diseno en app.css segun la spec (seccion 21): bg #101114, topbar #0D0E10, sidebar #151619, surface #1D1E22, elevated #202125, hover #25262B, selected #292A30; bordes #2A2C31/#34363C; texto #E8E9EC/#A4A7AE/#73767F/#4E5158; acento azul SOLIDO #2868F6 (hover #3978FF, pressed #1E55D1); green #25C98A; success #19B86B; error #E34B52; warning #D9A441; radios 5/7/9/12px",
         "Home screen segun spec: fondo con reticula sutil 48px (rgba 0.025-0.035), logo cuadrado redondeado con degradado gris oscuro + simbolo geometico blanco 'K' (propio), etiqueta 'Version 0.1.0', buscador ancho con lupa + placeholder 'Search connections, pins, and recents...' + indicador Ctrl K (no funcional aun)",
@@ -976,4 +956,3 @@
     }
   ]
 }
-
