@@ -26,6 +26,7 @@
     cliRequiresConfirm,
     formatScalar,
     formatScalarHex,
+    hashFieldAnchor,
     collectionTotal,
     isMissing,
     makeAppendItem,
@@ -194,7 +195,8 @@
   async function doSetField() {
     if (selected === null) return;
     const field: RedisScalar = { kind: "text", text: hashField };
-    await runEdit(makeSetField(selected.key, field, hashValue, null));
+    const anchor = page?.view.kind === "hash" ? hashFieldAnchor(page, hashField) : null;
+    await runEdit(makeSetField(selected.key, field, hashValue, anchor));
   }
   async function doDeleteField(field: RedisScalar, anchor: RedisScalar) {
     if (selected === null) return;

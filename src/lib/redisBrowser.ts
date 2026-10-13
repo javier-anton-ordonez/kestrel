@@ -166,6 +166,30 @@ export function formatScalarCli(scalar: RedisScalar): string {
   }
 }
 
+/** Find the anchor value for a hash field inside the currently loaded page (or
+ *  `null` when the field is not present, i.e. creation). Accepts either a full
+ *  inspect page or a value view. */
+export function hashFieldAnchor(
+  pageOrView: RedisInspectPage | RedisValueView | null | undefined,
+  field: string,
+): RedisScalar | null {
+  const view =
+    pageOrView && "view" in (pageOrView as RedisInspectPage)
+      ? (pageOrView as RedisInspectPage).view
+      : (pageOrView as RedisValueView | null | undefined);
+  if (!view || view.kind !== "hash") return null;
+  for (const entry of (view as Extract<RedisValueView, { kind: "hash" }>).entries) {
+    if (scalarToText(entry.field) === field) return entry.value;
+  }
+  return null;
+}
+
+function scalarToText(scalar: RedisScalar): string {
+  if (scalar.kind === "text") return scalar.text;
+  if (scalar.kind === "binary") return scalar.hex;
+  return "";
+}
+
 /** The next cursor for a collection view, or `null` when done. */
 export function viewNextCursor(page: RedisInspectPage): string | null {
   return page.done ? null : page.nextCursor;

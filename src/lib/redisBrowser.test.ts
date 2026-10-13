@@ -14,6 +14,7 @@ import {
   formatScalar,
   formatScalarHex,
   formatScalarCli,
+  hashFieldAnchor,
   viewNextCursor,
   viewHasMore,
   availableEditActions,
@@ -177,6 +178,28 @@ test("collectionTotal and collectionElements expose the right fields", () => {
   const listView = viewList([{ index: 0, value: scalarText("a") }], 5);
   assert.equal(collectionTotal(listView), 5);
   assert.equal(collectionElements(listView).length, 1);
+});
+
+test("hashFieldAnchor returns the stored value when present and null otherwise", () => {
+  const page = inspectPage(
+    -1,
+    viewHash(
+      [
+        { field: scalarText("foo"), value: scalarText("old-foo") },
+        { field: scalarText("bar"), value: scalarBinary(2, "ff00", false) },
+      ],
+      2,
+    ),
+    null,
+    true,
+  );
+  assert.deepEqual(hashFieldAnchor(page, "foo"), scalarText("old-foo"));
+  assert.deepEqual(hashFieldAnchor(page, "bar"), scalarBinary(2, "ff00", false));
+  assert.equal(hashFieldAnchor(page, "missing"), null);
+
+  const notHash = inspectPage(-1, viewScalar(scalarText("x")), null, true);
+  assert.equal(hashFieldAnchor(notHash, "foo"), null);
+  assert.equal(hashFieldAnchor(null, "foo"), null);
 });
 
 test("formatScalar renders text, nil and binary", () => {
