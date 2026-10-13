@@ -73,7 +73,6 @@
   let inspecting = $state(false);
   let inspectError = $state<string | null>(null);
 
-  // Editing form state
   let stringEdit = $state("");
   let hashField = $state("");
   let hashValue = $state("");
@@ -89,7 +88,6 @@
   let showDeleteKey = $state(false);
   let deleteBusy = $state(false);
 
-  // CLI
   let cliInput = $state("");
   interface CliHistoryEntry {
     id: number;
@@ -177,9 +175,6 @@
       const result: RedisEditResult = await editKey(connection, request);
       page = result.page;
       inspectCursor = result.page.done ? null : result.page.nextCursor;
-      if (isMissing({ key: selected.key, type: selected.type, ttl: result.page.ttl } as RedisScanKey)) {
-        // Key gone: drop selection-friendly state, leave missing view.
-      }
     } catch (err) {
       editError = describeInvokeError(err);
     } finally {
@@ -187,7 +182,6 @@
     }
   }
 
-  // Convenience edit wrappers
   async function doSetString() {
     if (selected === null || page === null || page.view.kind !== "scalar") return;
     await runEdit(makeSetString(selected.key, stringEdit, page.view.value));
@@ -195,7 +189,7 @@
   async function doSetField() {
     if (selected === null) return;
     const field: RedisScalar = { kind: "text", text: hashField };
-    const anchor = page?.view.kind === "hash" ? hashFieldAnchor(page, hashField) : null;
+    const anchor = page !== null && page.view.kind === "hash" ? hashFieldAnchor(page, hashField) : null;
     await runEdit(makeSetField(selected.key, field, hashValue, anchor));
   }
   async function doDeleteField(field: RedisScalar, anchor: RedisScalar) {
@@ -255,7 +249,6 @@
     }
   }
 
-  // CLI
   async function executeCli(line: string) {
     cliBusy = true;
     const id = cliCounter++;
@@ -309,7 +302,6 @@
   $effect(() => {
     pattern;
     keyType;
-    // no auto reload to avoid spam; user presses enter/refresh
   });
 </script>
 
