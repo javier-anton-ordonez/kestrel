@@ -3,8 +3,11 @@
 //! See `docs/adr-002-connectors.md` for the crate decision (sync `mysql` over
 //! `mysql_async`: v1 is blocking by design; the tokio-based client adds a
 //! runtime dependency we do not need yet).
-
-use std::collections::BTreeMap;
+//!
+//! Multi-row deletes are one transaction (`START TRANSACTION`, the
+//! atomic-delete rule in `write.rs`): the engine rolls the whole request back
+//! on the first refused row, and the check that a keyless anchor names one row
+//! runs inside that same transaction.
 
 use mysql::consts::CapabilityFlags;
 use mysql::params;
@@ -20,9 +23,25 @@ use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
 use super::write::{
-    BindValue, DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, WritePlan,
-    WriteTarget, delete_stopped_here, plan_delete, plan_insert, plan_update, writable_target,
+    BindValue, DeleteRowsRequest, InsertRowRequest, UpdateRowRequest, WritePlan, WriteTarget,
+    delete_all_or_nothing, plan_delete, plan_insert, plan_update, writable_target,
 };
+
+/// Refuse a keyless anchor that names more than one row.
+fn require_unique_row(conn: &mut Conn, plan: &WritePlan) -> Result<(), ConnectorError> {
+    let Some(check) = &plan.unique_row_check else {
+        return Ok(());
+    };
+    let rows: Vec<u8> = conn.exec(check.sql.as_str(), bound_values(&check.values))?;
+    if rows.len() > 1 {
+        return Err(ConnectorError::Other(
+            "those column values match more than one row, so the write is not anchored \
+             to a single row"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
 
 /// A live MySQL/MariaDB connection to one database/schema.
 pub struct MySqlConnector {
@@ -269,7 +288,7 @@ impl Connector for MySqlConnector {
     fn update_row(&mut self, request: &UpdateRowRequest) -> Result<u64, ConnectorError> {
         let target = self.writable_target(&request.table)?;
         let plan = plan_update(SqlDialect::MySql, &request.table, &target, request)?;
-        self.require_unique_row(&plan)?;
+        require_unique_row(&mut self.conn, &plan)?;
         self.run_write(&plan)
     }
 
@@ -280,32 +299,31 @@ impl Connector for MySqlConnector {
                 "no row was named for deletion".to_string(),
             ));
         }
-        let mut affected = 0;
-        for anchor in &request.anchors {
-            let deleted_before = affected;
-            affected += self
-                .delete_one(&request.table, &target, anchor)
-                .map_err(|err| delete_stopped_here(deleted_before, &err))?;
+        self.conn.query_drop("START TRANSACTION")?;
+        let outcome: Result<u64, ConnectorError> = (|| {
+            let mut affected = 0;
+            for anchor in &request.anchors {
+                let plan = plan_delete(SqlDialect::MySql, &request.table, &target, anchor)
+                    .map_err(delete_all_or_nothing)?;
+                require_unique_row(&mut self.conn, &plan).map_err(delete_all_or_nothing)?;
+                affected += self.run_write(&plan).map_err(delete_all_or_nothing)?;
+            }
+            Ok(affected)
+        })();
+        match outcome {
+            Ok(affected) => {
+                self.conn.query_drop("COMMIT")?;
+                Ok(affected)
+            }
+            Err(err) => {
+                let _ = self.conn.query_drop("ROLLBACK");
+                Err(delete_all_or_nothing(err))
+            }
         }
-        Ok(affected)
     }
 }
 
 impl MySqlConnector {
-    /// Delete exactly one named row: plan, prove the anchor, run. The count is
-    /// what the server really removed, so a row that is already gone contributes
-    /// nothing instead of widening the delete.
-    fn delete_one(
-        &mut self,
-        table: &str,
-        target: &WriteTarget,
-        anchor: &BTreeMap<String, EditValue>,
-    ) -> Result<u64, ConnectorError> {
-        let plan = plan_delete(SqlDialect::MySql, table, target, anchor)?;
-        self.require_unique_row(&plan)?;
-        self.run_write(&plan)
-    }
-
     /// Resolve what a write may target. A view is refused before any statement is
     /// built, so the caller never gets an engine error for a read-only object.
     fn writable_target(&mut self, table: &str) -> Result<WriteTarget, ConnectorError> {
@@ -327,24 +345,6 @@ impl MySqlConnector {
             Some(_) => Some(SchemaObjectKind::Table),
             None => None,
         })
-    }
-
-    /// Refuse a keyless anchor that names more than one row.
-    fn require_unique_row(&mut self, plan: &WritePlan) -> Result<(), ConnectorError> {
-        let Some(check) = &plan.unique_row_check else {
-            return Ok(());
-        };
-        let rows: Vec<u8> = self
-            .conn
-            .exec(check.sql.as_str(), bound_values(&check.values))?;
-        if rows.len() > 1 {
-            return Err(ConnectorError::Other(
-                "those column values match more than one row, so the write is not anchored \
-                 to a single row"
-                    .to_string(),
-            ));
-        }
-        Ok(())
     }
 
     /// Bind and run one planned write, propagating the engine's own message.

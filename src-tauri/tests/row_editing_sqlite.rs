@@ -910,22 +910,39 @@ fn pair_notes(connector: &mut dyn Connector) -> Vec<String> {
 }
 
 #[test]
-fn a_delete_stops_at_the_first_row_the_engine_refuses_and_says_how_far_it_got() {
-    let path = temp_db_path("partial-delete");
+fn a_delete_refused_on_the_first_row_leaves_every_parent_in_place() {
+    a_refused_parent_delete_rolls_back(temp_db_path("refused-first"), 1);
+}
+
+#[test]
+fn a_delete_refused_on_a_middle_row_leaves_every_parent_in_place() {
+    a_refused_parent_delete_rolls_back(temp_db_path("refused-middle"), 2);
+}
+
+#[test]
+fn a_delete_refused_on_the_last_row_leaves_every_parent_in_place() {
+    a_refused_parent_delete_rolls_back(temp_db_path("refused-last"), 3);
+}
+
+/// Seed `parents`/`children` with one child row pointing at `blocked_parent`,
+/// try deleting all three parents, and assert the whole delete bounced: the
+/// engine's own reason, the all-or-nothing message, and every parent still in
+/// the table with its content — not just a count.
+fn a_refused_parent_delete_rolls_back(path: PathBuf, blocked_parent: i64) {
     let seed = Connection::open(&path).expect("open database");
-    seed.execute_batch(
+    seed.execute_batch(&format!(
         "CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
          CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL
              REFERENCES parents(id));
          INSERT INTO parents(id, name) VALUES (1, 'p1'), (2, 'p2'), (3, 'p3');
-         INSERT INTO children(id, parent_id) VALUES (12, 2);",
-    )
+         INSERT INTO children(id, parent_id) VALUES (12, {blocked_parent});"
+    ))
     .expect("seed parents and children");
     drop(seed);
 
     let mut connector =
         connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
-    let err = connector
+    let message = connector
         .delete_rows(&delete(
             "parents",
             &[
@@ -934,28 +951,33 @@ fn a_delete_stops_at_the_first_row_the_engine_refuses_and_says_how_far_it_got() 
                 &[("id", integer(3))],
             ],
         ))
-        .expect_err("a child row blocks the delete of its parent");
-    let message = err.to_string();
+        .expect_err("a child row blocks the delete of its parent")
+        .to_string();
     assert!(
         message.contains("FOREIGN KEY constraint failed"),
         "the engine's own reason, not a rewritten one: {message}"
     );
     assert!(
-        message.contains("1 row of the selection was already deleted"),
-        "the rows before the refused one are gone, and the user is told so: {message}"
+        message.contains("no row was deleted"),
+        "all or nothing, wherever the refusal lands: {message}"
+    );
+    assert!(
+        !message.contains("already deleted"),
+        "the row-by-row contract is gone: {message}"
     );
 
-    // Row 1 is deleted, row 2 is refused and row 3 is never reached. A single
-    // `IN (…)` statement would have deleted nothing at all, so this pins one
-    // statement per row and the count that comes with it — the refused row first
-    // would have proved neither.
+    let parents = connector
+        .execute("SELECT id, name FROM parents ORDER BY id")
+        .expect("read every parent back")
+        .rows;
     assert_eq!(
-        connector
-            .execute("SELECT COUNT(*) FROM parents")
-            .expect("count parents")
-            .rows[0][0]
-            .clone(),
-        Cell::Integer(2)
+        parents,
+        vec![
+            vec![Cell::Integer(1), Cell::Text("p1".to_string())],
+            vec![Cell::Integer(2), Cell::Text("p2".to_string())],
+            vec![Cell::Integer(3), Cell::Text("p3".to_string())],
+        ],
+        "the whole delete rolled back, refused row {blocked_parent} included"
     );
 
     cleanup(&path);

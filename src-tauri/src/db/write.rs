@@ -20,6 +20,11 @@
 //!   row another session changed between read and write matches nothing instead
 //!   of being overwritten; the rule and its rationale are recorded in
 //!   `docs/adr-012-null-binary-and-no-op-writes.md`.
+//! - the atomic-delete rule. A multi-row delete is one transaction — every row
+//!   or none: the engine's error rolls the whole request back and the message
+//!   says no row was deleted. The uniqueness proof of a keyless anchor runs
+//!   inside that transaction too, so the check cannot be separated from the
+//!   delete it guards (SQLite: `BEGIN IMMEDIATE`; MySQL: `START TRANSACTION`).
 //!
 //! Statement building is shared too: the two v1 SQL engines differ only in how an
 //! identifier is quoted, and both bind values positionally with `?`.
@@ -430,20 +435,13 @@ fn unique_row_check(
     })
 }
 
-/// A delete that stopped at a row the engine refused, carrying how far it got.
-///
-/// The rows of a multi-row delete are committed one at a time, so the ones
-/// before the failure are already gone. The engine's message alone says only
-/// that one row failed, and the user would have to guess which of their
-/// selection survived it.
-pub(crate) fn delete_stopped_here(deleted: u64, err: &ConnectorError) -> ConnectorError {
-    let (rows, verb) = if deleted == 1 {
-        ("row", "was")
-    } else {
-        ("rows", "were")
-    };
+/// A multi-row delete that failed now means nothing happened: the row-by-row
+/// path is gone, the request runs as one transaction (the atomic-delete rule in
+/// the module doc), and the engine's reason is passed through behind the fact
+/// the user needs first.
+pub(crate) fn delete_all_or_nothing(err: ConnectorError) -> ConnectorError {
     ConnectorError::Other(format!(
-        "{deleted} {rows} of the selection {verb} already deleted, the rest was not: {err}"
+        "no row was deleted: the whole delete was rolled back: {err}"
     ))
 }
 
@@ -859,22 +857,16 @@ mod tests {
     }
 
     #[test]
-    fn a_delete_that_stops_says_how_many_rows_it_had_already_removed() {
-        let one = delete_stopped_here(1, &ConnectorError::Other("FOREIGN KEY failed".to_string()));
+    fn a_delete_error_says_no_row_was_deleted_and_keeps_the_engine_reason() {
+        let err = delete_all_or_nothing(ConnectorError::Other(
+            "FOREIGN KEY constraint failed".to_string(),
+        ));
+        let text = err.to_string();
+        assert!(text.contains("no row was deleted"), "{text}");
+        assert!(text.contains("the whole delete was rolled back"), "{text}");
         assert!(
-            one.to_string()
-                .contains("1 row of the selection was already deleted"),
-            "{one}"
-        );
-        let many = delete_stopped_here(4, &ConnectorError::Other("FOREIGN KEY failed".to_string()));
-        assert!(
-            many.to_string()
-                .contains("4 rows of the selection were already deleted"),
-            "{many}"
-        );
-        assert!(
-            many.to_string().contains("FOREIGN KEY failed"),
-            "the engine's own reason is not replaced by the count: {many}"
+            text.contains("FOREIGN KEY constraint failed"),
+            "the engine's own reason is not replaced: {text}"
         );
     }
 

@@ -2,8 +2,13 @@
 //! library dependency, deterministic SQLite version across machines).
 //!
 //! See `docs/adr-002-connectors.md` for the crate decision.
+//!
+//! Multi-row deletes are one `BEGIN IMMEDIATE` transaction (the atomic-delete
+//! rule in `write.rs`): the write lock is taken when the transaction starts, so
+//! concurrent writers wait on the busy handler instead of interleaving between
+//! an anchor check and its delete — the profile the data-grid lock test relies
+//! on.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
@@ -17,9 +22,35 @@ use super::schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };
 use super::write::{
-    BindValue, DeleteRowsRequest, EditValue, InsertRowRequest, UpdateRowRequest, WritePlan,
-    WriteTarget, delete_stopped_here, plan_delete, plan_insert, plan_update, writable_target,
+    BindValue, DeleteRowsRequest, InsertRowRequest, UpdateRowRequest, WritePlan, WriteTarget,
+    delete_all_or_nothing, plan_delete, plan_insert, plan_update, writable_target,
 };
+
+/// Refuse a keyless anchor that names more than one row. Two rows with the
+/// same values are indistinguishable in the grid, so a write anchored on them
+/// would hit both.
+fn require_unique_row(conn: &Connection, plan: &WritePlan) -> Result<(), ConnectorError> {
+    let Some(check) = &plan.unique_row_check else {
+        return Ok(());
+    };
+    let mut stmt = conn.prepare(&check.sql)?;
+    let mut matches = stmt.query(rusqlite::params_from_iter(bound_values(&check.values)))?;
+    let mut seen = 0;
+    while matches.next()?.is_some() {
+        seen += 1;
+        if seen > 1 {
+            break;
+        }
+    }
+    if seen > 1 {
+        return Err(ConnectorError::Other(
+            "those column values match more than one row, so the write is not anchored \
+             to a single row"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
 
 /// A live connection to a SQLite database file (or `:memory:`).
 pub struct SqliteConnector {
@@ -190,7 +221,7 @@ impl Connector for SqliteConnector {
     fn update_row(&mut self, request: &UpdateRowRequest) -> Result<u64, ConnectorError> {
         let target = self.writable_target(&request.table)?;
         let plan = plan_update(SqlDialect::Sqlite, &request.table, &target, request)?;
-        self.require_unique_row(&plan)?;
+        require_unique_row(&self.conn, &plan)?;
         self.run_write(&plan)
     }
 
@@ -201,32 +232,30 @@ impl Connector for SqliteConnector {
                 "no row was named for deletion".to_string(),
             ));
         }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut affected = 0;
         for anchor in &request.anchors {
-            let deleted_before = affected;
-            affected += self
-                .delete_one(&request.table, &target, anchor)
-                .map_err(|err| delete_stopped_here(deleted_before, &err))?;
+            let plan = plan_delete(SqlDialect::Sqlite, &request.table, &target, anchor)
+                .map_err(delete_all_or_nothing)?;
+            require_unique_row(&tx, &plan).map_err(delete_all_or_nothing)?;
+            affected += tx
+                .execute(
+                    &plan.sql,
+                    rusqlite::params_from_iter(bound_values(&plan.values)),
+                )
+                .map_err(ConnectorError::from)
+                .map_err(delete_all_or_nothing)? as u64;
         }
+        tx.commit()
+            .map_err(ConnectorError::from)
+            .map_err(delete_all_or_nothing)?;
         Ok(affected)
     }
 }
 
 impl SqliteConnector {
-    /// Delete exactly one named row: plan, prove the anchor, run. The count is
-    /// what the engine really removed, so a row that is already gone contributes
-    /// nothing instead of widening the delete.
-    fn delete_one(
-        &self,
-        table: &str,
-        target: &WriteTarget,
-        anchor: &BTreeMap<String, EditValue>,
-    ) -> Result<u64, ConnectorError> {
-        let plan = plan_delete(SqlDialect::Sqlite, table, target, anchor)?;
-        self.require_unique_row(&plan)?;
-        self.run_write(&plan)
-    }
-
     /// Resolve what a write may target. A view never gets this far: the caller is
     /// refused before any statement is built.
     fn writable_target(&self, table: &str) -> Result<WriteTarget, ConnectorError> {
@@ -253,32 +282,6 @@ impl SqliteConnector {
             Some("view") => Some(SchemaObjectKind::View),
             _ => None,
         })
-    }
-
-    /// Refuse a keyless anchor that names more than one row. Two rows with the
-    /// same values are indistinguishable in the grid, so a write anchored on them
-    /// would hit both.
-    fn require_unique_row(&self, plan: &WritePlan) -> Result<(), ConnectorError> {
-        let Some(check) = &plan.unique_row_check else {
-            return Ok(());
-        };
-        let mut stmt = self.conn.prepare(&check.sql)?;
-        let mut matches = stmt.query(rusqlite::params_from_iter(bound_values(&check.values)))?;
-        let mut seen = 0;
-        while matches.next()?.is_some() {
-            seen += 1;
-            if seen > 1 {
-                break;
-            }
-        }
-        if seen > 1 {
-            return Err(ConnectorError::Other(
-                "those column values match more than one row, so the write is not anchored \
-                 to a single row"
-                    .to_string(),
-            ));
-        }
-        Ok(())
     }
 
     /// Bind and run one planned write, propagating the engine's own message.
