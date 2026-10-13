@@ -21,7 +21,8 @@ use tauri::Manager;
 ///   (see `config.rs`), `get_schema` (see `db::schema`),
 ///   `get_table_page` (see `db::grid`), `insert_row`, `update_row`,
 ///   `delete_rows` (see `db::write`), the seven `queries::*` commands (see
-///   `queries.rs`),
+///   `queries.rs`), `scan_keys`, `inspect_key`, `edit_key` (see
+///   `db::redis_browser`),
 ///   `python::run_python_script`, `python::stop_python` (see `python.rs`) and
 ///   the four import/export commands `export_grid`, `export_table`,
 ///   `preview_import`, `import_rows` (see `import_export`).
@@ -49,6 +50,9 @@ pub fn run() {
             db::write::update_row,
             db::write::delete_rows,
             db::query::run_query,
+            db::redis_browser::scan_keys,
+            db::redis_browser::inspect_key,
+            db::redis_browser::edit_key,
             queries::list_queries,
             queries::read_query,
             queries::save_query,
