@@ -558,10 +558,10 @@
       "id": "KES-29",
       "nombre": "El borrado de varias filas debe ser todo o nada",
       "descripcion": "delete_rows confirma fila a fila: si la tercera de cinco viola una clave foranea, dos ya estan borradas y el usuario solo ve el error del motor. KES-6 hizo visible el problema (el mensaje dice cuantas filas quedaron atras) pero no lo arreglo, y el revisor decidio que la transaccion se quedaba fuera del ticket. El motivo correcto, corregido por el revisor, no es la semantica de MyISAM (alli una transaccion degrada al comportamiento actual, que ya es el de hoy), sino el perfil de bloqueo de SQLite (BEGIN IMMEDIATE contra el test que espera el bloqueo de la base), que el contrato de delete_stopped_here quedaria obsoleto, y sobre todo que una transaccion cierra ademas el hueco de check-then-act de la comprobacion de unicidad de las tablas sin primary key. Depende de KES-6.\n\nDecision pm 2026-10-13: se hace atomico con transaccion. El camino fila a fila y el contrato delete_stopped_here desaparecen del codigo (lo que quede sin consumidor se borra: patron KES-39) y el mensaje de error dice que no se borro ninguna fila. Orden: va despues de KES-28, porque los dos tocan write.rs.",
-      "estado": "Todo",
+      "estado": "Review",
       "prioridad": "P2",
-      "fecha_inicio": null,
-      "fecha_fin": null,
+      "fecha_inicio": "2026-10-13",
+      "fecha_fin": "2026-10-13",
       "commit": null,
       "criterios_aceptacion": [
         "El borrado de varias filas es atomico (una transaccion): o se borran todas o no se borra ninguna, y el mensaje de error dice sin ambiguedad que no se borro ninguna",
