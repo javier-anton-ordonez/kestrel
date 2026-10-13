@@ -12,9 +12,9 @@
   import type { LineIconName } from "./icons";
   import type { ConnectionEntry } from "./types";
   import DataWorkspace from "./components/workspaces/DataWorkspace.svelte";
-  import PlaceholderWorkspace from "./components/workspaces/PlaceholderWorkspace.svelte";
   import QueryWorkspace from "./components/workspaces/QueryWorkspace.svelte";
   import PythonWorkspace from "./components/workspaces/PythonWorkspace.svelte";
+  import RedisWorkspace from "./components/workspaces/RedisWorkspace.svelte";
 
   /** Props every workspace component gets from the shell's single mount point. */
   export interface WorkspaceProps {
@@ -68,9 +68,9 @@
       id: "redis",
       label: "Redis",
       icon: "drum",
-      component: PlaceholderWorkspace,
+      component: RedisWorkspace,
       summary: "Key browser: keyspace scan, value types and TTL.",
-      plannedIn: "KES-11",
+      plannedIn: undefined,
     },
   ] as const satisfies readonly WorkspaceDefinition[];
 

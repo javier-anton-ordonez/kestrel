@@ -85,13 +85,6 @@
         onSortApplied={sortApplied}
         onFilterColumnApplied={(next) => (filterColumn = next)}
       />
-    {:else if connection.engine === "redis"}
-      <div class="grid-empty">
-        <p class="empty-title">No keyspace browser yet</p>
-        <p class="empty-copy">
-          Redis shows its keys, types and TTL in KES-11. Nothing to browse here for now.
-        </p>
-      </div>
     {:else}
       <div class="grid-empty">
         <p class="empty-title">No table selected</p>

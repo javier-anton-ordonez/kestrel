@@ -384,3 +384,37 @@ export function cliRequiresConfirm(tokens: string[]): boolean {
   const cmd = tokens[0].toUpperCase();
   return cmd === "FLUSHALL" || cmd === "FLUSHDB";
 }
+/** Merge a "Load more" inspect page into the previous one, appending the
+ * collection's elements while preserving scalar/missing tails. */
+export function mergeInspectPage(
+  previous: RedisInspectPage,
+  next: RedisInspectPage,
+): RedisInspectPage {
+  if (next.view.kind === "missing" || previous.view.kind !== next.view.kind) {
+    return next;
+  }
+  const kind = next.view.kind;
+  let view: RedisValueView = next.view;
+  if (kind === "hash") {
+    const prev = previous.view as Extract<RedisValueView, { kind: "hash" }>;
+    const nxt = next.view as Extract<RedisValueView, { kind: "hash" }>;
+    view = { ...nxt, entries: [...prev.entries, ...nxt.entries] };
+  } else if (kind === "list") {
+    const prev = previous.view as Extract<RedisValueView, { kind: "list" }>;
+    const nxt = next.view as Extract<RedisValueView, { kind: "list" }>;
+    view = { ...nxt, items: [...prev.items, ...nxt.items] };
+  } else if (kind === "set") {
+    const prev = previous.view as Extract<RedisValueView, { kind: "set" }>;
+    const nxt = next.view as Extract<RedisValueView, { kind: "set" }>;
+    view = { ...nxt, members: [...prev.members, ...nxt.members] };
+  } else if (kind === "zset") {
+    const prev = previous.view as Extract<RedisValueView, { kind: "zset" }>;
+    const nxt = next.view as Extract<RedisValueView, { kind: "zset" }>;
+    view = { ...nxt, members: [...prev.members, ...nxt.members] };
+  } else if (kind === "stream") {
+    const prev = previous.view as Extract<RedisValueView, { kind: "stream" }>;
+    const nxt = next.view as Extract<RedisValueView, { kind: "stream" }>;
+    view = { ...nxt, entries: [...prev.entries, ...nxt.entries] };
+  }
+  return { ...next, view };
+}

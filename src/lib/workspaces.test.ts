@@ -100,7 +100,7 @@ test("a placeholder entry names the ticket that ships it", () => {
     if (!entry.plannedIn) continue;
     assert.match(entry.plannedIn, /^KES-\d+$/, `${entry.id} plannedIn is not a ticket id`);
   }
-  assert.equal(byId.get("redis")?.plannedIn, "KES-11");
+  assert.equal(byId.get("redis")?.plannedIn, undefined);
 });
 
 test("the action shown on open is the first entry of the registry", () => {

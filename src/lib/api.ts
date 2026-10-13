@@ -22,6 +22,12 @@ import type {
   TablePage,
   TablePageRequest,
   UpdateRowRequest,
+  RedisEditRequest,
+  RedisEditResult,
+  RedisInspectPage,
+  RedisInspectRequest,
+  RedisScanPage,
+  RedisScanRequest,
 } from "./types";
 
 /** List all saved connections (in file order). */
@@ -206,6 +212,30 @@ export function importRows(
   request: ImportRequest,
 ): Promise<ImportSummary> {
   return invoke("import_rows", { config, request });
+}
+
+/** Scan one bounded page of keys for a connection. */
+export function scanKeys(
+  config: ConnectionEntry,
+  request: RedisScanRequest,
+): Promise<RedisScanPage> {
+  return invoke("scan_keys", { config, request });
+}
+
+/** Inspect one key's typed value, one bounded page at a time. */
+export function inspectKey(
+  config: ConnectionEntry,
+  request: RedisInspectRequest,
+): Promise<RedisInspectPage> {
+  return invoke("inspect_key", { config, request });
+}
+
+/** Apply one edit to a key and resolve with the server's re-read page. */
+export function editKey(
+  config: ConnectionEntry,
+  request: RedisEditRequest,
+): Promise<RedisEditResult> {
+  return invoke("edit_key", { config, request });
 }
 
 /** Normalize a rejected invoke into a readable message. */
