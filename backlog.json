@@ -953,6 +953,26 @@
         "Aspecto y foco a 1280x800 y a 900x600: sin desbordes ni solapes, foco visible y recorrible por teclado en las dos listas, tokens de la spec y ningun icono fuera del vocabulario de src/lib/icons.ts",
         "Informe con cada punto marcado OK o FALLO y su evidencia (captura o descripcion); todo FALLO entra como ticket nuevo en backlog.json"
       ]
+    },
+    {
+      "id": "KES-49",
+      "nombre": "Harness: modelo de cada agente, rate limit del tier gratuito y protocolo de medicion entre puertas",
+      "descripcion": "Recoge los drift que el pm encontro el 2026-10-13 trabajando en KES-11 y KES-28, para que no se pierdan en el resumen de una sesion. (1) Ningun fichero de .opencode/agents fija `model:` en su frontmatter, de modo que las sesiones hijas heredan el modelo de la sesion principal; con `opencode/big-pickle` como principal el proveedor RECHAZA las sesiones hijas con `Provider request failed with HTTP 400: {\"model\":\"big-pickle\"}`, y le paso al pm dos veces ese dia (al lanzar al desarrollador y al lanzar al git-manager). AGENTS.md, seccion Execution requirements, afirma que los subagentes usan modelos `opencode/*-free`, pero nada lo impone: no hay frontmatter que lo fije. (2) El catalogo de modelos no es fiable para elegir un modelo vivo: `tools.opencode.models` devolvia `exo-free` como `active` cuando el proveedor responde `Model exo-free has been deprecated`, y `nemotron-3-ultra-free`, que si funciono ese dia, ya no aparece en el catalogo. (3) El limite de rate del tier gratuito es a nivel de CUENTA, no por modelo: dos subagentes en paralelo (un desarrollador y la auditoria de meta) murieron al instante con `Rate limit exceeded. Please try again later.`, y cambiar de modelo free no lo evita. (4) Dos puertas del mismo ticket midieron ventanas distintas y llegaron a conclusiones opuestas sobre el mismo codigo: el tester midio `6b160b8..HEAD` y llamo preexistentes a unos comentarios, el reviewer midio `main...HEAD` y los llamo nuevos; tenian razon los dos, porque el fichero era nuevo en la rama (git log --diff-filter=A lo situa en 8bb8f34) y respecto a main era deuda que la rama introducia. Costo una ronda de arbitraje del pm. (5) Quedo una rama local ya fusionada y superada por main, `backup/rename-msgs`, que solo se puede borrar con `git branch -D`, bloqueado a proposito por la politica de shell v5. Solo meta puede editar AGENTS.md, .opencode/** y la config del harness. Modo `propose`: se presenta la propuesta y no se aplica nada sin la aprobacion del usuario.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "C1: Cada punto se verifica contra fuentes reales antes de proponer nada (leer los frontmatters, probar de verdad si un modelo acepta una sesion hija con un subagente de sonda, mirar la politica de shell y la config), y el informe trae la evidencia: comando y salida, o fichero:linea",
+        "C2: Existe una propuesta concreta para que un subagente no herede un modelo que el proveedor rechaza (fijar `model:` por agente o un equivalente), que resuelve explicitamente la tension entre fijar un modelo gratuito que puede morir y no dejar que herede uno roto, y que documenta el procedimiento de sustitucion cuando el modelo fijado desaparezca",
+        "C3: La falta de fiabilidad del catalogo queda registrada donde corresponda (probar antes de confiar, con el caso de `exo-free` y su fecha como ejemplo), sin convertirla en una regla que envejezca mal",
+        "C4: El rate limit a nivel de cuenta queda como convencion del harness: los subagentes se lanzan de uno en uno, con la evidencia de lo que costo el paralelismo el 2026-10-13",
+        "C5: Las puertas de revision miden la misma ventana (o el pm la declara por escrito en cada encargo), decidido y escrito en el sitio que gobierna a las puertas, citando el caso de KES-11 como motivo",
+        "C6: Se decide que pasa con la rama `backup/rename-msgs` (carve-out preciso colocado despues del deny correspondiente, o que la borre el usuario a mano), y si se propone un carve-out se escribe la regla exacta con su JSON",
+        "C7: Si la auditoria toca AGENTS.md de todas formas, el informe dice al pm si conviene plegar el ticket KES-47 (censo de comentarios desactualizado) o cerrarlo por separado; meta no cambia estados del backlog",
+        "C8: Se respeta el modo propose: nada se aplica sin aprobacion del usuario y todo cambio del harness se presenta antes como diff"
+      ]
     }
   ]
 }
