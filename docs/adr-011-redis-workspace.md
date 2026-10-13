@@ -31,7 +31,7 @@ con cursor, sin materializar el keyspace.
   zset -> `ZRANGE WITHSCORES`; stream -> `XRANGE` acotado.
 - `RedisValueView` tipado por `kind`: `missing`, `scalar`, `hash`, `list`, `set`,
   `zset`, `stream`. Cada coleccion lleva `total`, su pagina y `nextCursor`/`done`.
-- Uma key expirada/borrada entre el listado y el clic proyecta `missing`; un
+- Una key expirada/borrada entre el listado y el clic proyecta `missing`; un
   valor nil de una key existente es `scalar { kind: "nil" }`. Los dos se
   distinguen.
 
