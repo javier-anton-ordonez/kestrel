@@ -15,6 +15,11 @@
 //!   and only once the row has been proven to be unique. It is built from the
 //!   anchor's own values, so a NULL anywhere in a keyless row is nameable and the
 //!   clause and the values it binds are produced by the same pass.
+//! - the compare-and-set rule. An UPDATE's `WHERE` also carries the previous
+//!   values of the written columns (equality, `IS NULL` for a NULL value), so a
+//!   row another session changed between read and write matches nothing instead
+//!   of being overwritten; the rule and its rationale are recorded in
+//!   `docs/adr-012-null-binary-and-no-op-writes.md`.
 //!
 //! Statement building is shared too: the two v1 SQL engines differ only in how an
 //! identifier is quoted, and both bind values positionally with `?`.
@@ -358,9 +363,6 @@ fn anchor_bindings(
             )));
         }
     }
-    // Compare-and-set: extra entries in the anchor are previous values of the
-    // columns being written, applied as additional equality predicates so a row
-    // that changed underneath matches nothing instead of silently overwriting.
     let mut names_to_bind = required.clone();
     for column in &target.columns {
         if !names_to_bind.contains(&column.name) && anchor.contains_key(&column.name) {
