@@ -199,7 +199,6 @@ test("hashFieldAnchor returns the stored value when present and null otherwise",
 
   const notHash = inspectPage(-1, viewScalar(scalarText("x")), null, true);
   assert.equal(hashFieldAnchor(notHash, "foo"), null);
-  assert.equal(hashFieldAnchor(null, "foo"), null);
 });
 
 test("formatScalar renders text, nil and binary", () => {
