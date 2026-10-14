@@ -19,8 +19,8 @@
 //! Every test uses its own table name because the suite runs in parallel.
 
 use kestrel_lib::db::{
-    ConnectionConfig, Connector, ConnectorError, DeleteRowsRequest, EditValue, InsertRowRequest,
-    TableCell, UpdateRowRequest, connect,
+    Cell, ConnectionConfig, Connector, ConnectorError, DeleteRowsRequest, EditValue,
+    InsertRowRequest, TableCell, UpdateRowRequest, connect,
 };
 
 const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
@@ -117,6 +117,21 @@ fn display(cell: &TableCell) -> String {
         TableCell::Text(value) => value.clone(),
         TableCell::Blob { byte_length } => format!("<blob: {byte_length} bytes>"),
     }
+}
+
+/// The first cell of every row of a single-column read, as text: what a table
+/// held, read back instead of trusted from a count.
+fn text_column(connector: &mut dyn Connector, sql: &str) -> Vec<String> {
+    connector
+        .execute(sql)
+        .expect("read a text column")
+        .rows
+        .iter()
+        .map(|row| match &row[0] {
+            Cell::Text(value) => value.clone(),
+            other => panic!("a text column, got {other:?}"),
+        })
+        .collect()
 }
 
 #[test]
@@ -748,6 +763,161 @@ fn mysql_strict_mode_refuses_a_value_its_column_type_cannot_hold() {
         "the stored JSON is the one that was there: {stored:?}"
     );
 
+    connector
+        .execute(&format!("DROP TABLE {table}"))
+        .expect("drop table");
+}
+
+#[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+fn mysql_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
+    let mut connector = live_connector();
+    let table = "kes29_p";
+    let child = "kes29_c";
+    for statement in [
+        format!("DROP TABLE IF EXISTS {child}"),
+        format!("DROP TABLE IF EXISTS {table}"),
+        format!("CREATE TABLE {table} (id INT NOT NULL PRIMARY KEY, name VARCHAR(255) NOT NULL)"),
+        format!(
+            "CREATE TABLE {child} (
+                 id INT NOT NULL PRIMARY KEY,
+                 parent_id INT NOT NULL,
+                 CONSTRAINT {child}_fk FOREIGN KEY (parent_id) REFERENCES {table}(id)
+             )"
+        ),
+        format!("INSERT INTO {table} VALUES (1, 'p1'), (2, 'p2'), (3, 'p3')"),
+        format!("INSERT INTO {child} VALUES (1, 2)"),
+    ] {
+        connector.execute(&statement).expect("seed the keyed pair");
+    }
+
+    // The middle row is referenced, so the engine refuses the whole request: the
+    // first row already went through the transaction and has to come back.
+    let message = connector
+        .delete_rows(&DeleteRowsRequest {
+            table: table.to_string(),
+            anchors: vec![
+                values(&[("id", EditValue::Integer(1))]),
+                values(&[("id", EditValue::Integer(2))]),
+                values(&[("id", EditValue::Integer(3))]),
+            ],
+        })
+        .expect_err("a child row blocks the delete of its parent")
+        .to_string();
+    assert!(message.contains("no row was deleted"), "{message}");
+    assert!(
+        message.contains("foreign key") || message.contains("1451"),
+        "the engine's own reason: {message}"
+    );
+    assert_eq!(
+        text_column(
+            &mut *connector,
+            &format!("SELECT name FROM {table} ORDER BY id")
+        ),
+        vec!["p1".to_string(), "p2".to_string(), "p3".to_string()],
+        "the whole delete rolled back, content read back rather than counted"
+    );
+
+    // The unreferenced rows still delete, so the transaction is not simply
+    // refusing every multi-row request.
+    assert_eq!(
+        connector
+            .delete_rows(&DeleteRowsRequest {
+                table: table.to_string(),
+                anchors: vec![
+                    values(&[("id", EditValue::Integer(1))]),
+                    values(&[("id", EditValue::Integer(3))]),
+                ],
+            })
+            .expect("delete the two unreferenced parents"),
+        2
+    );
+    assert_eq!(
+        count(&mut *connector, &format!("SELECT COUNT(*) FROM {table}")),
+        1
+    );
+
+    connector
+        .execute(&format!("DROP TABLE {child}"))
+        .expect("drop child");
+    connector
+        .execute(&format!("DROP TABLE {table}"))
+        .expect("drop table");
+}
+
+#[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+fn mysql_keyless_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
+    let mut connector = live_connector();
+    let table = "kes29_kp";
+    let child = "kes29_kc";
+    for statement in [
+        format!("DROP TABLE IF EXISTS {child}"),
+        format!("DROP TABLE IF EXISTS {table}"),
+        format!("CREATE TABLE {table} (label VARCHAR(255) NOT NULL UNIQUE, note VARCHAR(255))"),
+        format!(
+            "CREATE TABLE {child} (
+                 id INT NOT NULL PRIMARY KEY,
+                 parent_label VARCHAR(255) NOT NULL,
+                 CONSTRAINT {child}_fk FOREIGN KEY (parent_label) REFERENCES {table}(label)
+             )"
+        ),
+        format!("INSERT INTO {table} VALUES ('p1', 'n1'), ('p2', 'n2'), ('p3', 'n3')"),
+        format!("INSERT INTO {child} VALUES (1, 'p2')"),
+    ] {
+        connector
+            .execute(&statement)
+            .expect("seed the keyless pair");
+    }
+
+    // No primary key: every row is anchored by its whole content, and the second
+    // anchor is the referenced row, so the transaction has already deleted the
+    // first when the engine refuses.
+    let message = connector
+        .delete_rows(&DeleteRowsRequest {
+            table: table.to_string(),
+            anchors: vec![
+                values(&[("label", text("p1")), ("note", text("n1"))]),
+                values(&[("label", text("p2")), ("note", text("n2"))]),
+                values(&[("label", text("p3")), ("note", text("n3"))]),
+            ],
+        })
+        .expect_err("a child row blocks the keyless delete")
+        .to_string();
+    assert!(message.contains("no row was deleted"), "{message}");
+    assert!(
+        message.contains("foreign key") || message.contains("1451"),
+        "the engine's own reason: {message}"
+    );
+    assert_eq!(
+        text_column(
+            &mut *connector,
+            &format!("SELECT label FROM {table} ORDER BY label")
+        ),
+        vec!["p1".to_string(), "p2".to_string(), "p3".to_string()],
+        "the whole keyless delete rolled back, read back by content"
+    );
+
+    assert_eq!(
+        connector
+            .delete_rows(&DeleteRowsRequest {
+                table: table.to_string(),
+                anchors: vec![
+                    values(&[("label", text("p1")), ("note", text("n1"))]),
+                    values(&[("label", text("p3")), ("note", text("n3"))]),
+                ],
+            })
+            .expect("delete the two unreferenced keyless parents"),
+        2
+    );
+    assert_eq!(
+        count(&mut *connector, &format!("SELECT COUNT(*) FROM {table}")),
+        1
+    );
+
+    connector
+        .execute(&format!("DROP TABLE {child}"))
+        .expect("drop child");
     connector
         .execute(&format!("DROP TABLE {table}"))
         .expect("drop table");
