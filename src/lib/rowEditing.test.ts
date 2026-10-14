@@ -1,4 +1,17 @@
 // Row-editing state tests — the pure module (`rowEditing.ts`), no webview.
+//
+// Two invariants these tests pin, both easy to lose in a refactor:
+//
+// - An update travels with its own key *plus* the previous value of every column
+//   it writes (compare-and-set, ADR-012 §3), because the backend turns the extra
+//   entries into `WHERE` predicates. A previous value of NULL travels as the NULL
+//   tag, which the backend renders as `IS NULL`: the only portable comparison
+//   that matches a NULL. A written column that is itself part of the key is
+//   already named by the anchor and does not travel a second time.
+// - A row whose key holds an opaque cell (a blob, a VARBINARY the grid reports
+//   as text) cannot be named, so it has no write at all. The refusal names the
+//   column that holds the data and the type the engine reported for it — the
+//   same facts the backend's own refusal carries.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -372,9 +385,6 @@ test("an edit sends every changed column in one update, anchored to its own row"
 });
 
 test("the update anchor compares against the previous value of every written column", () => {
-  // Grace holds NULL in score, so its previous value travels as the NULL tag —
-  // the backend's `IS NULL`, the only portable comparison that matches a NULL
-  // (ADR-012 §3).
   let state = storedDraft(2, 1);
   state = withDraftText(state, TABLE, "3.5");
   assert.deepEqual(buildUpdateRequest(state, TABLE), {
@@ -386,8 +396,6 @@ test("the update anchor compares against the previous value of every written col
     },
   });
 
-  // A written key column is already named by the anchor, so its previous value
-  // is the anchor's own and travels no second time.
   const keyWritten = buildUpdateRequest(withDraftText(storedDraft(0), TABLE, "7"), TABLE);
   assert.deepEqual(keyWritten?.anchor, { id: { type: "integer", value: "1" } });
 });
@@ -912,17 +920,11 @@ test("the delete request names every ticked row and stops if one cannot be named
 });
 
 test("the delete refusal names the column and the type that refused to name the row", () => {
-  // A blob cell in the key of a keyless table: the row cannot be named, and the
-  // refusal says which column holds the binary data and which type the engine
-  // reported for it — the same facts the backend's own refusal carries.
   const unnameable = toggleRow(createRowEditingState(), 0);
   const message = deleteRefusalMessage(unnameable, KEYLESS, [[ADA[1], ASSET[2], ADA[2]]]);
   assert.match(message, /^Nothing was deleted\./, "the outcome is named, not left to be guessed");
   assert.match(message, /column 'value' \(REAL\)/, message);
 
-  // An opaque column whose cell the grid reports as text (a VARBINARY holding
-  // valid UTF-8, a BLOB-affinity column holding text): the write is refused by
-  // the type, not by the cell, and the refusal says so.
   const opaque = deleteRefusalMessage(
     unnameable,
     KEYLESS_WITH_OPAQUE,
@@ -931,20 +933,16 @@ test("the delete refusal names the column and the type that refused to name the 
   assert.match(opaque, /column 'bytes' \(BLOB\)/, opaque);
   assert.match(opaque, /binary or spatial/, opaque);
 
-  // The page-relative cause stays what it is: a row the page no longer holds
-  // has no column to name.
   assert.equal(
     deleteRefusalMessage(unnameable, KEYLESS, []),
     "Nothing was deleted. A selected row is no longer on this page.",
   );
 
-  // Nothing ticked is not a row that cannot be named.
   assert.equal(
     deleteRefusalMessage(createRowEditingState(), KEYLESS, []),
     "Nothing was deleted. No row was selected.",
   );
 
-  // The cell title's motive names the column and the type too.
   assert.equal(
     unwritableCellMotive(ASSET[2], WITH_BLOB.columns[2]),
     "column 'bytes' (BLOB) holds binary data the grid only shows the length of",

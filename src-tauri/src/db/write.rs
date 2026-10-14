@@ -763,9 +763,6 @@ mod tests {
             .expect_err("an empty anchor is a write to the whole table");
         assert!(err.to_string().contains("'id'"), "{err}");
 
-        // A value column in the anchor is not a key error with compare-and-set:
-        // it becomes an extra equality predicate, so the write only lands if the
-        // row still holds the value the grid saw.
         let request = UpdateRowRequest {
             anchor: pairs(&[("id", EditValue::Integer(4)), ("name", text("Ada"))]),
             ..request.clone()

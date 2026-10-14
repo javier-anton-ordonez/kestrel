@@ -17,6 +17,13 @@
 //! against real collation equality, and that its error text is MySQL's own.
 //!
 //! Every test uses its own table name because the suite runs in parallel.
+//!
+//! Two contracts these assertions lean on live where they are implemented:
+//!
+//! - compare-and-set and the refusal of an opaque, unknown or unparseable
+//!   column (`docs/adr-012-null-binary-and-no-op-writes.md`);
+//! - the atomic delete, whose keyless uniqueness proof runs inside the same
+//!   transaction (`src-tauri/src/db/write.rs`'s module doc).
 
 use kestrel_lib::db::{
     Cell, ConnectionConfig, Connector, ConnectorError, DeleteRowsRequest, EditValue,
@@ -573,10 +580,6 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     assert!(wrong_type.contains("'count_a'"), "{wrong_type}");
     assert!(wrong_type.contains("an integer"), "{wrong_type}");
 
-    // `POINT` is spatial, so the catalog projects it as unsendable and the parse
-    // rule refuses the write before any statement is built: a column the grid
-    // never offers for editing cannot be written through a hand-made request
-    // either, and the message names the column and the type.
     let spatial = connector
         .update_row(&UpdateRowRequest {
             table: table.to_string(),
@@ -588,10 +591,6 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     assert!(spatial.contains("'point'"), "{spatial}");
     assert!(spatial.contains("binary/spatial column"), "{spatial}");
 
-    // A `VARBINARY` holding valid UTF-8 is the case a value-driven check gets
-    // wrong: MySQL hands the bytes back as text, so only the catalog can say the
-    // column is not editable. Seed the bytes with raw SQL — the write path
-    // refuses them — and check both halves of the projection.
     connector
         .execute(&format!(
             "UPDATE {table} SET payload = 'plain text' WHERE id = 1"
@@ -728,9 +727,6 @@ fn mysql_strict_mode_refuses_a_value_its_column_type_cannot_hold() {
         ))
         .expect("seed row");
 
-    // ENUM/SET/JSON stay editable — the grid does not type-check them — and the
-    // strict-mode engine error is the contract: it reaches the user, who asked for
-    // it, and never becomes a silent NULL or the invalid text.
     for (column, invalid) in [("mood", "angry"), ("tags", "z"), ("doc", "not json")] {
         let error = connector
             .update_row(&UpdateRowRequest {
@@ -791,8 +787,6 @@ fn mysql_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
         connector.execute(&statement).expect("seed the keyed pair");
     }
 
-    // The middle row is referenced, so the engine refuses the whole request: the
-    // first row already went through the transaction and has to come back.
     let message = connector
         .delete_rows(&DeleteRowsRequest {
             table: table.to_string(),
@@ -818,8 +812,6 @@ fn mysql_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
         "the whole delete rolled back, content read back rather than counted"
     );
 
-    // The unreferenced rows still delete, so the transaction is not simply
-    // refusing every multi-row request.
     assert_eq!(
         connector
             .delete_rows(&DeleteRowsRequest {
@@ -870,9 +862,6 @@ fn mysql_keyless_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_i
             .expect("seed the keyless pair");
     }
 
-    // No primary key: every row is anchored by its whole content, and the second
-    // anchor is the referenced row, so the transaction has already deleted the
-    // first when the engine refuses.
     let message = connector
         .delete_rows(&DeleteRowsRequest {
             table: table.to_string(),

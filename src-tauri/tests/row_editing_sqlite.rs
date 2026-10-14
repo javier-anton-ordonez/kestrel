@@ -5,6 +5,13 @@
 //! key anchoring, the refusals (ambiguous keyless row, view, a write that is not
 //! anchored), the engine's own error text reaching the caller, and the claim
 //! that a column which was left out is not written.
+//!
+//! Two contracts these assertions lean on live where they are implemented:
+//!
+//! - compare-and-set and the refusal of an opaque, unknown or unparseable
+//!   column (`docs/adr-012-null-binary-and-no-op-writes.md`);
+//! - the atomic delete, whose keyless uniqueness proof runs inside the same
+//!   transaction (`src-tauri/src/db/write.rs`'s module doc).
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -364,8 +371,6 @@ fn an_unanchored_write_is_refused_before_the_engine_sees_it() {
         .to_string();
     assert!(short.contains("not anchored to column"), "{short}");
 
-    // An anchor naming a column the table does not have is still refused:
-    // there is nothing to compare, so the WHERE would name no row at all.
     let ghost = connector
         .update_row(&update(
             "people",
@@ -376,10 +381,6 @@ fn an_unanchored_write_is_refused_before_the_engine_sees_it() {
         .to_string();
     assert!(ghost.contains("does not identify a row"), "{ghost}");
 
-    // An anchor wider than the key is the compare-and-set guard (ADR-012):
-    // the extra columns are previous values the WHERE must still match, so a
-    // row that changed underneath is left alone and the write lands on 0 rows
-    // instead of overwriting in silence.
     assert_eq!(
         connector
             .update_row(&update(
@@ -1006,10 +1007,6 @@ fn a_delete_refused_on_a_keyless_parent_rolls_the_whole_table_back() {
     let mut connector =
         connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
 
-    // No primary key, so every row is anchored by its whole content and the
-    // uniqueness proof runs inside the same transaction as the delete. The
-    // second anchor is the referenced row, so the transaction has already
-    // deleted the first when the engine refuses: all three must come back.
     let message = connector
         .delete_rows(&delete(
             "keyless_parents",
@@ -1044,8 +1041,6 @@ fn a_delete_refused_on_a_keyless_parent_rolls_the_whole_table_back() {
         "the whole keyless delete rolled back, content and all"
     );
 
-    // The two rows nothing references still delete, so the transaction is not
-    // simply refusing every keyless delete.
     assert_eq!(
         connector
             .delete_rows(&delete(
@@ -1069,9 +1064,6 @@ fn a_null_written_to_a_nullable_column_lands_as_null() {
     let mut connector =
         connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
 
-    // Insert: an explicit NULL is a value the request carries, not an omitted
-    // column (which the engine would answer with the DEFAULT) and not the empty
-    // string (which the grid spells by leaving the cell untouched).
     assert_eq!(
         connector
             .insert_row(&InsertRowRequest {
@@ -1082,9 +1074,6 @@ fn a_null_written_to_a_nullable_column_lands_as_null() {
         1
     );
 
-    // Update: the same write over a column that holds a value. The anchor is the
-    // key plus the column's previous value — the compare-and-set the frontend
-    // sends (ADR-012 §3) — so the write lands only on the row it read.
     assert_eq!(
         connector
             .update_row(&update(
@@ -1127,8 +1116,6 @@ fn a_write_to_an_opaque_column_is_refused_by_the_parse_rule() {
     let mut connector =
         connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect by factory");
 
-    // The grid never sends this (the column is not editable), and the parse rule
-    // refuses it anyway rather than binding text the engine would store as bytes.
     let on_update = connector
         .update_row(&update(
             "people",
