@@ -4,10 +4,13 @@
 //! `mysql_async`: v1 is blocking by design; the tokio-based client adds a
 //! runtime dependency we do not need yet).
 //!
-//! Multi-row deletes are one transaction (`START TRANSACTION`, the
-//! atomic-delete rule in `write.rs`): the engine rolls the whole request back
-//! on the first refused row, and the check that a keyless anchor names one row
-//! runs inside that same transaction.
+//! Multi-row deletes are one transaction (the atomic-delete rule in
+//! `write.rs`): the engine rolls the whole request back on the first refused
+//! row, and the check that a keyless anchor names one row runs inside that
+//! same transaction. The driver refuses transaction-control statements through
+//! the prepared-statement protocol (ERROR 1295), so `START TRANSACTION` and
+//! `COMMIT` go through `query_drop` — the text protocol — while every write
+//! stays a prepared statement.
 
 use mysql::consts::CapabilityFlags;
 use mysql::params;

@@ -4,10 +4,9 @@
 //! See `docs/adr-002-connectors.md` for the crate decision.
 //!
 //! Multi-row deletes are one `BEGIN IMMEDIATE` transaction (the atomic-delete
-//! rule in `write.rs`): the write lock is taken when the transaction starts, so
-//! concurrent writers wait on the busy handler instead of interleaving between
-//! an anchor check and its delete — the profile the data-grid lock test relies
-//! on.
+//! rule in `write.rs`): the write lock is taken when the transaction starts and
+//! held until the commit, so another writer cannot interleave between the
+//! uniqueness check and the delete it guards.
 
 use std::path::{Path, PathBuf};
 
