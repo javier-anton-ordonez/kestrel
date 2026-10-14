@@ -127,6 +127,7 @@
     confirmDraft,
     createRowEditingState,
     deleteConfirmation,
+    deleteRefusalMessage,
     dismissError,
     draftDroppedNotice,
     draftIsAt,
@@ -146,7 +147,7 @@
     startNewRow,
     toggleRow,
     toggleSelectAll,
-    unnamedSelectedRowMessage,
+    unwritableCellMotive,
     withDraftColumn,
     withDraftNull,
     withDraftText,
@@ -970,7 +971,7 @@
       // The dialog stays open on purpose: it is the only place deleteError is
       // rendered, so closing it here would throw the reason away. Confirming
       // again would build the same absent request, so the button goes instead.
-      deleteError = unnamedSelectedRowMessage();
+      deleteError = deleteRefusalMessage(editing, table, rows);
       deleteRequestRefused = true;
       return;
     }
@@ -1378,14 +1379,16 @@
                   </div>
                 {:else}
                   {@const editable = isDraftColumnEditable(editing, table, columnIndex)}
-                  {@const opaqueReason = table.columns[columnIndex]?.binary ? ` (${table.columns[columnIndex]?.dataType ?? "binary"} data cannot be written)` : ""}
+                  {@const unwritable = editable
+                    ? null
+                    : unwritableCellMotive(cell, table.columns[columnIndex])}
                   <div
                     class="data-cell"
                     class:data-cell--null={!newRow && cellIsNull(cell)}
                     class:data-cell--nonfinite={cellIsNonFinite(cell)}
                     class:data-cell--editable={editable}
                     role="gridcell"
-                    title={editable ? draftCellText(columnIndex) : `${draftCellText(columnIndex)}${opaqueReason}`}
+                    title={editable ? draftCellText(columnIndex) : `${draftCellText(columnIndex)}${unwritable ? ` — ${unwritable}` : ""}`}
                     tabindex={editing.draft?.columnIndex === columnIndex ? 0 : -1}
                     onclick={() => draftColumnFocused(columnIndex)}
                     onkeydown={(event) => {

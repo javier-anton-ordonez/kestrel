@@ -42,8 +42,9 @@ import {
   startNewRow,
   toggleRow,
   toggleSelectAll,
+  deleteRefusalMessage,
   unsendableColumns,
-  unnamedSelectedRowMessage,
+  unwritableCellMotive,
   walkableColumnIndexes,
   withDraftColumn,
   withDraftNull,
@@ -95,6 +96,18 @@ const WITH_BLOB: Object_ = {
     { name: "note", dataType: "TEXT", nullable: true, binary: false },
   ],
   primaryKey: ["id"],
+};
+
+/** A keyless table with an opaque column: its anchor is the whole row, so the
+ * opaque column is part of what would have to name the row. */
+const KEYLESS_WITH_OPAQUE: Object_ = {
+  name: "payloads",
+  kind: "table",
+  columns: [
+    { name: "label", dataType: "TEXT", nullable: false, binary: false },
+    { name: "bytes", dataType: "BLOB", nullable: true, binary: true },
+  ],
+  primaryKey: [],
 };
 
 const ADA: TableCell[] = [
@@ -898,11 +911,48 @@ test("the delete request names every ticked row and stops if one cannot be named
   );
 });
 
-test("the delete refusal names the causes it can actually have", () => {
-  const message = unnamedSelectedRowMessage();
+test("the delete refusal names the column and the type that refused to name the row", () => {
+  // A blob cell in the key of a keyless table: the row cannot be named, and the
+  // refusal says which column holds the binary data and which type the engine
+  // reported for it — the same facts the backend's own refusal carries.
+  const unnameable = toggleRow(createRowEditingState(), 0);
+  const message = deleteRefusalMessage(unnameable, KEYLESS, [[ADA[1], ASSET[2], ADA[2]]]);
   assert.match(message, /^Nothing was deleted\./, "the outcome is named, not left to be guessed");
-  assert.match(message, /binary column/, "a row a write cannot name is one cause");
-  assert.match(message, /no longer on this page/, "and a delete is page-relative, so the other one is live");
+  assert.match(message, /column 'value' \(REAL\)/, message);
+
+  // An opaque column whose cell the grid reports as text (a VARBINARY holding
+  // valid UTF-8, a BLOB-affinity column holding text): the write is refused by
+  // the type, not by the cell, and the refusal says so.
+  const opaque = deleteRefusalMessage(
+    unnameable,
+    KEYLESS_WITH_OPAQUE,
+    [[{ type: "text", value: "tag" }, { type: "text", value: "looks like text" }]],
+  );
+  assert.match(opaque, /column 'bytes' \(BLOB\)/, opaque);
+  assert.match(opaque, /binary or spatial/, opaque);
+
+  // The page-relative cause stays what it is: a row the page no longer holds
+  // has no column to name.
+  assert.equal(
+    deleteRefusalMessage(unnameable, KEYLESS, []),
+    "Nothing was deleted. A selected row is no longer on this page.",
+  );
+
+  // Nothing ticked is not a row that cannot be named.
+  assert.equal(
+    deleteRefusalMessage(createRowEditingState(), KEYLESS, []),
+    "Nothing was deleted. No row was selected.",
+  );
+
+  // The cell title's motive names the column and the type too.
+  assert.equal(
+    unwritableCellMotive(ASSET[2], WITH_BLOB.columns[2]),
+    "column 'bytes' (BLOB) holds binary data the grid only shows the length of",
+  );
+  assert.equal(
+    unwritableCellMotive({ type: "text", value: "valid utf-8" }, KEYLESS_WITH_OPAQUE.columns[1]),
+    "column 'bytes' (BLOB) is a binary or spatial column the engine refuses to write",
+  );
 });
 
 test("the delete confirmation states how many rows are named", () => {
@@ -920,7 +970,6 @@ test("the delete confirmation states how many rows are named", () => {
     "nothing named is nothing to confirm, so the dialog is not opened at all",
   );
   assert.equal(askDeleteAllowed(1), true);
-  assert.match(unnamedSelectedRowMessage(), /^Nothing was deleted\./);
 });
 
 test("selection is a sorted set of row indices the header can describe", () => {

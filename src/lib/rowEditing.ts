@@ -907,17 +907,77 @@ export function buildDeleteRequest(
 }
 
 /**
+ * Why one cell cannot be written, in the user's terms: the column's own name
+ * and the type the engine reported for it. Either the column is binary or
+ * spatial — the grid has no bytes or geometry to send, and the engine refuses
+ * the write — or the cell itself is binary, of which the grid only ever shows
+ * the length. The backend refuses the same write with the same facts (ADR-012
+ * §2), and a refusal that does not name the column and the type is a guess the
+ * user cannot act on.
+ */
+export function unwritableCellMotive(cell: TableCell | undefined, column: SchemaColumn): string {
+  if (cell === undefined) {
+    return `column '${column.name}' (${column.dataType}) reported no value the grid can send`;
+  }
+  if (cell.type === "blob") {
+    return `column '${column.name}' (${column.dataType}) holds binary data the grid only shows the length of`;
+  }
+  return `column '${column.name}' (${column.dataType}) is a binary or spatial column the engine refuses to write`;
+}
+
+/**
  * What a delete that could not even be built has to say.
  *
  * Nothing was sent and nothing changed, so the message says both: a confirmed
- * delete that ends in silence leaves the user deciding whether their rows are gone.
- * The cause is a ticked row that cannot be named — a binary column the grid only
- * reports the length of — or one the loaded page no longer holds. A delete is
- * page-relative, so both are live; an update is anchored to the row its draft was
- * opened on and its refusals are reported elsewhere.
+ * delete that ends in silence leaves the user deciding whether their rows are
+ * gone. The cause is named the way `unwritableCellMotive` names it — the column
+ * and the type that refuses to name the row — or the page-relative fact when
+ * the row is simply no longer on the page. A delete is page-relative, so both
+ * are live; an update is anchored to the row its draft was opened on and its
+ * refusals are reported elsewhere.
  */
-export function unnamedSelectedRowMessage(): string {
-  return "Nothing was deleted. A selected row cannot be named: binary column, or no longer on this page.";
+export function deleteRefusalMessage(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns" | "primaryKey">,
+  rows: TableCell[][],
+): string {
+  for (const rowIndex of state.selected) {
+    const cells = rows[rowIndex];
+    if (cells === undefined) {
+      return "Nothing was deleted. A selected row is no longer on this page.";
+    }
+    const motive = unnamedKeyColumnMotive(object, cells);
+    if (motive !== null) {
+      return `Nothing was deleted. A selected row cannot be named: ${motive}`;
+    }
+  }
+  return "Nothing was deleted. No row was selected.";
+}
+
+/**
+ * The reason one row cannot be named by its key, mirroring the walk `anchorFor`
+ * makes — the two must agree, because this explains a refusal `anchorFor`
+ * already produced. `null` when the row is nameable.
+ */
+function unnamedKeyColumnMotive(
+  object: Pick<SchemaObject, "columns" | "primaryKey">,
+  cells: TableCell[],
+): string | null {
+  const names =
+    object.primaryKey.length > 0
+      ? object.primaryKey
+      : object.columns.map((column) => column.name);
+  for (const name of names) {
+    const columnIndex = object.columns.findIndex((column) => column.name === name);
+    if (columnIndex < 0) {
+      return `column '${name}' is no longer a column of this table`;
+    }
+    const column = object.columns[columnIndex];
+    if (cellEditValue(cells[columnIndex], column) === null) {
+      return unwritableCellMotive(cells[columnIndex], column);
+    }
+  }
+  return null;
 }
 
 /**
