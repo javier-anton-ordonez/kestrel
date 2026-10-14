@@ -985,6 +985,84 @@ fn a_refused_parent_delete_rolls_back(path: PathBuf, blocked_parent: i64) {
 }
 
 #[test]
+fn a_delete_refused_on_a_keyless_parent_rolls_the_whole_table_back() {
+    let path = temp_db_path("refused-keyless");
+    let seed = Connection::open(&path).expect("open database");
+    seed.execute_batch(
+        "CREATE TABLE keyless_parents (label TEXT NOT NULL UNIQUE, note TEXT);
+         CREATE TABLE keyless_children (
+             id INTEGER PRIMARY KEY,
+             parent_label TEXT NOT NULL REFERENCES keyless_parents(label)
+         );
+         INSERT INTO keyless_parents(label, note) VALUES
+             ('p1', 'n1'),
+             ('p2', 'n2'),
+             ('p3', 'n3');
+         INSERT INTO keyless_children(id, parent_label) VALUES (1, 'p2');",
+    )
+    .expect("seed keyless parents and children");
+    drop(seed);
+
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // No primary key, so every row is anchored by its whole content and the
+    // uniqueness proof runs inside the same transaction as the delete. The
+    // second anchor is the referenced row, so the transaction has already
+    // deleted the first when the engine refuses: all three must come back.
+    let message = connector
+        .delete_rows(&delete(
+            "keyless_parents",
+            &[
+                &[("label", text("p1")), ("note", text("n1"))],
+                &[("label", text("p2")), ("note", text("n2"))],
+                &[("label", text("p3")), ("note", text("n3"))],
+            ],
+        ))
+        .expect_err("a child row blocks the delete of its keyless parent")
+        .to_string();
+    assert!(
+        message.contains("FOREIGN KEY constraint failed"),
+        "the engine's own reason: {message}"
+    );
+    assert!(
+        message.contains("no row was deleted"),
+        "all or nothing, keyless included: {message}"
+    );
+
+    let parents = connector
+        .execute("SELECT label, note FROM keyless_parents ORDER BY label")
+        .expect("read every keyless parent back")
+        .rows;
+    assert_eq!(
+        parents,
+        vec![
+            vec![Cell::Text("p1".to_string()), Cell::Text("n1".to_string())],
+            vec![Cell::Text("p2".to_string()), Cell::Text("n2".to_string())],
+            vec![Cell::Text("p3".to_string()), Cell::Text("n3".to_string())],
+        ],
+        "the whole keyless delete rolled back, content and all"
+    );
+
+    // The two rows nothing references still delete, so the transaction is not
+    // simply refusing every keyless delete.
+    assert_eq!(
+        connector
+            .delete_rows(&delete(
+                "keyless_parents",
+                &[
+                    &[("label", text("p1")), ("note", text("n1"))],
+                    &[("label", text("p3")), ("note", text("n3"))],
+                ],
+            ))
+            .expect("delete the two unreferenced keyless rows"),
+        2
+    );
+
+    cleanup(&path);
+}
+
+#[test]
 fn a_null_written_to_a_nullable_column_lands_as_null() {
     let path = temp_db_path("explicit-null");
     seed(&path);
