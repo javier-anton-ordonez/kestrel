@@ -799,6 +799,11 @@ fn mysql_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
         .expect_err("a child row blocks the delete of its parent")
         .to_string();
     assert!(message.contains("no row was deleted"), "{message}");
+    assert_eq!(
+        message.matches("no row was deleted").count(),
+        1,
+        "the rollback prefix reads once, not once per wrapping layer: {message}"
+    );
     assert!(
         message.contains("foreign key") || message.contains("1451"),
         "the engine's own reason: {message}"
@@ -874,6 +879,11 @@ fn mysql_keyless_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_i
         .expect_err("a child row blocks the keyless delete")
         .to_string();
     assert!(message.contains("no row was deleted"), "{message}");
+    assert_eq!(
+        message.matches("no row was deleted").count(),
+        1,
+        "the rollback prefix reads once, not once per wrapping layer: {message}"
+    );
     assert!(
         message.contains("foreign key") || message.contains("1451"),
         "the engine's own reason: {message}"

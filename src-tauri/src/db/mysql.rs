@@ -309,10 +309,9 @@ impl Connector for MySqlConnector {
         let outcome: Result<u64, ConnectorError> = (|| {
             let mut affected = 0;
             for anchor in &request.anchors {
-                let plan = plan_delete(SqlDialect::MySql, &request.table, &target, anchor)
-                    .map_err(delete_all_or_nothing)?;
-                require_unique_row(&mut self.conn, &plan).map_err(delete_all_or_nothing)?;
-                affected += self.run_write(&plan).map_err(delete_all_or_nothing)?;
+                let plan = plan_delete(SqlDialect::MySql, &request.table, &target, anchor)?;
+                require_unique_row(&mut self.conn, &plan)?;
+                affected += self.run_write(&plan)?;
             }
             Ok(affected)
         })();
