@@ -203,18 +203,6 @@ export function cellEditValue(cell: TableCell | undefined, column?: Pick<SchemaC
   return cell;
 }
 
-export function cellEditValueForColumn(column: Pick<SchemaColumn, "dataType" | "binary">, cell: TableCell | undefined): EditValue | null {
-  return cellEditValue(cell, column);
-}
-
-export function columnEditValue(column: Pick<SchemaColumn, "dataType" | "binary">, cell: TableCell | undefined): EditValue | null {
-  return cellEditValue(cell, column);
-}
-
-export function editValueForColumn(column: Pick<SchemaColumn, "dataType" | "binary">, cell: TableCell | undefined): EditValue | null {
-  return cellEditValue(cell, column);
-}
-
 /** Typed text is a value of the column's own type, decided by the backend. */
 function textEditValue(text: string): EditValue {
   return { type: "text", value: text };
