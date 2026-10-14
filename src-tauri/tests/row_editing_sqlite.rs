@@ -43,7 +43,8 @@ fn seed(path: &Path) {
              id INTEGER PRIMARY KEY,
              name TEXT NOT NULL UNIQUE,
              score REAL,
-             quota INTEGER NOT NULL DEFAULT 7
+             quota INTEGER NOT NULL DEFAULT 7,
+             payload BLOB
          );
          INSERT INTO people(id, name, score) VALUES
              (1, 'Ada', 1.5),
@@ -979,6 +980,138 @@ fn a_refused_parent_delete_rolls_back(path: PathBuf, blocked_parent: i64) {
         ],
         "the whole delete rolled back, refused row {blocked_parent} included"
     );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_null_written_to_a_nullable_column_lands_as_null() {
+    let path = temp_db_path("explicit-null");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    // Insert: an explicit NULL is a value the request carries, not an omitted
+    // column (which the engine would answer with the DEFAULT) and not the empty
+    // string (which the grid spells by leaving the cell untouched).
+    assert_eq!(
+        connector
+            .insert_row(&InsertRowRequest {
+                table: "people".to_string(),
+                values: values(&[("name", text("Nullrow")), ("score", EditValue::Null)]),
+            })
+            .expect("insert a row whose nullable column is NULL"),
+        1
+    );
+
+    // Update: the same write over a column that holds a value. The anchor is the
+    // key plus the column's previous value — the compare-and-set the frontend
+    // sends (ADR-012 §3) — so the write lands only on the row it read.
+    assert_eq!(
+        connector
+            .update_row(&update(
+                "people",
+                &[("score", EditValue::Null)],
+                &[("id", integer(1)), ("score", EditValue::Real(1.5))],
+            ))
+            .expect("write NULL over a stored value"),
+        1
+    );
+
+    let page = connector
+        .table_page(&page_request("people"))
+        .expect("page after the NULL writes");
+    let by_name = |name: &str| {
+        page.rows
+            .iter()
+            .find(|row| row[1] == TableCell::Text(name.to_string()))
+            .unwrap_or_else(|| panic!("the row named {name}: {page:?}"))
+            .clone()
+    };
+    assert_eq!(
+        by_name("Nullrow")[2],
+        TableCell::Null,
+        "an inserted NULL is a NULL, never an empty string"
+    );
+    assert_eq!(
+        by_name("Ada")[2],
+        TableCell::Null,
+        "the updated NULL is a NULL, never an empty string"
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_write_to_an_opaque_column_is_refused_by_the_parse_rule() {
+    let path = temp_db_path("opaque-write");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect by factory");
+
+    // The grid never sends this (the column is not editable), and the parse rule
+    // refuses it anyway rather than binding text the engine would store as bytes.
+    let on_update = connector
+        .update_row(&update(
+            "people",
+            &[("payload", text("plain text"))],
+            &[("id", integer(1))],
+        ))
+        .expect_err("a BLOB column cannot be written")
+        .to_string();
+    assert!(on_update.contains("'payload'"), "{on_update}");
+    assert!(on_update.contains("binary/spatial column"), "{on_update}");
+
+    let on_insert = connector
+        .insert_row(&InsertRowRequest {
+            table: "people".to_string(),
+            values: values(&[("name", text("Blobby")), ("payload", text("plain text"))]),
+        })
+        .expect_err("a BLOB column cannot be written")
+        .to_string();
+    assert!(on_insert.contains("'payload'"), "{on_insert}");
+    assert!(on_insert.contains("binary/spatial column"), "{on_insert}");
+
+    assert_eq!(
+        connector
+            .table_page(&page_request("people"))
+            .expect("page after the refused writes")
+            .total_rows,
+        3
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn the_catalog_marks_a_blob_column_unsendable_not_the_cell_value() {
+    let path = temp_db_path("opaque-projection");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let tree = connector.schema().expect("introspect the schema");
+    let people = tree
+        .objects
+        .iter()
+        .find(|object| object.name == "people")
+        .expect("the people table");
+    let payload = people
+        .columns
+        .iter()
+        .find(|column| column.name == "payload")
+        .expect("the payload column");
+    assert!(
+        payload.binary,
+        "the catalog projection marks the BLOB column non-editable: {payload:?}"
+    );
+    assert_eq!(payload.data_type, "BLOB");
+    let score = people
+        .columns
+        .iter()
+        .find(|column| column.name == "score")
+        .expect("the score column");
+    assert!(!score.binary, "a REAL column stays editable: {score:?}");
 
     cleanup(&path);
 }
