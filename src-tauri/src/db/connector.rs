@@ -446,7 +446,9 @@ pub trait Connector: Send {
     /// Delete the named rows, returning the rows affected.
     ///
     /// Each row is addressed by its own key, so a row that no longer exists
-    /// contributes nothing instead of widening the delete.
+    /// contributes nothing instead of widening the delete. A multi-row delete is
+    /// all-or-nothing: the whole request is one transaction and a refused row rolls
+    /// every row back — the atomic-delete rule in `db/write.rs`'s module doc.
     fn delete_rows(&mut self, _request: &DeleteRowsRequest) -> Result<u64, ConnectorError> {
         Err(ConnectorError::Other(format!(
             "row writing is not supported for the {} engine",
