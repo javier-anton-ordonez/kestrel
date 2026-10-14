@@ -359,7 +359,19 @@ function storedRowDraft(target: DraftTarget, originals: DraftOriginals): StoredR
 }
 
 /**
- * Open a new row, with the editor on its first column.
+ * Whether the editor may sit on this column of a new row. The row has reported no
+ * cell yet, so the column's own type is the only thing that can refuse the text —
+ * and an opaque column refuses it, the same way the backend would.
+ */
+function newRowColumnTakesEdits(column: SchemaColumn | undefined): boolean {
+  return column !== undefined && !column.binary;
+}
+
+/**
+ * Open a new row, with the editor on its first walkable column — the same rule the
+ * Tab walk applies, so an opaque column is never where a blank row starts. A table
+ * whose every column is opaque opens nothing at all: there would be no column to
+ * fill in.
  *
  * A new row already pending is left exactly as it is. Restarting it would throw away
  * what the user has typed and nothing in the grid would say so, so the control that
@@ -373,12 +385,14 @@ export function startNewRow(
   object: Pick<SchemaObject, "kind" | "columns" | "primaryKey">,
 ): RowEditingState {
   if (state.draft !== null && state.draft.kind === "new") return state;
+  const columnIndex = object.columns.findIndex((column) => newRowColumnTakesEdits(column));
+  if (columnIndex < 0) return state;
   return openDraft(state, {
     kind: "new",
     key,
     object,
     cells: [],
-    columnIndex: 0,
+    columnIndex,
   });
 }
 
@@ -408,9 +422,9 @@ export function withDraftText(
 /** Mark the draft's current column as an explicit NULL (distinct from untouched). */
 export function withDraftNull(state: RowEditingState, object: Pick<SchemaObject, "columns">): RowEditingState {
   const draft = state.draft;
-  if (draft === null) return state;
-  const column = object.columns[draft.columnIndex];
-  if (column === undefined) return state;
+  const column = draft === null ? undefined : object.columns[draft.columnIndex];
+  if (draft === null || column === undefined) return state;
+  if (!isDraftColumnEditable(state, object, draft.columnIndex)) return state;
   const values = { ...draft.values };
   values[column.name] = null;
   return { ...state, draft: { ...draft, values } };
@@ -427,10 +441,10 @@ export function withDraftColumn(state: RowEditingState, columnIndex: number): Ro
  *
  * A row that exists has said so itself: a binary cell cannot take what is typed
  * (the backend refuses it) and an editor there would be a trap. A row that does not
- * exist yet has reported no cell at all, so nothing is known to refuse the text and
- * every column is walked — the alternative is a frontend list of type names that
- * decides what a column accepts, and the engine is already the only one that
- * answers that.
+ * exist yet has reported no cell at all, so the column's own type is the only thing
+ * that can refuse the text — and it does refuse an opaque column. A new row
+ * therefore opens on its first walkable column and walks only those, and a table
+ * with no walkable column opens no editor at all.
  */
 export function isDraftColumnEditable(
   state: RowEditingState,

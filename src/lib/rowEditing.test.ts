@@ -123,6 +123,29 @@ const KEYLESS_WITH_OPAQUE: Object_ = {
   primaryKey: [],
 };
 
+/** A table whose first column is opaque: a new row must not open on it. */
+const OPAQUE_FIRST: Object_ = {
+  name: "documents",
+  kind: "table",
+  columns: [
+    { name: "bytes", dataType: "BLOB", nullable: true, binary: true },
+    { name: "label", dataType: "TEXT", nullable: false, binary: false },
+    { name: "note", dataType: "TEXT", nullable: true, binary: false },
+  ],
+  primaryKey: [],
+};
+
+/** A table whose every column is opaque: a new row has no column to fill in. */
+const ALL_OPAQUE: Object_ = {
+  name: "shapes",
+  kind: "table",
+  columns: [
+    { name: "bytes", dataType: "VARBINARY", nullable: true, binary: true },
+    { name: "shape", dataType: "GEOMETRY", nullable: true, binary: true },
+  ],
+  primaryKey: [],
+};
+
 const ADA: TableCell[] = [
   { type: "integer", value: "1" },
   { type: "text", value: "Ada" },
@@ -321,6 +344,40 @@ test("the walk steps over a column that cannot be written, both ways", () => {
     [0, 1, 3],
     "an opaque column is skipped even in a new row, where no cell exists yet",
   );
+
+  const fresh = startNewRowFor(WITH_BLOB);
+  assert.equal(fresh.draft?.columnIndex, 0, "the first walkable column, not the opaque one");
+  const onBlob = withDraftNull(withDraftColumn(fresh, 2), WITH_BLOB);
+  assert.deepEqual(
+    onBlob.draft?.values,
+    {},
+    "an opaque column takes no NULL, even in a new row where nothing is typed yet",
+  );
+});
+
+test("a new row opens on the first column that can be written, not on an opaque one", () => {
+  const started = startNewRow(createRowEditingState(), KEY, OPAQUE_FIRST);
+  assert.equal(started.draft?.kind, "new");
+  assert.equal(started.draft?.columnIndex, 1, "the opaque first column is not where it opens");
+  assert.equal(isDraftColumnEditable(started, OPAQUE_FIRST, 0), false);
+  assert.equal(isDraftColumnEditable(started, OPAQUE_FIRST, 1), true);
+  assert.deepEqual(walkableColumnIndexes(started, OPAQUE_FIRST), [1, 2]);
+});
+
+test("a NULL is not recorded on a column the walk refuses", () => {
+  const started = startNewRow(createRowEditingState(), KEY, OPAQUE_FIRST);
+  const forced = withDraftColumn(started, 0);
+  const attempted = withDraftNull(forced, OPAQUE_FIRST);
+  assert.equal(attempted, forced, "an opaque column is never offered a NULL");
+  assert.deepEqual(attempted.draft?.values, {});
+  assert.deepEqual(draftValues(attempted, OPAQUE_FIRST), null);
+});
+
+test("a table with no writable column opens no new row at all", () => {
+  const empty = createRowEditingState();
+  assert.equal(startNewRow(empty, KEY, ALL_OPAQUE), empty);
+  assert.equal(isDraftColumnEditable(empty, ALL_OPAQUE, 0), false);
+  assert.deepEqual(walkableColumnIndexes(startNewRow(empty, KEY, ALL_OPAQUE), ALL_OPAQUE), []);
 });
 
 test("Enter on any column sends the whole new row as one insert", () => {

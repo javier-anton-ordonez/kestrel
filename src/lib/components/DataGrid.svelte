@@ -1348,6 +1348,7 @@
                 {/if}
               </div>
               {#each columns as column, columnIndex (column)}
+                {@const editable = isDraftColumnEditable(editing, table, columnIndex)}
                 {@const open = editing.draft?.columnIndex === columnIndex}
                 {@const cell = draftCell(columnIndex)}
                 {#if open}
@@ -1364,7 +1365,7 @@
                       autocomplete="off"
                       spellcheck="false"
                     />
-                    {#if table.columns[columnIndex]?.nullable}
+                    {#if editable && table.columns[columnIndex]?.nullable}
                       <button
                         class="null-button"
                         type="button"
@@ -1378,7 +1379,6 @@
                     {/if}
                   </div>
                 {:else}
-                  {@const editable = isDraftColumnEditable(editing, table, columnIndex)}
                   {@const unwritable = editable
                     ? null
                     : unwritableCellMotive(cell, table.columns[columnIndex])}
