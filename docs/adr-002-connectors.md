@@ -147,13 +147,13 @@ motor parado **es un fallo** — el helper `live_connector` de cada suite aborta
 con el comando para levantar el contenedor, no con un SKIP.
 
 ```bash
-# MySQL 8.4.11 — 15 tests (2 + 2 + 5 + 1 + 5)
+# MySQL 8.4.11 — 18 tests (2 + 2 + 5 + 1 + 8)
 KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
   cargo test --test connector_mysql_live --test schema_mysql_live \
              --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
              --test row_editing_mysql_live -- --ignored
 
-# MariaDB 11.4.13 — los mismos 15 tests
+# MariaDB 11.4.13 — los mismos 18 tests
 KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3308/kestrel_test \
   cargo test --test connector_mysql_live --test schema_mysql_live \
              --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
