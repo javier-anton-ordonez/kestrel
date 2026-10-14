@@ -536,8 +536,8 @@
       "estado": "Review",
       "prioridad": "P2",
       "fecha_inicio": "2026-10-13",
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_fin": "2026-10-14",
+      "commit": "10e5c72",
       "criterios_aceptacion": [
         "Existe una forma explicita de escribir NULL, distinta de 'dejar la celda intacta', en el editor de celda y en el borrador de fila de KES-26: una celda vacia sigue significando 'no tocar' y un NULL escrito llega al motor como NULL (EditValue::Null), nunca como cadena vacia",
         "Escribir NULL en una columna NOT NULL falla con el mensaje del motor y no se convierte en silencio en otro valor",
@@ -561,8 +561,8 @@
       "estado": "Review",
       "prioridad": "P2",
       "fecha_inicio": "2026-10-13",
-      "fecha_fin": "2026-10-13",
-      "commit": null,
+      "fecha_fin": "2026-10-14",
+      "commit": "395c578",
       "criterios_aceptacion": [
         "El borrado de varias filas es atomico (una transaccion): o se borran todas o no se borra ninguna, y el mensaje de error dice sin ambiguedad que no se borro ninguna",
         "El borrado fila a fila y el contrato delete_stopped_here se eliminan del codigo, y el doc de cabecera del modulo explica la decision (la documentacion va en la cabecera o en un ADR, no en comentarios de cuerpo)",
