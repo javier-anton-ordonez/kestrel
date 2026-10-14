@@ -342,7 +342,11 @@ test("an edit sends every changed column in one update, anchored to its own row"
       name: { type: "text", value: "Ada Lovelace" },
       score: { type: "text", value: "9" },
     },
-    anchor: { id: { type: "integer", value: "1" } },
+    anchor: {
+      id: { type: "integer", value: "1" },
+      name: { type: "text", value: "Ada" },
+      score: { type: "real", value: "1.5" },
+    },
   });
   assert.deepEqual(
     buildUpdateRequest(withDraftText(storedDraft(0), TABLE, "7"), TABLE)?.values,
@@ -351,7 +355,28 @@ test("an edit sends every changed column in one update, anchored to its own row"
   );
   assert.deepEqual(buildUpdateRequest(withDraftText(storedDraft(0, 1), TABLE, "8"), TABLE)?.anchor, {
     id: { type: "integer", value: "2" },
+  }, "the written column is the key itself, so its previous value is the anchor's own");
+});
+
+test("the update anchor compares against the previous value of every written column", () => {
+  // Grace holds NULL in score, so its previous value travels as the NULL tag —
+  // the backend's `IS NULL`, the only portable comparison that matches a NULL
+  // (ADR-012 §3).
+  let state = storedDraft(2, 1);
+  state = withDraftText(state, TABLE, "3.5");
+  assert.deepEqual(buildUpdateRequest(state, TABLE), {
+    table: "people",
+    values: { score: { type: "text", value: "3.5" } },
+    anchor: {
+      id: { type: "integer", value: "2" },
+      score: { type: "null" },
+    },
   });
+
+  // A written key column is already named by the anchor, so its previous value
+  // is the anchor's own and travels no second time.
+  const keyWritten = buildUpdateRequest(withDraftText(storedDraft(0), TABLE, "7"), TABLE);
+  assert.deepEqual(keyWritten?.anchor, { id: { type: "integer", value: "1" } });
 });
 
 test("the columns nobody touched stay out of the write", () => {
@@ -610,7 +635,10 @@ test("the draft row is drawn over the row it was opened on, and past the page wh
 test("a reload cannot move where an edit draft's write goes", () => {
   const state = withDraftText(storedDraft(1, 0), TABLE, "Ada Lovelace");
   const request = buildUpdateRequest(state, TABLE);
-  assert.deepEqual(request?.anchor, { id: { type: "integer", value: "1" } });
+  assert.deepEqual(request?.anchor, {
+    id: { type: "integer", value: "1" },
+    name: { type: "text", value: "Ada" },
+  });
 
   for (const served of [pageServed(state, KEY), pageServed(pageServed(state, KEY), KEY)]) {
     assert.deepEqual(
@@ -629,7 +657,10 @@ test("a reload cannot move where an edit draft's write goes", () => {
   assert.equal(draftIsAt(moved, TABLE, ADA), true, "the row it is about is still recognisable");
   assert.deepEqual(
     buildUpdateRequest(moved, TABLE)?.anchor,
-    { id: { type: "integer", value: "1" } },
+    {
+      id: { type: "integer", value: "1" },
+      name: { type: "text", value: "Ada" },
+    },
     "the write still names row 1, never row 0 or row 2",
   );
   assert.equal(draftIsAt(moved, TABLE, GRACE), false);
@@ -958,9 +989,12 @@ test("an explicit NULL is a value the write sends, and one already NULL is not a
     {
       table: "people",
       values: { name: { type: "null" } },
-      anchor: { id: { type: "integer", value: "1" } },
+      anchor: {
+        id: { type: "integer", value: "1" },
+        name: { type: "text", value: "Ada" },
+      },
     },
-    "an explicit NULL is a value the write sends",
+    "an explicit NULL is a value the write sends, guarded by the value the row held",
   );
 
   const alreadyNull = storedDraft(2, 1);

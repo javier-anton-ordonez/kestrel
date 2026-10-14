@@ -38,9 +38,13 @@
 //   captured from the row's own cells when the draft opens, and `draftIsAt` then
 //   recognises that same row by comparing anchors rather than by index — so a
 //   reload that moves the row moves where it is *shown*, never where it is
-//   *written*. A row the anchor cannot name opens no editor at all: there would be
-//   no write to send, and an editor that refuses everything typed into it is a
-//   trap. The rule that skips a column the write cannot take reaches the row too.
+//   *written*. An update's anchor also carries the previous value of every
+//   column it writes (compare-and-set, ADR-012 §3): the backend turns the extra
+//   entries into `WHERE` predicates, so a row another session changed between
+//   read and write matches nothing instead of being overwritten in silence. A row
+//   the anchor cannot name opens no editor at all: there would be no write to
+//   send, and an editor that refuses everything typed into it is a trap. The rule
+//   that skips a column the write cannot take reaches the row too.
 // - **A view is read-only**. `isWritable` is false for a view, and the backend
 //   refuses the same writes, so hiding the controls is a convenience and not the
 //   guarantee.
@@ -615,9 +619,13 @@ export function buildInsertRequest(
 
 /**
  * The update request for the draft: every changed column in one write, anchored to
- * the values that named the row when the draft opened. `null` only when there is
- * nothing to send — a stored draft always has the anchor its write is named by, or
- * it is not a draft (see `openDraft`).
+ * the values that named the row when the draft opened **plus the previous value
+ * of every column the write touches** — the compare-and-set of ADR-012 §3, which
+ * the backend turns into extra `WHERE` predicates (`IS NULL` for a NULL), so a
+ * row another session changed between read and write matches nothing instead of
+ * being overwritten in silence. `null` only when there is nothing to send — a
+ * stored draft always has the anchor its write is named by, or it is not a draft
+ * (see `openDraft`).
  */
 export function buildUpdateRequest(
   state: RowEditingState,
@@ -627,7 +635,25 @@ export function buildUpdateRequest(
   if (draft === null || draft.kind !== "stored") return null;
   const values = draftValues(state, object);
   if (values === null) return null;
-  return { table: object.name, values, anchor: draft.anchor };
+  return { table: object.name, values, anchor: compareAndSetAnchor(draft, values) };
+}
+
+/**
+ * The anchor an update travels with: the draft's own key, extended with the row's
+ * previous value for every column being written. A column already in the anchor
+ * (a written key column) is left as it is — its previous value *is* the anchor's
+ * own — and a column whose previous cell cannot be sent (a binary cell) is left
+ * out rather than anchoring the write on a value the engine would refuse.
+ */
+function compareAndSetAnchor(draft: StoredRowDraft, values: EditValues): EditValues {
+  const anchor: EditValues = { ...draft.anchor };
+  for (const name of Object.keys(values)) {
+    if (name in anchor) continue;
+    const previous = cellEditValue(draft.originals[name]);
+    if (previous === null) continue;
+    anchor[name] = previous;
+  }
+  return anchor;
 }
 
 /** What Enter on a draft does: the write it sends, or how it ends without one. */
