@@ -76,9 +76,9 @@ IPC (antes de este ticket `EditValue::Blob` solo existía para eso).
 - La racionalidad del compare-and-set vive aquí, no en un comentario de
   cuerpo: se elimina el comentario que `anchor_bindings` llevaba en el WIP y
   el `//!` de `write.rs` enlaza este ADR.
-- `writeSavedNothing` del frontend renderiza el caso de 0 filas como "la fila
-  ya no coincide con lo que viste"; el mensaje del motor llega tal cual en
-  `writeFailed` (errores strict visibles).
+- `writeSavedNothing` del frontend renderiza el caso de 0 filas como "Nothing
+  was saved: no row matched that row anymore."; el mensaje del motor llega tal
+  cual en `writeFailed` (errores strict visibles).
 - Los opacos no se pueden escribir en v1; cuando exista un editor de bytes
   (ticket futuro) esta decisión se revisa.
 - Los tipos textuales (ENUM/SET/JSON) siguen editables: el error estricto del

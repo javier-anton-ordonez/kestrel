@@ -221,9 +221,9 @@ pub(crate) struct RowMatchCheck {
 /// changed or deleted it, or the value had not actually changed). The engines
 /// here report rows *matched* rather than rows *changed* (MySQL/MariaDB through
 /// `CLIENT_FOUND_ROWS`), so 0 carries that meaning rather than "nothing changed":
-/// it is "no row matched that anchor", which the frontend renders as "the row
-/// no longer matches what you saw". An engine fault travels separately and never
-/// arrives as a zero count.
+/// it is "no row matched that anchor", which the frontend renders as
+/// "Nothing was saved: no row matched that row anymore." An engine fault
+/// travels separately and never arrives as a zero count.
 pub type AffectedRows = u64;
 
 /// Resolve the target of a write and refuse anything that is not a writable
