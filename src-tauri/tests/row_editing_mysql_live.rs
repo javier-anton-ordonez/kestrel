@@ -19,8 +19,8 @@
 //! Every test uses its own table name because the suite runs in parallel.
 
 use kestrel_lib::db::{
-    ConnectionConfig, Connector, DeleteRowsRequest, EditValue, InsertRowRequest, TableCell,
-    UpdateRowRequest, connect,
+    ConnectionConfig, Connector, ConnectorError, DeleteRowsRequest, EditValue, InsertRowRequest,
+    TableCell, UpdateRowRequest, connect,
 };
 
 const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
@@ -500,7 +500,8 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
                  label VARCHAR(255) NOT NULL,
                  point POINT,
                  ratio DECIMAL(10,3),
-                 count_a BIGINT(20)
+                 count_a BIGINT(20),
+                 payload VARBINARY(255)
              )"
         ))
         .expect("create table");
@@ -557,21 +558,69 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     assert!(wrong_type.contains("'count_a'"), "{wrong_type}");
     assert!(wrong_type.contains("an integer"), "{wrong_type}");
 
-    // `POINT` — whose name contains "int" — is not an integer, so the value is
-    // bound as the string it is and the engine is the one that refuses it. A
-    // spatial column cannot hold the text however strictly the mode is set, which
-    // is what the engine's own message has to be about: were the column read as an
-    // integer, the parse above would have named one and nothing would ever have
-    // reached the server.
+    // `POINT` is spatial, so the catalog projects it as unsendable and the parse
+    // rule refuses the write before any statement is built: a column the grid
+    // never offers for editing cannot be written through a hand-made request
+    // either, and the message names the column and the type.
     let spatial = connector
         .update_row(&UpdateRowRequest {
             table: table.to_string(),
             values: values(&[("point", text("not a point"))]),
             anchor: values(&[("id", EditValue::Integer(1))]),
         })
-        .expect_err("a string is not a geometry")
+        .expect_err("a spatial column cannot be written")
         .to_string();
-    assert!(!spatial.contains("an integer"), "{spatial}");
+    assert!(spatial.contains("'point'"), "{spatial}");
+    assert!(spatial.contains("binary/spatial column"), "{spatial}");
+
+    // A `VARBINARY` holding valid UTF-8 is the case a value-driven check gets
+    // wrong: MySQL hands the bytes back as text, so only the catalog can say the
+    // column is not editable. Seed the bytes with raw SQL — the write path
+    // refuses them — and check both halves of the projection.
+    connector
+        .execute(&format!(
+            "UPDATE {table} SET payload = 'plain text' WHERE id = 1"
+        ))
+        .expect("seed a varbinary holding valid utf-8");
+    let tree = connector.schema().expect("introspect the types table");
+    let types = tree
+        .objects
+        .iter()
+        .find(|object| object.name == table)
+        .expect("the types table");
+    let payload = types
+        .columns
+        .iter()
+        .find(|column| column.name == "payload")
+        .expect("the payload column");
+    assert!(
+        payload.binary,
+        "a VARBINARY is opaque whatever it holds: {payload:?}"
+    );
+    assert_eq!(payload.data_type, "varbinary(255)");
+    assert!(
+        types
+            .columns
+            .iter()
+            .find(|column| column.name == "point")
+            .expect("the point column")
+            .binary,
+        "a spatial column is opaque too"
+    );
+
+    let refused_binary = connector
+        .update_row(&UpdateRowRequest {
+            table: table.to_string(),
+            values: values(&[("payload", text("more text"))]),
+            anchor: values(&[("id", EditValue::Integer(1))]),
+        })
+        .expect_err("a varbinary column cannot be written")
+        .to_string();
+    assert!(refused_binary.contains("'payload'"), "{refused_binary}");
+    assert!(
+        refused_binary.contains("binary/spatial column"),
+        "{refused_binary}"
+    );
 
     // The embedded quote in the table and column names is data, not syntax.
     assert_eq!(
@@ -626,10 +675,79 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     assert_eq!(page.total_rows, 1);
     assert_eq!(display(&page.rows[0][0]), "1");
     assert_eq!(display(&page.rows[0][1]), "7");
+    assert_eq!(
+        display(&page.rows[0][5]),
+        "plain text",
+        "the page read hands a VARBINARY's valid UTF-8 back as text: the value cannot decide editability"
+    );
 
     connector
         .execute(&format!("DROP TABLE `{odd}`"))
         .expect("drop odd table");
+    connector
+        .execute(&format!("DROP TABLE {table}"))
+        .expect("drop table");
+}
+
+#[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+fn mysql_strict_mode_refuses_a_value_its_column_type_cannot_hold() {
+    let mut connector = live_connector();
+    let table = "kes28_strict_t";
+    connector
+        .execute(&format!("DROP TABLE IF EXISTS {table}"))
+        .expect("drop old table");
+    connector
+        .execute(&format!(
+            "CREATE TABLE {table} (
+                 id INT NOT NULL PRIMARY KEY,
+                 mood ENUM('happy','sad') NOT NULL,
+                 tags SET('a','b'),
+                 doc JSON
+             )"
+        ))
+        .expect("create table");
+    connector
+        .execute(&format!(
+            "INSERT INTO {table} (id, mood, tags, doc) VALUES (1, 'happy', 'a', '{{\"k\": 1}}')"
+        ))
+        .expect("seed row");
+
+    // ENUM/SET/JSON stay editable — the grid does not type-check them — and the
+    // strict-mode engine error is the contract: it reaches the user, who asked for
+    // it, and never becomes a silent NULL or the invalid text.
+    for (column, invalid) in [("mood", "angry"), ("tags", "z"), ("doc", "not json")] {
+        let error = connector
+            .update_row(&UpdateRowRequest {
+                table: table.to_string(),
+                values: values(&[(column, text(invalid))]),
+                anchor: values(&[("id", EditValue::Integer(1))]),
+            })
+            .expect_err("strict mode refuses the value");
+        assert!(
+            matches!(error, ConnectorError::MySql(_)),
+            "the engine's own error travels, not a rewritten one: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(column),
+            "'{column}' names the column that refused the value: {error}"
+        );
+    }
+
+    let stored: Vec<String> = connector
+        .execute(&format!("SELECT mood, tags, doc FROM {table} WHERE id = 1"))
+        .expect("read the row back")
+        .rows
+        .iter()
+        .flat_map(|row| row.iter().map(|cell| cell.display()))
+        .collect();
+    assert_eq!(stored[0], "happy", "no silent NULL or text: {stored:?}");
+    assert_eq!(stored[1], "a", "no silent NULL or text: {stored:?}");
+    assert!(
+        stored[2].contains('k') && !stored[2].contains("not json"),
+        "the stored JSON is the one that was there: {stored:?}"
+    );
+
     connector
         .execute(&format!("DROP TABLE {table}"))
         .expect("drop table");
