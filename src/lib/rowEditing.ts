@@ -452,10 +452,10 @@ export function isDraftColumnEditable(
   columnIndex: number,
 ): boolean {
   const draft = state.draft;
+  if (draft === null) return false;
   const column = object.columns[columnIndex];
-  if (draft === null || column === undefined) return false;
-  if (column.binary) return false;
-  if (draft.kind === "new") return true;
+  if (draft.kind === "new") return newRowColumnTakesEdits(column);
+  if (column === undefined || column.binary) return false;
   return isEditableCell(draft.originals[column.name], column);
 }
 
@@ -925,11 +925,16 @@ export function buildDeleteRequest(
  * and the type the engine reported for it. Either the column is binary or
  * spatial — the grid has no bytes or geometry to send, and the engine refuses
  * the write — or the cell itself is binary, of which the grid only ever shows
- * the length. The backend refuses the same write with the same facts (ADR-012
- * §2), and a refusal that does not name the column and the type is a guess the
- * user cannot act on.
+ * the length. The column can also be gone, when the table changed under the
+ * page; there is no name or type left to quote, so the motive says that. The
+ * backend refuses the same write with the same facts (ADR-012 §2), and a
+ * refusal that does not name the column and the type is a guess the user cannot
+ * act on.
  */
-export function unwritableCellMotive(cell: TableCell | undefined, column: SchemaColumn): string {
+export function unwritableCellMotive(cell: TableCell | undefined, column: SchemaColumn | undefined): string {
+  if (column === undefined) {
+    return "this column is no longer a column of this table";
+  }
   if (cell === undefined) {
     return `column '${column.name}' (${column.dataType}) reported no value the grid can send`;
   }

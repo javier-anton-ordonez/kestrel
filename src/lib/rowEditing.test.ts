@@ -1008,6 +1008,15 @@ test("the delete refusal names the column and the type that refused to name the 
     unwritableCellMotive({ type: "text", value: "valid utf-8" }, KEYLESS_WITH_OPAQUE.columns[1]),
     "column 'bytes' (BLOB) is a binary or spatial column the engine refuses to write",
   );
+  assert.equal(
+    unwritableCellMotive(ASSET[2], undefined),
+    "this column is no longer a column of this table",
+    "a column the table no longer has is answered without dereferencing it",
+  );
+  assert.equal(
+    unwritableCellMotive(undefined, undefined),
+    "this column is no longer a column of this table",
+  );
 });
 
 test("the delete confirmation states how many rows are named", () => {
