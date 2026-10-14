@@ -302,7 +302,10 @@ impl Connector for MySqlConnector {
                 "no row was named for deletion".to_string(),
             ));
         }
-        self.conn.query_drop("START TRANSACTION")?;
+        self.conn
+            .query_drop("START TRANSACTION")
+            .map_err(ConnectorError::from)
+            .map_err(delete_all_or_nothing)?;
         let outcome: Result<u64, ConnectorError> = (|| {
             let mut affected = 0;
             for anchor in &request.anchors {
@@ -315,7 +318,10 @@ impl Connector for MySqlConnector {
         })();
         match outcome {
             Ok(affected) => {
-                self.conn.query_drop("COMMIT")?;
+                self.conn
+                    .query_drop("COMMIT")
+                    .map_err(ConnectorError::from)
+                    .map_err(delete_all_or_nothing)?;
                 Ok(affected)
             }
             Err(err) => {
