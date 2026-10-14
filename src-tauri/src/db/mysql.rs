@@ -7,10 +7,12 @@
 //! Multi-row deletes are one transaction (the atomic-delete rule in
 //! `write.rs`): the engine rolls the whole request back on the first refused
 //! row, and the check that a keyless anchor names one row runs inside that
-//! same transaction. The driver refuses transaction-control statements through
-//! the prepared-statement protocol (ERROR 1295), so `START TRANSACTION` and
-//! `COMMIT` go through `query_drop` — the text protocol — while every write
-//! stays a prepared statement.
+//! same transaction — as a locking read (`FOR UPDATE`), so a concurrent INSERT
+//! of a second matching row cannot slip between the check and the delete. The
+//! driver refuses transaction-control statements through the prepared-statement
+//! protocol (ERROR 1295), so `START TRANSACTION` and `COMMIT` go through
+//! `query_drop` — the text protocol — while every write stays a prepared
+//! statement.
 
 use mysql::consts::CapabilityFlags;
 use mysql::params;
@@ -31,11 +33,18 @@ use super::write::{
 };
 
 /// Refuse a keyless anchor that names more than one row.
+///
+/// The proof runs as a locking read (`FOR UPDATE`), so inside the delete's
+/// transaction it holds the record and gap locks that stop a concurrent INSERT
+/// from adding a second matching row before the write — the read a consistent
+/// snapshot would give could not see that insert, and "unique" would stop
+/// meaning "one row".
 fn require_unique_row(conn: &mut Conn, plan: &WritePlan) -> Result<(), ConnectorError> {
     let Some(check) = &plan.unique_row_check else {
         return Ok(());
     };
-    let rows: Vec<u8> = conn.exec(check.sql.as_str(), bound_values(&check.values))?;
+    let sql = format!("{} FOR UPDATE", check.sql);
+    let rows: Vec<u8> = conn.exec(sql.as_str(), bound_values(&check.values))?;
     if rows.len() > 1 {
         return Err(ConnectorError::Other(
             "those column values match more than one row, so the write is not anchored \
