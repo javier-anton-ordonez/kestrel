@@ -178,7 +178,7 @@
     {#if isRedis}
       <p class="panel-note">
         <span class="note-icon"><LineIcon name="drum" size={15} /></span>
-        Los keys, tipos y TTL de Redis viven en el workspace Redis del rail inferior.
+        Las keys, sus tipos y su TTL viven en el workspace Redis del rail de workspaces.
       </p>
     {:else}
       {#if error !== null && tree === null}
