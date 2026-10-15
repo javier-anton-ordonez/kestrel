@@ -12,6 +12,15 @@
   offers and where a word starts live behind the `language` prop, whose
   contract is `../editorLanguage` (`sqlLanguage` and `pythonLanguage` implement
   it), so what one layer draws and the other offers cannot drift apart.
+
+  Nothing here knows what a keystroke means either. This component reads the
+  text and the selection it is showing, asks the vim core (`../editorVim`,
+  KES-37) what the key does to them, and applies the answer: which mode is
+  active, what a motion lands on, which pair a bracket writes and what the
+  status line calls the mode are all decisions of that module, so both surfaces
+  that mount this editor inherit the same behaviour without a line of their own.
+  The rules behind the key table and the keyboard's way out are in
+  `docs/adr-013-editor-vim-core.md`.
 -->
 <script lang="ts">
   import { flushSync } from "svelte";
@@ -22,7 +31,15 @@
     type Completion,
     type EditorLanguage,
   } from "../editorLanguage";
-  import { applyTab } from "../editorTab";
+  import {
+    initialVimState,
+    inserting,
+    vimKeydown,
+    vimStatus,
+    type VimBuffer,
+    type VimState,
+  } from "../editorVim";
+  import { focusTarget, type FocusStep } from "../focusMove";
   import type { SchemaTree } from "../types";
 
   /**
@@ -34,6 +51,10 @@
   const LINE_HEIGHT = 20;
   const GUTTER_WIDTH = 44;
   const POPUP_MAX = 8;
+
+  /** Everything the browser itself makes focusable, in document order. */
+  const TABBABLE =
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
 
   let {
     text,
@@ -64,25 +85,26 @@
   let scrollTop = $state(0);
   let scrollLeft = $state(0);
   let active = $state(0);
-  let dismissedAt = $state(-1);
   let input: HTMLTextAreaElement | undefined = $state();
+  let vim = $state<VimState>(initialVimState());
 
   const tokens = $derived(language.tokenize(text));
   const lineCount = $derived(text.split("\n").length);
   const caretLine = $derived(lineColumnAt(text, caret).line);
+  const status = $derived(vimStatus(vim));
   const hintId = $derived(
     `code-editor-hint-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
   );
 
   /**
-   * The popup asks for completions only while a word is being written. With
-   * nothing under the caret the answer would be every keyword and every name of
-   * the connection, which is a list nobody reads and a popup that opens on
-   * every space; what belongs inside a literal is the language's call, not the
-   * component's.
+   * The popup asks for completions only while a word is being written in insert
+   * mode. With nothing under the caret the answer would be every keyword and
+   * every name of the connection, which is a list nobody reads and a popup that
+   * opens on every space; what belongs inside a literal is the language's call,
+   * not the component's.
    */
   const offers = $derived<Completion[]>(
-    caret === dismissedAt || (wordAt(text, caret)?.word ?? "") === ""
+    !inserting(vim) || (wordAt(text, caret)?.word ?? "") === ""
       ? []
       : language.completionAt(text, caret, schema).slice(0, POPUP_MAX),
   );
@@ -102,7 +124,6 @@
   function edited() {
     if (input === undefined) return;
     caret = input.selectionStart;
-    dismissedAt = -1;
     onText(input.value, caret);
   }
 
@@ -133,7 +154,6 @@
     const at = found.start + item.label.length;
     onText(replaceRange(text, found.start, caret, item.label), at);
     caret = at;
-    dismissedAt = -1;
     restoreCaret(at, at);
   }
 
@@ -144,18 +164,55 @@
     return true;
   }
 
+  /** The popup's own keys: it has first claim on them while it is showing. */
+  function popupKeydown(event: KeyboardEvent): boolean {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      active = (active + 1) % offers.length;
+      return true;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      active = (active - 1 + offers.length) % offers.length;
+      return true;
+    }
+    if (event.key === "Enter" && accepted()) {
+      event.preventDefault();
+      return true;
+    }
+    if (event.key === "Tab" && !event.shiftKey && accepted()) {
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  function buffer(): VimBuffer {
+    if (input === undefined) return { text, start: caret, end: caret };
+    return { text: input.value, start: input.selectionStart, end: input.selectionEnd };
+  }
+
+  function apply(next: string, start: number, end: number) {
+    if (next !== text) onText(next, start);
+    caret = start;
+    restoreCaret(start, end);
+  }
+
   /**
-   * Tab indents and Shift+Tab outdents the selection (or inserts at the caret).
-   * The tab is written through the same `onText` channel as typing, so the
-   * highlight layer and the textarea never disagree about the text.
+   * Normal mode's Tab has to leave the editor: a control that keeps the key and
+   * cannot be left moves the trap one step further in. The focus goes to the
+   * neighbour in the document's own tab order, and when there is no neighbour
+   * the key is left to the browser rather than swallowed.
    */
-  function indentAtCaret(outdent: boolean) {
-    if (input === undefined) return;
-    const edit = applyTab(input.value, input.selectionStart, input.selectionEnd, outdent);
-    caret = edit.start;
-    dismissedAt = -1;
-    onText(edit.text, edit.start);
-    restoreCaret(edit.start, edit.end);
+  function leaveEditor(step: FocusStep): boolean {
+    if (input === undefined) return false;
+    const controls = [...document.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+      (element) => element.tabIndex >= 0,
+    );
+    const target = focusTarget(controls.indexOf(input), controls.length, step);
+    if (target === null) return false;
+    controls[target]?.focus();
+    return true;
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -166,41 +223,27 @@
       }
       return;
     }
-    if (event.key === "Escape") {
-      // A first Escape closes the popup; with nothing to close it is the way
-      // out of the editor, so Tab goes back to moving focus.
-      if (offers.length > 0) {
-        dismissedAt = caret;
-        return;
-      }
-      input?.blur();
-      return;
-    }
-    if (offers.length > 0) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        active = (active + 1) % offers.length;
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        active = (active - 1 + offers.length) % offers.length;
-        return;
-      }
-      if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) {
-        if (accepted()) event.preventDefault();
-        return;
-      }
-    }
-    if (event.key === "Tab") {
-      event.preventDefault();
-      indentAtCaret(event.shiftKey);
-      return;
-    }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
       onRun(event.shiftKey ? lineColumnAt(text, caret).line : null);
+      return;
     }
+    if (offers.length > 0 && popupKeydown(event)) return;
+    const answer = vimKeydown(vim, buffer(), {
+      key: event.key,
+      ctrl: event.ctrlKey,
+      meta: event.metaKey,
+      shift: event.shiftKey,
+      alt: event.altKey,
+    });
+    vim = answer.state;
+    if (answer.focus !== null) {
+      if (leaveEditor(answer.focus)) event.preventDefault();
+      return;
+    }
+    if (!answer.handled) return;
+    event.preventDefault();
+    apply(answer.text, answer.start, answer.end);
   }
 </script>
 
@@ -269,7 +312,12 @@
   </div>
 </div>
 
-<p id={hintId} class="code-editor__hint">{hint}</p>
+<p id={hintId} class="code-editor__hint">
+  <span class="code-editor__mode" class:is-insert={inserting(vim)} role="status" aria-live="polite"
+    >{status}</span
+  >
+  {hint}
+</p>
 
 <style>
   .code-editor {
@@ -432,5 +480,25 @@
     margin: 6px 0 0;
     color: var(--text-muted);
     font-size: var(--font-size-body);
+  }
+
+  /* The mode is the word the badge writes, never the colour alone: the tone only
+     repeats what the text already says, for a reader who is not reading it. */
+  .code-editor__mode {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-elevated);
+    color: var(--text-secondary);
+    font-family: var(--font-code);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+
+  .code-editor__mode.is-insert {
+    border-color: var(--accent);
+    color: var(--text-primary);
   }
 </style>
