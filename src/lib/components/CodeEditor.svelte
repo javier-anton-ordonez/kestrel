@@ -493,7 +493,7 @@
     background: var(--surface-elevated);
     color: var(--text-secondary);
     font-family: var(--font-code);
-    font-weight: 600;
+    font-weight: var(--font-weight-strong);
     letter-spacing: 0.04em;
   }
 
