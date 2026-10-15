@@ -7,9 +7,9 @@ import type { EditorLanguage } from "../editorLanguage.ts";
 // What these tests reach and what they cannot: the harness has no layout, no
 // real pointer input and no real focus ring, so a keystroke is a dispatched
 // event and the caret is the textarea's own selection. That is enough to check
-// that the component hands the key to the vim core and applies the answer —
-// which is the wiring KES-37 asks for. The caret's pixel position, the overlay
-// alignment and the badge's real rendering are manual verification.
+// that the component hands the key to the vim core and applies the answer. The
+// caret's pixel position, the overlay's alignment and the badge's real
+// rendering stay manual verification.
 
 interface EditorProps {
   text: string;

@@ -141,10 +141,12 @@ pastes below the line or after the caret.
 ### 7. Out of v1
 
 Visual mode, named registers, macros, `:` commands and `/` search are **not**
-delivered and are not acceptance criteria. A count of `0` is a motion, not the
-start of a number; `Ctrl+d`/`Ctrl+u` use a fixed ten lines, because measuring the
-viewport from the core would make it depend on the DOM, and the same applies to
-`g`-prefixed commands other than `gg`.
+delivered and are not acceptance criteria. Two edges of what is delivered:
+
+- A count of `0` is the motion `0`, not the start of a number: `05j` is not a
+  thing, `10j` is.
+- `Ctrl+d`/`Ctrl+u` move a fixed ten lines, because measuring the viewport from
+  the core would make it depend on the DOM — and so does `g` other than `gg`.
 
 ## Consequences
 
@@ -154,7 +156,9 @@ viewport from the core would make it depend on the DOM, and the same applies to
   covers the rules per keystroke.
 - The completion popup is gated on the core's `inserting(state)`: it cannot open
   in normal mode, and the popup keeps the first claim on `ArrowUp`/`ArrowDown`/
-  `Enter`/`Tab` while it is showing.
+  `Enter`/`Tab` while it is showing. The editor's own shortcuts (`Ctrl/⌘+S`,
+  `Ctrl/⌘+Enter`) are checked before the popup, so running the script is never
+  swallowed by an open completion.
 - Native paste (`Ctrl+V`) and the textarea's own `Ctrl+Z` run outside the core's
   history: they change the text the core is handed without an undo entry of their
   own. Mixing them with `u` can therefore return to a text the core never saw.

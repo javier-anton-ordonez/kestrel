@@ -179,7 +179,7 @@ test("p pastes a line below and a word after the caret", () => {
   assert.deepEqual(edit("abc", 1, ["p"]), { text: "abc", caret: 1 }, "an empty register pastes nothing");
 });
 
-test("dd deletes whole lines and dw deletes to the next word", () => {
+test("dw deletes to the next word and stops at the end of the line", () => {
   assert.deepEqual(edit("foo bar baz", 0, ["d", "w"]), { text: "bar baz", caret: 0 });
   assert.equal(edit("foo bar baz", 0, ["2", "d", "w"]).text, "baz");
   assert.deepEqual(edit("foo bar", 4, ["d", "w"]), { text: "foo ", caret: 4 });

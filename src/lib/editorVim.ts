@@ -1,5 +1,5 @@
 /**
- * The vim core (KES-37): which mode the editor is in, what a keystroke does to
+ * The vim core: which mode the editor is in, what a keystroke does to
  * the buffer, and what the status line calls it.
  *
  * It is pure and outside the component because every rule it holds is a

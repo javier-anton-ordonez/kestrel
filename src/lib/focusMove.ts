@@ -1,5 +1,5 @@
 /**
- * The keyboard's way out of the editor (KES-37): where Tab and Shift+Tab send the
+ * The keyboard's way out of the editor: where Tab and Shift+Tab send the
  * focus once the editor is in normal mode.
  *
  * The editor swallows keystrokes, so it has to hand the focus on itself or the

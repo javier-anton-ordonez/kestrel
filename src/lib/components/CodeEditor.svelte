@@ -14,8 +14,8 @@
   it), so what one layer draws and the other offers cannot drift apart.
 
   Nothing here knows what a keystroke means either. This component reads the
-  text and the selection it is showing, asks the vim core (`../editorVim`,
-  KES-37) what the key does to them, and applies the answer: which mode is
+  text and the selection it is showing, asks the vim core (`../editorVim`) what
+  the key does to them, and applies the answer: which mode is
   active, what a motion lands on, which pair a bracket writes and what the
   status line calls the mode are all decisions of that module, so both surfaces
   that mount this editor inherit the same behaviour without a line of their own.
