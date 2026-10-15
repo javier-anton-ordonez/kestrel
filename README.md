@@ -65,7 +65,7 @@ docker run -d --name kestrel-mysql-test \
   -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
   -p 3307:3306 mysql:8
 
-# MariaDB 11.4 on 127.0.0.1:3308 (same 15 tests, another engine)
+# MariaDB 11.4 on 127.0.0.1:3308 (same 19 tests, another engine)
 docker run -d --name kestrel-mariadb-test \
   -e MARIADB_ROOT_PASSWORD=kestrel -e MARIADB_DATABASE=kestrel_test \
   -e MARIADB_USER=kestrel -e MARIADB_PASSWORD=kestrel \
@@ -78,7 +78,7 @@ docker logs kestrel-mariadb-test 2>&1 | grep -m1 "ready for connections"
 # Redis 7.4 on 127.0.0.1:6379, for the Redis connection test
 docker run -d --name kestrel-redis-test -p 6379:6379 redis:7-alpine
 
-# The five live suites (15 tests) — MySQL:
+# The five live suites (19 tests) — MySQL:
 KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
   cargo test --test connector_mysql_live --test schema_mysql_live \
              --test data_grid_mysql_live --test data_grid_mysql_ordering_facts \
