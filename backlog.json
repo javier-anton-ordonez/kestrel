@@ -959,25 +959,23 @@
         "C8: Se respeta el modo propose: nada se aplica sin aprobacion del usuario y todo cambio del harness se presenta antes como diff"
       ]
     },
-
     {
       "id": "KES-50",
       "nombre": "Textos de SchemaTree desfasados tras KES-11",
-      "descripcion": "El censo de comentarios del 2026-10-13 (pm en modo degradado) encontro en src/lib/components/SchemaTree.svelte dos textos desfasados al cerrar KES-11: la cabecera del fichero (lineas 8-9) dice que una conexion Redis muestra el placeholder honesto hasta que su navegador llegue con KES-11, y la nota visible del panel (linea 181) dice que la vista de Redis (keys, tipos, TTL) se gestiona en KES-11. Con KES-11 entregado e integrado, ambos hablan de un futuro que ya es presente y el panel deberia remitir al workspace Redis real del rail.",
-      "estado": "Done",
+      "descripcion": "El censo de comentarios del 2026-10-13 (pm en modo degradado) encontro en src/lib/components/SchemaTree.svelte dos textos desfasados al cerrar KES-11: la cabecera del fichero (lineas 8-9) dice que una conexion Redis muestra el placeholder honesto hasta que su navegador llegue con KES-11, y la nota visible del panel (linea 181) dice que la vista de Redis (keys, tipos, TTL) se gestiona en KES-11. Con KES-11 entregado e integrado, ambos hablan de un futuro que ya es presente y el panel deberia remitir al workspace Redis real del rail.\n\nNOTA PM 2026-10-15: este ticket se marco Done en la sesion degradada del 2026-10-13, donde el propio pm hizo de desarrollador, y su quinto criterio ya dejaba escrito que las puertas no habian corrido. No era un cierre: era una deuda anotada. Se reabre a Review para pasar reviewer y tester antes de volver a Done, y fecha_fin y commit se rellenan cuando las puertas cierren (no valen los del cierre anterior). La entrada de este ticket llego a main por el rebase de esta rama sobre bc54ca2, que solo anadio su bloque al backlog y los seis textos de SchemaTree.",
+      "estado": "Review",
       "prioridad": "P2",
       "fecha_inicio": "2026-10-13",
-      "fecha_fin": "2026-10-13",
-      "commit": "3cf827d",
+      "fecha_fin": null,
+      "commit": null,
       "criterios_aceptacion": [
-      "La cabecera de SchemaTree.svelte (bloque de documentacion protegido de la regla de comentarios) describe la realidad actual: una conexion Redis no muestra ningun placeholder pendiente de KES-11, sino una nota que remite al workspace Redis ya existente",
-      "La nota visible del panel (linea 181) no nombra ningun ticket ni habla en futuro, y orienta al usuario hacia el workspace Redis del rail inferior",
-      "Sin comentarios nuevos en el cuerpo y sin cambios de comportamiento: solo se actualizan los dos textos",
-      "Baseline de frontend verde ejecutada sin el WIP congelado de KES-28 (stash temporal): npm test, npm run build, npm run check:ts y npm run check",
-      "Ejecutado por el pm en modo degradado (rol desarrollador, firmado como pm, gates de revision anotados como deuda en este ticket)"
-]
+        "La cabecera de SchemaTree.svelte (bloque de documentacion protegido de la regla de comentarios) describe la realidad actual: una conexion Redis no muestra ningun placeholder pendiente de KES-11, sino una nota que remite al workspace Redis ya existente",
+        "La nota visible del panel (linea 181) no nombra ningun ticket ni habla en futuro, y orienta al usuario hacia el workspace Redis del rail inferior",
+        "Sin comentarios nuevos en el cuerpo y sin cambios de comportamiento: solo se actualizan los dos textos",
+        "Baseline de frontend verde ejecutada sin el WIP congelado de KES-28 (stash temporal): npm test, npm run build, npm run check:ts y npm run check (condicion historica de cuando se escribio: el WIP de KES-28 estaba entonces sin commitear y hubo que apartarlo con un stash temporal; hoy KES-28 ya esta en main, de modo que el baseline se corre sobre el arbol tal cual esta)",
+        "Ejecutado por el pm en modo degradado (rol desarrollador, firmado como pm, gates de revision anotados como deuda en este ticket)"
+      ]
     },
-
     {
       "id": "KES-51",
       "nombre": "Cliente LSP real para los editores SQL y Python (diagnosticos y autocompletado de servidor)",
