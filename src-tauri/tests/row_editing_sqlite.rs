@@ -1180,3 +1180,117 @@ fn the_catalog_marks_a_blob_column_unsendable_not_the_cell_value() {
 
     cleanup(&path);
 }
+
+/// The grid refuses to build an anchor on an opaque column, so this pins the
+/// backend's own guard: a request carrying one anyway is refused with the column
+/// and the type the engine reported, never with a generic phrase.
+#[test]
+fn an_opaque_column_cannot_help_naming_a_row() {
+    let path = temp_db_path("opaque-anchor");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect by factory");
+
+    let message = connector
+        .update_row(&update(
+            "people",
+            &[("name", text("Renamed"))],
+            &[("id", integer(1)), ("payload", text("looks like text"))],
+        ))
+        .expect_err("a BLOB in the anchor cannot name a row")
+        .to_string();
+    assert!(message.contains("'payload'"), "{message}");
+    assert!(
+        message.contains("BLOB"),
+        "the type is named, not just the column: {message}"
+    );
+    assert!(message.contains("cannot identify a row"), "{message}");
+
+    assert_eq!(
+        connector
+            .table_page(&page_request("people"))
+            .expect("page after the refused write")
+            .total_rows,
+        3
+    );
+
+    cleanup(&path);
+}
+
+#[test]
+fn a_null_written_to_a_not_null_column_keeps_the_engine_message() {
+    let path = temp_db_path("null-not-null");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let message = connector
+        .update_row(&update(
+            "people",
+            &[("name", EditValue::Null)],
+            &[("id", integer(1)), ("name", text("Ada"))],
+        ))
+        .expect_err("name is NOT NULL, so the NULL is refused by the engine")
+        .to_string();
+    assert!(
+        message.contains("NOT NULL constraint failed: people.name"),
+        "the engine's own words, not a silent conversion: {message}"
+    );
+
+    let page = connector
+        .table_page(&page_request("people"))
+        .expect("page after the refused NULL");
+    let ada = page
+        .rows
+        .iter()
+        .find(|row| row[1] == TableCell::Text("Ada".to_string()))
+        .expect("the row is still there");
+    assert_eq!(
+        cell_text(&ada[1]),
+        "Ada",
+        "the stored value was not replaced by NULL or by an empty string"
+    );
+
+    cleanup(&path);
+}
+
+/// The uniqueness proof reads inside the delete's own transaction; that is what
+/// makes a later anchor matching two rows undo the earlier anchor's delete.
+#[test]
+fn a_delete_whose_later_anchor_is_not_unique_rolls_the_earlier_ones_back() {
+    let path = temp_db_path("keyless-ambiguous-delete");
+    seed(&path);
+    let mut connector =
+        connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect via factory");
+
+    let message = connector
+        .delete_rows(&delete(
+            "readings",
+            &[
+                &[
+                    ("label", text("unique")),
+                    ("value", integer(3)),
+                    ("note", EditValue::Null),
+                ],
+                &[
+                    ("label", text("dup")),
+                    ("value", integer(2)),
+                    ("note", EditValue::Null),
+                ],
+            ],
+        ))
+        .expect_err("the second anchor matches two rows, so the whole delete is refused")
+        .to_string();
+    assert!(message.contains("no row was deleted"), "{message}");
+    assert!(message.contains("more than one row"), "{message}");
+
+    let page = connector
+        .table_page(&page_request("readings"))
+        .expect("page after the refused delete");
+    assert_eq!(
+        page.total_rows, 5,
+        "the first anchor's row was rolled back with the second anchor's refusal"
+    );
+
+    cleanup(&path);
+}

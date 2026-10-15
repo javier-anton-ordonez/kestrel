@@ -921,3 +921,46 @@ fn mysql_keyless_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_i
         .execute(&format!("DROP TABLE {table}"))
         .expect("drop table");
 }
+
+/// The locking uniqueness read runs inside the delete's transaction, so a later
+/// anchor that matches two rows undoes the earlier anchor's delete.
+#[test]
+#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+fn mysql_keyless_uniqueness_refusal_rolls_the_earlier_delete_back() {
+    let mut connector = live_connector();
+    let table = "kes29_kup";
+    for statement in [
+        format!("DROP TABLE IF EXISTS {table}"),
+        format!("CREATE TABLE {table} (label VARCHAR(255) NOT NULL, note VARCHAR(255))"),
+        format!("INSERT INTO {table} VALUES ('unique','n1'), ('dup','n2'), ('dup','n2')"),
+    ] {
+        connector
+            .execute(&statement)
+            .expect("seed the keyless table");
+    }
+
+    let message = connector
+        .delete_rows(&DeleteRowsRequest {
+            table: table.to_string(),
+            anchors: vec![
+                values(&[("label", text("unique")), ("note", text("n1"))]),
+                values(&[("label", text("dup")), ("note", text("n2"))]),
+            ],
+        })
+        .expect_err("the second anchor matches two rows")
+        .to_string();
+    assert!(message.contains("no row was deleted"), "{message}");
+    assert!(message.contains("more than one row"), "{message}");
+    assert_eq!(
+        text_column(
+            &mut *connector,
+            &format!("SELECT label FROM {table} ORDER BY label")
+        ),
+        vec!["dup".to_string(), "dup".to_string(), "unique".to_string()],
+        "the first anchor's row was rolled back with the second anchor's refusal"
+    );
+
+    connector
+        .execute(&format!("DROP TABLE {table}"))
+        .expect("drop table");
+}
