@@ -91,6 +91,9 @@
   let frame: HTMLDivElement | undefined = $state();
   let vim = $state<VimState>(initialVimState());
 
+  /** The last text this component produced itself, as opposed to one arriving in `text`. */
+  let ownText = $state(text);
+
   /**
    * The visible height of the text area, which is what the box has to fit into.
    * An unmeasured frame — a DOM with no layout, a panel that has not been laid
@@ -127,6 +130,24 @@
     placePopup({ caretLine, scrollTop, rows: offers.length, viewportHeight }),
   );
 
+  /**
+   * Another document arriving through `text` clears the core, because the
+   * workspaces swap the query or the script inside one instance: a history, a
+   * register or an `insertBase` left over from the document before would write
+   * that document's text into this one on the next `u`, `p` or `Escape`. Only a
+   * change the component did not produce resets it — its own edits travel outwards
+   * as `onText` and come back through this same prop.
+   */
+  $effect(() => {
+    if (text === ownText) return;
+    ownText = text;
+    vim = initialVimState();
+    caret = 0;
+    scrollTop = input?.scrollTop ?? 0;
+    scrollLeft = input?.scrollLeft ?? 0;
+    input?.setSelectionRange(0, 0);
+  });
+
   $effect(() => {
     const body = frame;
     if (body === undefined) return;
@@ -147,7 +168,17 @@
   function edited() {
     if (input === undefined) return;
     caret = input.selectionStart;
-    onText(input.value, caret);
+    report(input.value, caret);
+  }
+
+  /**
+   * Hands outwards a text this component produced, and keeps it, so the reset
+   * above can tell the component's own edits from another document arriving in
+   * `text`.
+   */
+  function report(next: string, at: number) {
+    ownText = next;
+    onText(next, at);
   }
 
   function scrolled() {
@@ -174,7 +205,7 @@
   function accept(item: Completion) {
     const edit = completionEdit(text, caret, item.label);
     if (edit === null) return;
-    onText(edit.text, edit.caret);
+    report(edit.text, edit.caret);
     caret = edit.caret;
     restoreCaret(edit.caret, edit.caret);
   }
@@ -215,7 +246,7 @@
   }
 
   function apply(next: string, start: number, end: number) {
-    if (next !== text) onText(next, start);
+    if (next !== text) report(next, start);
     caret = start;
     restoreCaret(start, end);
   }
@@ -514,8 +545,6 @@
     font-size: var(--font-size-body);
   }
 
-  /* The mode is the word the badge writes, never the colour alone: the tone only
-     repeats what the text already says, for a reader who is not reading it. */
   .code-editor__mode {
     display: inline-block;
     margin-right: 6px;

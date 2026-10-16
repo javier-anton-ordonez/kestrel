@@ -1,3 +1,10 @@
+// What these tests reach and what they cannot: the harness has no layout, no
+// real pointer input and no real focus ring, so a keystroke is a dispatched
+// event, the caret is the textarea's own selection and every frame measures as
+// zero. That is enough to check that the component hands the key to the vim core,
+// splices the ghost at the caret and applies the placement it is given. The
+// caret's pixel position, the overlay's alignment and the box's real position on
+// screen stay manual verification.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadComponent, mountComponent } from "../testing/componentHarness.ts";
@@ -9,14 +16,6 @@ import {
   caretTop,
   popupHeight,
 } from "../editorPopup.ts";
-
-// What these tests reach and what they cannot: the harness has no layout, no
-// real pointer input and no real focus ring, so a keystroke is a dispatched
-// event, the caret is the textarea's own selection and every frame measures as
-// zero. That is enough to check that the component hands the key to the vim core,
-// splices the ghost at the caret and applies the placement it is given. The
-// caret's pixel position, the overlay's alignment and the box's real position on
-// screen stay manual verification.
 
 interface EditorProps {
   text: string;
@@ -179,6 +178,45 @@ test("Tab in normal mode hands the focus to the next control instead of trapping
   assert.equal(press(editor, "Tab"), true);
   assert.equal(document.activeElement, next);
   next.remove();
+  editor.unmount();
+});
+
+test("a document arriving through the prop drops the history of the one before it", () => {
+  const seen: string[] = [];
+  const editor = render("select 1", SELECT, seen);
+  placeCaret(editor, 0);
+  press(editor, "Escape");
+  press(editor, "x");
+  assert.equal(inputOf(editor).value, "elect 1");
+  seen.length = 0;
+
+  editor.props.text = "select 2";
+  editor.flush();
+  assert.equal(inputOf(editor).value, "select 2");
+  assert.match(editor.text(), /INSERT/);
+
+  placeCaret(editor, 8);
+  press(editor, "Escape");
+  assert.equal(press(editor, "u"), true);
+  assert.equal(inputOf(editor).value, "select 2");
+  assert.deepEqual(seen, []);
+  editor.unmount();
+});
+
+test("a document arriving through the prop drops the register and a half-typed command", () => {
+  const editor = render("select 1", SELECT);
+  placeCaret(editor, 0);
+  press(editor, "Escape");
+  press(editor, "y");
+  press(editor, "y");
+  press(editor, "d");
+
+  editor.props.text = "select 2";
+  editor.flush();
+  placeCaret(editor, 8);
+  press(editor, "Escape");
+  press(editor, "p");
+  assert.equal(inputOf(editor).value, "select 2");
   editor.unmount();
 });
 
