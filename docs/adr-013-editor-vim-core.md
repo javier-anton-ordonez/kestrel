@@ -1,6 +1,6 @@
 # ADR-013 — The vim core in the editors
 
-**Status:** accepted (KES-37)
+**Status:** accepted (KES-37); section 8 is KES-54, delivered on the same branch
 **Date:** 2026-10-15
 **Ticket:** KES-37 (the LSP client the same request asked for is KES-51;
 `Tab` as indentation was delivered by KES-42)
@@ -105,11 +105,18 @@ reused, not restated.
 An editor that swallows keys is a trap if nothing is said about leaving it, so
 the exit is explicit and always available:
 
-- Insert mode: `Tab` and `Shift+Tab` are the KES-42 indentation.
+- Insert mode: `Tab` and `Shift+Tab` are the KES-42 indentation, except while a
+  suggestion is being shown as a ghost: `Tab` then takes the ghost, and
+  `Shift+Tab` still outdents (section 8).
 - Normal mode: `Tab` and `Shift+Tab` move the DOM focus to the next or the
   previous control in the document's own tab order (`src/lib/focusMove.ts` holds
-  the index arithmetic, `CodeEditor.svelte` reads the order off the DOM). When
-  no neighbour exists the key is left to the browser rather than swallowed.
+  the index arithmetic, `CodeEditor.svelte` reads the order off the DOM), among
+  the controls the browser is actually rendering: a control inside a hidden
+  workspace slot cannot take the focus — `focus()` on one fails silently — so
+  counting it would claim the key and move nothing, which is the trap the exit
+  exists to avoid. The key is claimed only when the focus really moved; with no
+  neighbour, or with a neighbour that could not take it, `Tab` reaches the
+  browser instead of being swallowed.
 - `Escape` never leaves the editor *and* never closes the workspace: it goes back
   to normal mode.
 
@@ -138,6 +145,13 @@ The unnamed register is the only register. `dd`/`yy` fill it as linewise and
 `x`/`dw`/`cw` as characterwise, which is what `p` reads to decide whether it
 pastes below the line or after the caret.
 
+The history belongs to the document being edited, not to the component: the two
+workspaces keep one `CodeEditor` mounted and swap the query or the script inside
+it, so a `text` arriving that the component did not produce itself — compared
+against the last text it reported outwards — resets the core: mode, history,
+register and half-typed command. Without that reset `u`, `p` or `Escape` writes
+the previous document's text into the new one and `Ctrl/⌘+S` saves it there.
+
 ### 7. Out of v1
 
 Visual mode, named registers, macros, `:` commands and `/` search are **not**
@@ -148,6 +162,24 @@ delivered and are not acceptance criteria. Two edges of what is delivered:
 - `Ctrl+d`/`Ctrl+u` move a fixed ten lines, because measuring the viewport from
   the core would make it depend on the DOM — and so does `g` other than `gg`.
 
+### 8. The box and the ghost (KES-54)
+
+The box of suggestions never covers the line being written: `placePopup`
+(`editorPopup.ts`) puts it below the caret's line when its whole height fits
+there, above the line when it does not, and caps it to the roomier side when
+neither side fits, so the box scrolls rather than hiding the caret. The component
+reads the room off the editor frame's own `clientHeight` **when the placement is
+computed**, not once on mount: opening the results panel shrinks the frame
+without a window resize, and a height measured earlier places the box against a
+layout that is gone by the time the box appears.
+
+The selected suggestion is also drawn right after the caret, in the overlay layer
+only, as a ghost — text the component never reports outwards and the engine never
+sees. `Tab` takes the ghost while it is visible and `Shift+Tab` never does;
+`Escape` drops it, a click on a row of the box accepts that row, and the arrows
+move the selection and the ghost with it. In normal mode there is neither box nor
+ghost.
+
 ## Consequences
 
 - Both editors change behaviour at once, which is the intent and also the risk:
@@ -155,8 +187,10 @@ delivered and are not acceptance criteria. Two edges of what is delivered:
   (mode badge, deletion, motion, pair, focus exit, popup) and `editorVim.test.ts`
   covers the rules per keystroke.
 - The completion popup is gated on the core's `inserting(state)`: it cannot open
-  in normal mode, and the popup keeps the first claim on `ArrowUp`/`ArrowDown`/
-  `Enter`/`Tab` while it is showing. The editor's own shortcuts (`Ctrl/⌘+S`,
+  in normal mode, and while it is showing it keeps its own keys — `ArrowUp`,
+  `ArrowDown` and `Enter`. `Tab` is no longer one of them: it belongs to the ghost
+  and to `applyTab` (section 8), because a box that is merely offering a word must
+  not take the indentation away. The editor's own shortcuts (`Ctrl/⌘+S`,
   `Ctrl/⌘+Enter`) are checked before the popup, so running the script is never
   swallowed by an open completion.
 - Native paste (`Ctrl+V`) and the textarea's own `Ctrl+Z` run outside the core's
@@ -168,17 +202,44 @@ delivered and are not acceptance criteria. Two edges of what is delivered:
   back the new caret, so a bug in the caret arithmetic shows as a caret in the
   wrong place, not as lost text.
 
+## The overlap is older than this core (KES-54)
+
+The owner reported that the list of suggestions sat on the line being written.
+That placement is the KES-7 one, not a regression of the vim core, and the three
+checks that settle it are:
+
+- `git log -p -S"popupTop" 89bafba..3bfad28 -- src/lib/components/CodeEditor.svelte
+  | wc -l` → `0`: no commit between the opening of KES-37 and the one that filed
+  KES-54 touched the expression that placed the box.
+- `git show 81565d7:src/lib/components/SqlEditor.svelte` line 77 is
+  `const popupTop = $derived(LINE_HEIGHT * (caretLine - 1) - scrollTop + 4);` —
+  the KES-7 editor, of 2026-10-04, eleven days before this core existed.
+- `git show 89bafba:src/lib/components/CodeEditor.svelte` line 95 carries the same
+  line byte for byte, so the box `CodeEditor.svelte` had when KES-54 was filed is
+  the one KES-7 wrote.
+
 ## Manual verification pending
 
 `happy-dom` has no layout and no display, so the following are checked by hand in
-the real webview and are listed as pending in the ticket report:
+the real webview and are listed as pending in the tickets' reports (KES-37,
+KES-54):
 
-- The caret's pixel position over the highlighted layer after each motion, and
-  the overlay's alignment in general.
-- The popup's position relative to the caret's line while inserting.
+- The caret's pixel position over the highlighted layer after each motion and
+  after a line break, and the overlay's alignment in general.
+- The box's placement against the frame's measured height: one row and eight rows,
+  with a scrolled caret, right after `Tab` accepts a ghost, and at first paint —
+  when the frame may not have been laid out yet.
+- The ghost's look, and the right-shift of the rest of the caret's line while it
+  is visible.
 - The mode badge's rendering and the shortcut line's wrapping at the real
   window's width.
-- Real focus traversal with `Tab`/`Shift+Tab` across the workspace's controls.
+- Real `Tab`/`Shift+Tab` traversal across the workspace's controls, including the
+  wrap at both ends of the tab order: `happy-dom` gives the focus to a `[hidden]`
+  control, so the swallow this fix avoids cannot be reproduced there.
+- Switching query or script while the mode is NORMAL: the badge comes back to
+  `INSERT`, and `Ctrl/⌘+S` writes the document on screen rather than the previous
+  one.
 - `Ctrl+V`/`Ctrl+Z` interaction with the core's history (see Consequences).
 - `Ctrl+d`/`Ctrl+u` against the visible viewport: the core moves ten lines, and
   whether that is "half a screen" depends on the window's height.
+
