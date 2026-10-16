@@ -31,7 +31,7 @@
   `docs/adr-013-editor-vim-core.md`.
 -->
 <script lang="ts">
-  import { flushSync } from "svelte";
+  import { flushSync, untrack } from "svelte";
   import {
     lineColumnAt,
     wordAt,
@@ -91,8 +91,15 @@
   let frame: HTMLDivElement | undefined = $state();
   let vim = $state<VimState>(initialVimState());
 
-  /** The last text this component produced itself, as opposed to one arriving in `text`. */
-  let ownText = $state(text);
+  /**
+   * The last text this component produced itself, as opposed to one arriving in
+   * `text`. A baseline, not a subscription: a new document arrives through `text`,
+   * which the reset below already depends on, so this value never has to trigger
+   * anything — no `$state`, which would re-run the reset check on every text the
+   * component reports. `untrack` says the first read is that deliberate capture,
+   * and is also what keeps `state_referenced_locally` away.
+   */
+  let ownText = untrack(() => text);
 
   /**
    * The height the box falls back to when the frame reports none of its own — a
