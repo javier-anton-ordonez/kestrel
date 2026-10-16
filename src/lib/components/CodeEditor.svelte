@@ -95,10 +95,10 @@
   let ownText = $state(text);
 
   /**
-   * The visible height of the text area, which is what the box has to fit into.
-   * An unmeasured frame — a DOM with no layout, a panel that has not been laid
-   * out yet — reads as unbounded, and the box then goes below the caret line
-   * rather than nowhere.
+   * The height the box falls back to when the frame reports none of its own — a
+   * DOM with no layout, a panel that has not been laid out yet. `Infinity` reads
+   * as unbounded, so the box goes below the caret line rather than nowhere, and
+   * the window resize that updates it is also what makes the placement recompute.
    */
   let viewportHeight = $state(Infinity);
 
@@ -127,8 +127,19 @@
   const ghost = $derived(ghostText(text, caret, suggestion));
   const pieces = $derived(layerPieces(tokens, caret, ghost));
   const placement = $derived(
-    placePopup({ caretLine, scrollTop, rows: offers.length, viewportHeight }),
+    placePopup({ caretLine, scrollTop, rows: offers.length, viewportHeight: frameHeight() }),
   );
+
+  /**
+   * The height the box has to fit into, read off the editor frame every time the
+   * box is placed: opening a panel in the shell shrinks the frame without a window
+   * resize, so a height measured once would place the box against a layout that is
+   * no longer there.
+   */
+  function frameHeight(): number {
+    const height = frame?.clientHeight ?? 0;
+    return height > 0 ? height : viewportHeight;
+  }
 
   /**
    * Another document arriving through `text` clears the core, because the
