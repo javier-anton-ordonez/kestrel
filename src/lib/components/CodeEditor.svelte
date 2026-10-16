@@ -8,6 +8,14 @@
   font, padding and wrapping: two rule sets that only look the same are two rule
   sets that will stop looking the same the next time someone edits one of them.
 
+  The suggestion the popup is offering is also drawn in the overlay, right after
+  the caret, as text that is not in the textarea: it is a suggestion until a key
+  or a click takes it, so the overlay shows text this component never reports
+  outwards and the engine never sees, and the box keeps out of the way of the line
+  being written. Where the box goes and what the ghost says are the decisions of
+  `../editorPopup` and `../editorGhost`; what is left here is reading the caret,
+  the scroll and the visible area, and painting their answer.
+
   Nothing here knows SQL or Python: what colour a token gets, what the popup
   offers and where a word starts live behind the `language` prop, whose
   contract is `../editorLanguage` (`sqlLanguage` and `pythonLanguage` implement
@@ -26,11 +34,12 @@
   import { flushSync } from "svelte";
   import {
     lineColumnAt,
-    replaceRange,
     wordAt,
     type Completion,
     type EditorLanguage,
   } from "../editorLanguage";
+  import { acceptsGhost, completionEdit, ghostText, layerPieces } from "../editorGhost";
+  import { placePopup } from "../editorPopup";
   import {
     initialVimState,
     inserting,
@@ -42,13 +51,6 @@
   import { focusTarget, type FocusStep } from "../focusMove";
   import type { SchemaTree } from "../types";
 
-  /**
-   * The height of one line, in pixels. The gutter and the popup are positioned by
-   * multiplying a line index by this, and the editor's own `line-height` is set to
-   * the same value below. Two numbers that must agree cannot both live in TS, so
-   * this one is the copy CSS follows.
-   */
-  const LINE_HEIGHT = 20;
   const GUTTER_WIDTH = 44;
   const POPUP_MAX = 8;
 
@@ -86,7 +88,16 @@
   let scrollLeft = $state(0);
   let active = $state(0);
   let input: HTMLTextAreaElement | undefined = $state();
+  let frame: HTMLDivElement | undefined = $state();
   let vim = $state<VimState>(initialVimState());
+
+  /**
+   * The visible height of the text area, which is what the box has to fit into.
+   * An unmeasured frame — a DOM with no layout, a panel that has not been laid
+   * out yet — reads as unbounded, and the box then goes below the caret line
+   * rather than nowhere.
+   */
+  let viewportHeight = $state(Infinity);
 
   const tokens = $derived(language.tokenize(text));
   const lineCount = $derived(text.split("\n").length);
@@ -109,12 +120,24 @@
       : language.completionAt(text, caret, schema).slice(0, POPUP_MAX),
   );
 
-  /**
-   * The popup follows the caret's line by arithmetic, not by measuring the DOM.
-   * It sits on the text column's left edge because that edge is known without
-   * measuring, and a bar under the line being written reads as belonging to it.
-   */
-  const popupTop = $derived(LINE_HEIGHT * (caretLine - 1) - scrollTop + 4);
+  const suggestion = $derived(offers[active]?.label ?? null);
+  const ghost = $derived(ghostText(text, caret, suggestion));
+  const pieces = $derived(layerPieces(tokens, caret, ghost));
+  const placement = $derived(
+    placePopup({ caretLine, scrollTop, rows: offers.length, viewportHeight }),
+  );
+
+  $effect(() => {
+    const body = frame;
+    if (body === undefined) return;
+    const measure = () => {
+      const height = body.clientHeight;
+      if (height > 0) viewportHeight = height;
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  });
 
   $effect(() => {
     if (active < offers.length) return;
@@ -149,12 +172,11 @@
 
   /** Replace the word under the caret with the chosen completion. */
   function accept(item: Completion) {
-    const found = wordAt(text, caret);
-    if (found === null) return;
-    const at = found.start + item.label.length;
-    onText(replaceRange(text, found.start, caret, item.label), at);
-    caret = at;
-    restoreCaret(at, at);
+    const edit = completionEdit(text, caret, item.label);
+    if (edit === null) return;
+    onText(edit.text, edit.caret);
+    caret = edit.caret;
+    restoreCaret(edit.caret, edit.caret);
   }
 
   function accepted() {
@@ -164,7 +186,11 @@
     return true;
   }
 
-  /** The popup's own keys: it has first claim on them while it is showing. */
+  /**
+   * The popup's own keys: it has first claim on them while it is showing, except
+   * Tab, which belongs to the ghost and to `applyTab` — a box that is merely
+   * offering a word must not take the indent away.
+   */
   function popupKeydown(event: KeyboardEvent): boolean {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -177,10 +203,6 @@
       return true;
     }
     if (event.key === "Enter" && accepted()) {
-      event.preventDefault();
-      return true;
-    }
-    if (event.key === "Tab" && !event.shiftKey && accepted()) {
       event.preventDefault();
       return true;
     }
@@ -228,6 +250,11 @@
       onRun(event.shiftKey ? lineColumnAt(text, caret).line : null);
       return;
     }
+    if (acceptsGhost({ key: event.key, shift: event.shiftKey }, ghost)) {
+      event.preventDefault();
+      accepted();
+      return;
+    }
     if (offers.length > 0 && popupKeydown(event)) return;
     const answer = vimKeydown(vim, buffer(), {
       key: event.key,
@@ -258,10 +285,10 @@
     </div>
   </div>
 
-  <div class="code-editor__body">
+  <div class="code-editor__body" bind:this={frame}>
     <pre class="code-editor__layer code-editor__layer--highlight" aria-hidden="true"
-      ><span style:transform={`translate(${-scrollLeft}px, ${-scrollTop}px)`}>{#each tokens as token (token.start)}<span
-          class={`code-token code-token--${token.kind}`}>{token.text}</span
+      ><span style:transform={`translate(${-scrollLeft}px, ${-scrollTop}px)`}>{#each pieces as piece (piece.key)}<span
+          class={`code-token code-token--${piece.kind}`}>{piece.text}</span
         >{/each}</span
       ></pre
     >
@@ -284,7 +311,8 @@
     {#if offers.length > 0}
       <div
         class="code-editor__popup"
-        style:top={`${popupTop}px`}
+        style:top={`${placement.top}px`}
+        style:max-height={`${placement.maxHeight}px`}
         role="listbox"
         aria-label="Completions"
       >
@@ -432,12 +460,15 @@
     color: var(--code-function);
   }
 
+  .code-token--ghost {
+    color: var(--text-muted);
+  }
+
   .code-editor__popup {
     position: absolute;
     left: 12px;
     z-index: 5;
     min-width: 220px;
-    max-height: 200px;
     overflow-y: auto;
     background: var(--surface-elevated);
     border: 1px solid var(--border-strong);
@@ -448,9 +479,10 @@
   .code-editor__offer {
     display: flex;
     gap: 8px;
-    align-items: baseline;
+    align-items: center;
+    height: 26px;
     width: 100%;
-    padding: 4px 10px;
+    padding: 0 10px;
     border: 0;
     background: transparent;
     color: var(--text-primary);

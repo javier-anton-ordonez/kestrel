@@ -2,14 +2,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadComponent, mountComponent } from "../testing/componentHarness.ts";
 import type { MountedComponent } from "../testing/componentHarness.ts";
-import type { EditorLanguage } from "../editorLanguage.ts";
+import type { Completion, EditorLanguage, Token } from "../editorLanguage.ts";
+import {
+  EDITOR_LINE_HEIGHT,
+  POPUP_GAP,
+  caretTop,
+  popupHeight,
+} from "../editorPopup.ts";
 
 // What these tests reach and what they cannot: the harness has no layout, no
 // real pointer input and no real focus ring, so a keystroke is a dispatched
-// event and the caret is the textarea's own selection. That is enough to check
-// that the component hands the key to the vim core and applies the answer. The
-// caret's pixel position, the overlay's alignment and the badge's real
-// rendering stay manual verification.
+// event, the caret is the textarea's own selection and every frame measures as
+// zero. That is enough to check that the component hands the key to the vim core,
+// splices the ghost at the caret and applies the placement it is given. The
+// caret's pixel position, the overlay's alignment and the box's real position on
+// screen stay manual verification.
 
 interface EditorProps {
   text: string;
@@ -23,21 +30,41 @@ interface EditorProps {
 
 type Editor = MountedComponent<EditorProps>;
 
-interface DomWindow extends Window {
+interface DomWindow {
   KeyboardEvent: typeof KeyboardEvent;
   MouseEvent: typeof MouseEvent;
+  Event: typeof Event;
 }
 
-const language: EditorLanguage = {
-  tokenize: () => [],
-  completionAt: (_text, caret) => (caret > 0 ? [{ label: "SELECT", kind: "keyword" }] : []),
-};
+function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
+  for (const match of text.matchAll(/[\p{L}\p{N}_$]+|\s+|./gu)) {
+    tokens.push({ kind: "identifier", text: match[0], start: match.index });
+  }
+  return tokens;
+}
+
+function languageOf(offers: Completion[]): EditorLanguage {
+  return {
+    tokenize,
+    completionAt: () => offers,
+  };
+}
+
+const SELECT: EditorLanguage = languageOf([{ label: "select", kind: "keyword" }]);
+const SELECT_OR_SET: EditorLanguage = languageOf([
+  { label: "select", kind: "keyword" },
+  { label: "set", kind: "keyword" },
+]);
+const EIGHT: EditorLanguage = languageOf(
+  Array.from({ length: 8 }, (_, index) => ({ label: `name${index}`, kind: "column" as const })),
+);
 
 const Editor = await loadComponent<EditorProps>(
   new URL("./CodeEditor.svelte", import.meta.url).href,
 );
 
-function render(text: string): Editor {
+function render(text: string, language: EditorLanguage = SELECT, seen?: string[]): Editor {
   let editor: Editor | null = null;
   editor = mountComponent<EditorProps>(Editor, {
     text,
@@ -48,6 +75,7 @@ function render(text: string): Editor {
     hint: "hint",
     onText: (next) => {
       if (editor !== null) editor.props.text = next;
+      seen?.push(next);
     },
   });
   return editor;
@@ -59,11 +87,15 @@ function inputOf(editor: Editor): HTMLTextAreaElement {
   return input;
 }
 
-function press(editor: Editor, key: string): boolean {
+function domWindow(editor: Editor): DomWindow {
+  return inputOf(editor).ownerDocument.defaultView as unknown as DomWindow;
+}
+
+function press(editor: Editor, key: string, shift = false): boolean {
   const input = inputOf(editor);
-  const window = input.ownerDocument.defaultView as unknown as DomWindow;
-  const event = new window.KeyboardEvent("keydown", {
+  const event = new (domWindow(editor).KeyboardEvent)("keydown", {
     key,
+    shiftKey: shift,
     bubbles: true,
     cancelable: true,
   });
@@ -74,10 +106,18 @@ function press(editor: Editor, key: string): boolean {
 
 function placeCaret(editor: Editor, at: number): void {
   const input = inputOf(editor);
-  const window = input.ownerDocument.defaultView as unknown as DomWindow;
+  const window = domWindow(editor);
   input.focus();
   input.setSelectionRange(at, at);
   input.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  editor.flush();
+}
+
+function type(editor: Editor, next: string): void {
+  const input = inputOf(editor);
+  input.value = next;
+  input.setSelectionRange(next.length, next.length);
+  input.dispatchEvent(new (domWindow(editor).Event)("input", { bubbles: true }));
   editor.flush();
 }
 
@@ -87,6 +127,10 @@ function badge(editor: Editor): string {
 
 function popup(editor: Editor): Element | null {
   return editor.target.querySelector(".code-editor__popup");
+}
+
+function ghost(editor: Editor): string | null {
+  return editor.target.querySelector(".code-token--ghost")?.textContent ?? null;
 }
 
 test("the editor opens inserting and Escape leaves the mode written in the badge", () => {
@@ -144,5 +188,110 @@ test("the popup offers completions while inserting and stays closed in normal mo
   assert.ok(popup(editor), "the popup opens on a word under the caret");
   press(editor, "Escape");
   assert.equal(popup(editor), null);
+  editor.unmount();
+});
+
+test("the selected suggestion is drawn after the caret as text the editor does not report", () => {
+  const seen: string[] = [];
+  const editor = render("sel", SELECT, seen);
+  placeCaret(editor, 3);
+  assert.equal(ghost(editor), "ect");
+  assert.equal(inputOf(editor).value, "sel");
+  assert.equal(editor.props.text, "sel");
+  assert.deepEqual(seen, []);
+  editor.unmount();
+});
+
+test("the box starts under the caret's own line and is as tall as its rows", () => {
+  const editor = render("name", EIGHT);
+  placeCaret(editor, 4);
+  const box = popup(editor);
+  assert.ok(box, "the popup opens on a word under the caret");
+  assert.equal(
+    (box as HTMLElement).style.top,
+    `${caretTop(1, 0) + EDITOR_LINE_HEIGHT + POPUP_GAP}px`,
+  );
+  assert.equal((box as HTMLElement).style.maxHeight, `${popupHeight(8)}px`);
+  editor.unmount();
+});
+
+test("Tab takes the ghost, and the text it wrote is the suggestion in full", () => {
+  const seen: string[] = [];
+  const editor = render("sel", SELECT, seen);
+  placeCaret(editor, 3);
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(inputOf(editor).value, "select");
+  assert.equal(inputOf(editor).selectionStart, 6);
+  assert.equal(ghost(editor), null);
+  assert.deepEqual(seen, ["select"]);
+  editor.unmount();
+});
+
+test("Shift+Tab is never a way into a suggestion: it outdents as it always did", () => {
+  const editor = render("\tsel", SELECT);
+  placeCaret(editor, 4);
+  assert.equal(ghost(editor), "ect");
+  assert.equal(press(editor, "Tab", true), true);
+  assert.equal(inputOf(editor).value, "sel");
+  editor.unmount();
+});
+
+test("with no ghost, Tab keeps inserting the indent", () => {
+  const editor = render("select ");
+  placeCaret(editor, 7);
+  assert.equal(ghost(editor), null);
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(inputOf(editor).value, "select \t");
+  editor.unmount();
+});
+
+test("Escape discards the ghost and the box without touching the text", () => {
+  const seen: string[] = [];
+  const editor = render("sel", SELECT, seen);
+  placeCaret(editor, 3);
+  assert.equal(ghost(editor), "ect");
+  press(editor, "Escape");
+  assert.equal(ghost(editor), null);
+  assert.equal(popup(editor), null);
+  assert.equal(inputOf(editor).value, "sel");
+  assert.deepEqual(seen, []);
+  editor.unmount();
+});
+
+test("a letter moves the ghost along and a broken prefix drops it", () => {
+  const editor = render("sel", SELECT);
+  placeCaret(editor, 3);
+  assert.equal(ghost(editor), "ect");
+  type(editor, "sele");
+  assert.equal(ghost(editor), "ct");
+  type(editor, "sx");
+  assert.equal(ghost(editor), null);
+  editor.unmount();
+});
+
+test("the arrows move the selection and the ghost follows the row they land on", () => {
+  const editor = render("se", SELECT_OR_SET);
+  placeCaret(editor, 2);
+  assert.equal(ghost(editor), "lect");
+  assert.equal(press(editor, "ArrowDown"), true);
+  assert.equal(ghost(editor), "t");
+  assert.equal(press(editor, "ArrowUp"), true);
+  assert.equal(ghost(editor), "lect");
+  editor.unmount();
+});
+
+test("clicking a row of the box accepts that row", () => {
+  const editor = render("se", SELECT_OR_SET);
+  placeCaret(editor, 2);
+  const rows = editor.target.querySelectorAll(".code-editor__offer");
+  assert.equal(rows.length, 2);
+  const second = rows[1];
+  assert.ok(second);
+  second.dispatchEvent(
+    new (domWindow(editor).MouseEvent)("mousedown", { bubbles: true, cancelable: true }),
+  );
+  editor.flush();
+  assert.equal(inputOf(editor).value, "set");
+  assert.equal(ghost(editor), null);
   editor.unmount();
 });
