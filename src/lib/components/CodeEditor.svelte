@@ -254,18 +254,21 @@
   /**
    * Normal mode's Tab has to leave the editor: a control that keeps the key and
    * cannot be left moves the trap one step further in. The focus goes to the
-   * neighbour in the document's own tab order, and when there is no neighbour
-   * the key is left to the browser rather than swallowed.
+   * neighbour in the document's own tab order among the controls the browser is
+   * actually rendering — a control inside a hidden workspace slot cannot take it
+   * and `focus()` on one fails silently — and the key is taken only when the focus
+   * really moved, so Tab is never a keystroke the editor swallows without leaving.
    */
   function leaveEditor(step: FocusStep): boolean {
     if (input === undefined) return false;
     const controls = [...document.querySelectorAll<HTMLElement>(TABBABLE)].filter(
-      (element) => element.tabIndex >= 0,
+      (element) => element.tabIndex >= 0 && element.closest("[hidden]") === null,
     );
     const target = focusTarget(controls.indexOf(input), controls.length, step);
-    if (target === null) return false;
-    controls[target]?.focus();
-    return true;
+    const next = target === null ? undefined : controls[target];
+    if (next === undefined) return false;
+    next.focus();
+    return document.activeElement === next;
   }
 
   function onKeydown(event: KeyboardEvent) {

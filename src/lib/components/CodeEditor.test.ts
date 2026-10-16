@@ -181,6 +181,37 @@ test("Tab in normal mode hands the focus to the next control instead of trapping
   editor.unmount();
 });
 
+test("Tab skips the controls of a hidden workspace slot, which cannot take the focus", () => {
+  const editor = render("select 1");
+  const slot = document.createElement("div");
+  slot.hidden = true;
+  const unreachable = document.createElement("button");
+  slot.appendChild(unreachable);
+  const reachable = document.createElement("button");
+  document.body.append(slot, reachable);
+  placeCaret(editor, 0);
+  press(editor, "Escape");
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(document.activeElement, reachable);
+  slot.remove();
+  reachable.remove();
+  editor.unmount();
+});
+
+test("Tab is left to the browser when no rendered control follows the editor", () => {
+  const editor = render("select 1");
+  const slot = document.createElement("div");
+  slot.hidden = true;
+  slot.appendChild(document.createElement("button"));
+  document.body.appendChild(slot);
+  placeCaret(editor, 0);
+  press(editor, "Escape");
+  assert.equal(press(editor, "Tab"), false);
+  assert.equal(document.activeElement, inputOf(editor));
+  slot.remove();
+  editor.unmount();
+});
+
 test("a document arriving through the prop drops the history of the one before it", () => {
   const seen: string[] = [];
   const editor = render("select 1", SELECT, seen);
