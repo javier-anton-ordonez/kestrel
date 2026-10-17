@@ -1,14 +1,61 @@
+//! The `LanguageServer` implementation and the service it is built into — KES-51.
+//!
+//! The standard LSP methods are the trait's; the one extension this server
+//! defines is the `kestrel/connectionChanged` notification (payload:
+//! [`ConnectionChangedParams`]), which binds the editor to a connection and
+//! starts loading its schema. [`service`] registers both — the trait methods
+//! through `LspService::build`, the extension through `custom_method`.
+//!
+//! Who owns the transport and the process lifecycle (stdio or loopback, lazy
+//! start, kill on app exit) is a later step of KES-51; this module only builds
+//! the service and keeps it transport-agnostic.
+
 use std::sync::Arc;
 
 use tower_lsp::lsp_types::*;
-use tower_lsp::{Client, LanguageServer};
+use tower_lsp::{Client, ClientSocket, LanguageServer, LspService};
 
 use super::handlers::completion::completion;
-use super::state::LspState;
+use super::schema::refresh_schema;
+use super::state::{ActiveConnection, ConnectionChangedParams, LspState};
 
 pub struct Backend {
     pub client: Client,
     pub state: Arc<LspState>,
+}
+
+impl Backend {
+    /// Bind the editor to the connection the frontend just opened and load its
+    /// schema off the message loop.
+    ///
+    /// The load is a detached task: introspection talks to a server and must not
+    /// stall completion (or a second notification) while it runs. The version
+    /// handed to `refresh_schema` is what makes a late result harmlessly
+    /// discarded when the user has already switched connection.
+    async fn connection_changed(&self, params: ConnectionChangedParams) {
+        let key = params.key();
+        let engine = params.connection.engine;
+        let Some(version) = self.state.set_active_connection(ActiveConnection {
+            key: key.clone(),
+            engine,
+        }) else {
+            return;
+        };
+        let state = self.state.clone();
+        let entry = params.connection;
+        tauri::async_runtime::spawn(async move {
+            refresh_schema(&state, key, version, entry).await;
+        });
+    }
+}
+
+/// Build the LSP service with the `kestrel/connectionChanged` notification
+/// registered alongside the standard methods, plus the socket the transport
+/// writes server-to-client messages through.
+pub fn service(state: Arc<LspState>) -> (LspService<Backend>, ClientSocket) {
+    LspService::build(move |client| Backend { client, state })
+        .custom_method("kestrel/connectionChanged", Backend::connection_changed)
+        .finish()
 }
 
 #[tower_lsp::async_trait]
@@ -52,13 +99,8 @@ impl LanguageServer for Backend {
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        let state = self.state.clone();
         let uri = params.text_document.uri.to_string();
-        let text = params.text_document.text.clone();
-        {
-            let mut docs = state.documents.lock().expect("poisoned lock");
-            docs.insert(uri, text);
-        }
+        self.state.set_document(&uri, params.text_document.text);
         let _ = self
             .client
             .log_message(MessageType::INFO, "document opened")
@@ -66,14 +108,9 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        let state = self.state.clone();
         let uri = params.text_document.uri.to_string();
         if let Some(change) = params.content_changes.first() {
-            let text = change.text.clone();
-            {
-                let mut docs = state.documents.lock().expect("poisoned lock");
-                docs.insert(uri, text);
-            }
+            self.state.set_document(&uri, change.text.clone());
         }
         let _ = self
             .client
@@ -85,6 +122,6 @@ impl LanguageServer for Backend {
         &self,
         params: CompletionParams,
     ) -> tower_lsp::jsonrpc::Result<Option<CompletionResponse>> {
-        Ok(Some(completion(params).await?))
+        Ok(Some(completion(&self.state, params).await?))
     }
 }

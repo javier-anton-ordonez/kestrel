@@ -44,10 +44,12 @@ csv = "1"
 # (same argument as uuid/getrandom in KES-3).
 chrono = "0.4"
 
-# LSP (KES-51) - sql parsing and LSP server over stdio (tower-lsp)
+# LSP (KES-51) - sql parsing and LSP server over stdio (tower-lsp); lsp-types
+# comes re-exported as `tower_lsp::lsp_types`, so it is not a direct dependency
+# (a second, mismatched version would make the two `CompletionItem` types
+# distinct).
 sqlparser = "0.55"
 tower-lsp = "0.20"
-lsp-types = "0.95"
 
 # Production asset serving (Tauri v2): without this feature the standalone
 # binary cannot serve the embedded frontend (tauri://localhost) -> white
