@@ -1,6 +1,7 @@
 pub mod config;
 pub mod db;
 pub mod import_export;
+pub mod lsp;
 pub mod python;
 pub mod queries;
 #[cfg(test)]
