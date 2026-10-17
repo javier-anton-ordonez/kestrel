@@ -1,6 +1,6 @@
 # ADR-014 — Kestrel as an LSP client, and its own completion source (KES-51)
 
-**Status:** accepted (KES-51, step 3 of the re-framed ticket; the frontend half lands in the step that follows)
+**Status:** accepted (KES-51, steps 3 and 4 of the re-framed ticket; the Tauri commands and the frontend half land in the step that follows)
 **Date:** 2026-10-17
 **Ticket:** KES-51 — the editor core this sits behind is [ADR-013](./adr-013-editor-vim-core.md); the manual pass is KES-48
 
@@ -43,17 +43,20 @@ Constraints that shape what follows:
 
 Kestrel speaks JSON-RPC 2.0 over the stdio of an external server it launches:
 `initialize` → `initialized` → `textDocument/didOpen` / `didChange` →
-`shutdown` / `exit`. The protocol types come from `lsp-types` (0.95) as a direct
-dependency of Kestrel, because they are now the *client's* own types;
-`sqlparser` stays for Kestrel's own SQL analysis. `tower-lsp` — a server
-framework, and what steps 1-2 wrongly built — is gone.
+`shutdown` / `exit`. The **transport does not type the protocol**: it speaks raw
+`serde_json::Value` and takes URIs as `String`, so what a server sends arrives as
+it was sent and the frontend decides the shape. `lsp-types` (0.95) stays a direct
+dependency only for Kestrel's own completion source (`completion.rs`), which
+builds `CompletionItem`s for the items no server can know; `sqlparser` stays for
+Kestrel's own SQL analysis. `tower-lsp` — a server framework, and what steps 1-2
+wrongly built — is gone.
 
 The Rust side of the client is a set of small, separately testable modules under
-`src-tauri/src/lsp/`: `framing` (§2), `discovery` (§3), `lsp_conf` (§4), `state`
-and `schema` and `completion` and `utils` (Kestrel's own source, §5). No module
-of this step opens a process or registers a Tauri command: the transport and the
-lifecycle are the next step's, and this one is pure enough to be tested without a
-server, a webview or a network.
+`src-tauri/src/lsp/`: `framing` (§2), `discovery` (§3), `lsp_conf` (§4),
+`client` (the transport and the lifecycle, §7), `state` and `schema` and
+`completion` and `utils` (Kestrel's own source, §5). The pure modules of step 3
+open no process, and `client` — the one that does — registers no Tauri command
+either: that is the following step's.
 
 ### 2. Framing is a pair of pure functions
 
@@ -199,6 +202,72 @@ sent it with.
 - A server that dies mid-session does not take the editor with it: the state
   becomes the degraded one of §8, and nothing is restarted behind the user's back.
 
+#### The child, in practice (step 4)
+
+One `LspClient` owns one server, and it is **synchronous on std threads** — the
+shape the Python runner already uses, and the reason there is no async runtime in
+this process: three pipes, one blocking read each, and a channel. The child is a
+`std::process::Command` with the three stdio piped and (Unix) `process_group(0)`,
+so its pid *is* the group id. Once `start` returns, four threads hold it:
+
+- a **reader** on the child's `stdout`, feeding `framing::Decoder` and
+  dispatching every message it completes;
+- a **writer** on `stdin`, fed by a channel, so nothing that sends a request can
+  block on the pipe — and when the server stops reading, the channel closes and
+  the sender is told instead of hanging;
+- a **stderr** drainer keeping the last `MAX_STDERR_LINES` lines, which is what a
+  failed start has to show: a server that dies on startup says why there;
+- a **supervisor** on `child.wait()`, the only one that reaps the process and
+  marks the client gone, so no zombie is left and no waiter hangs.
+
+The handshake is `initialize` with `processId`, `rootUri`, `clientInfo`
+(`kestrel` plus the crate version) and exactly the capabilities the client
+implements: completion without snippets, **no** dynamic registration of
+synchronization, and `workspace/configuration`. It is bounded by the startup
+timeout (10 s by default) and its three failures are distinct: a server that never
+answers is a `StartTimeout` — killed, and its stderr attached —, one that is
+already gone is a `StartFailed` carrying why it went (the exit code when there is
+one), and one that answers with a JSON-RPC `error` is a `StartFailed` carrying the
+server's own message. Then `initialized`, and the session is up.
+
+**A request from the server is always answered**, because a server waiting on one
+does not get on with anything else: `workspace/configuration` gets one `null` per
+item asked (Kestrel has no settings to hand out), `client/registerCapability` and
+`client/unregisterCapability` get `null`, and anything else gets JSON-RPC's
+`-32601`. Kestrel claims only the capabilities it serves, so a well-behaved server
+should not ask for the rest — but a client that ignores a request is a client that
+hangs a server, which is not the same as not implementing it.
+
+Requests, from Kestrel's side: the response is delivered to whoever waits for that
+id, an `error` becomes a refusal carrying code and message, a response with
+neither `result` nor `error` is a protocol break (§8), and a response that never
+arrives is a `RequestTimeout` (5 s by default). When the child is over, the map of
+pending requests is cleared with the status change, so the waiters get an error
+and `is_running()` is false for good; nothing after that can panic. `didOpen` and
+`didChange` send the whole text, and the version they carry is the client's
+business, not the caller's.
+
+Ending it: `shutdown` sends `shutdown` (bounded, the reply is not the point) and
+`exit`, waits up to 2 s for the child to leave and kills the group if it does not.
+The kill itself is **one implementation for the whole app**,
+`child::kill_process_group` — moved out of `python.rs` so the Python runner and the
+editor cannot drift — and it is only used while the supervisor has not reaped the
+child, so a recycled pid is never hit by mistake. `Drop` on the shared handle kills
+the same way, which is what makes "no orphans" a property and not a promise
+(`pgrep -f fake-lsp` after every test).
+
+The client is testable without any server installed: `tests/fixtures/fake_lsp_server.py`
+is a dependency-free `python3` script with three modes — `normal` (answers the
+handshake, asks the client its three requests and checks the answers, publishes a
+diagnostic on `didOpen`, completes, and writes a JSON report on `exit`), `mute`
+(reads and never answers, so only the startup timeout ends it) and `die` (one line
+on stderr and exit 3 at once). `tests/lsp_client.rs` drives the four: the whole
+loop with the report saying `ok` on all three checks, the mute server hitting the
+startup timeout within its bound, the immediate death reported with its stderr, and
+the state after `shutdown` refusing further work. Each one ends by requiring the
+fixture's pid to be **absent** from `/proc` — a `Z` counts as still there, because
+a zombie is exactly the child nobody reaped.
+
 ### 8. The honesty rule
 
 Without a server, after a failed start, or after the server has died, the editor
@@ -262,17 +331,21 @@ since the protocol types no longer come re-exported from a framework.
 - Nothing in this step touches `src/`: the frontend contract (position mapping,
   merged popup, status line) lands with the commands that feed it, and until then
   the editors are exactly as KES-37 left them.
-- Discovery and the override are decided before the transport exists, so the next
-  step wires *what* to run rather than also deciding *where to look*; the two are
-  testable today, with a fake PATH and a fake config file, and neither needs a
-  server installed.
+- Discovery and the override are decided before the transport exists, so the step
+  that wired it needed *what* to run rather than also deciding *where to look*; the
+  two are testable with a fake PATH and a fake config file, and neither needs a
+  server installed. The transport in turn takes a `ServerLaunch` and does not care
+  which of the two produced it.
 - Framing a message wrongly is the classic way a JSON-RPC client hangs without an
   error. The decoder is pure and covered by tests for exactly the shapes that
   break in the field (split reads, extra headers, wrong capitalisation, a length
-  that never arrives), so the next step's transport has to get the process right
-  and not the parsing.
-- `lsp-types` is pinned to 0.95 and is now the *only* source of the protocol
-  types. A second version would make two `CompletionItem` types distinct and
+  that never arrives), so the transport (`client`) had to get the process right and
+  not the parsing — and a frame the decoder refuses ends the session instead of
+  leaving the reader spinning on it.
+- `lsp-types` is pinned to 0.95 and is now the only source of the protocol types
+  Kestrel's *own* source builds; the transport deliberately types nothing, so a
+  server's shapes never have to round-trip through a second vocabulary. A second
+  version of the crate would still make two `CompletionItem` types distinct and
   fail to compile where they meet, which is the intended failure.
 - An override file that names a program Kestrel cannot launch is refused by the
   spawn and reported by §8, not validated twice here: one place decides.

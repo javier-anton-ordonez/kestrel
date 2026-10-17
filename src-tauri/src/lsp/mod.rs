@@ -9,6 +9,10 @@
 //!
 //! - [`framing`]: the `Content-Length` encoder/decoder, pure functions over
 //!   bytes, no I/O.
+//! - [`client`]: the transport and the lifecycle — it starts one external server
+//!   as a child, speaks JSON-RPC 2.0 with it over three stdio pipes on std
+//!   threads, answers the requests a server makes of a client, and kills the
+//!   child's process group so nothing is left behind. One client, one server.
 //! - [`discovery`]: finding a server for a language on the PATH, in a documented
 //!   order, over a PATH passed in.
 //! - [`lsp_conf`]: the user's override file, `<config dir>/lsp.json`
@@ -24,6 +28,7 @@
 //! The contract — framing, discovery order, the override, the lifecycle, the
 //! honesty rule and the v1 scope — is `docs/adr-014-lsp-client.md`.
 
+pub mod client;
 pub mod completion;
 pub mod discovery;
 pub mod framing;

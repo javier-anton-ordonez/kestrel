@@ -1,3 +1,4 @@
+mod child;
 pub mod config;
 pub mod db;
 pub mod import_export;

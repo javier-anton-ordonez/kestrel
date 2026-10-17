@@ -348,21 +348,6 @@ pub fn run_script_with(
     result
 }
 
-#[cfg(unix)]
-fn kill_process_group(pid: u32) {
-    // Safety: pid es el pgid del hijo (process_group(0)); -pid mata el grupo.
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGKILL);
-    }
-}
-
-#[cfg(not(unix))]
-fn kill_process_group(_pid: u32) {
-    // v1 es Linux (AGENTS.md); en otras plataformas stop queda sin efecto.
-}
-
-// Comandos Tauri
-
 /// Comando Tauri: lanza `python3 -u launcher.py` y transmite la salida por
 /// eventos.
 ///
@@ -458,7 +443,7 @@ pub fn stop_python(state: State<'_, PythonState>) -> Result<bool, String> {
     let running = state.running.lock().map_err(lock_err)?;
     match running.as_ref() {
         Some(r) => {
-            kill_process_group(r.pid);
+            crate::child::kill_process_group(r.pid);
             Ok(true)
         }
         None => Ok(false),
@@ -701,7 +686,7 @@ mod tests {
         let pid = child.id();
         let waiter = thread::spawn(move || child.wait().expect("wait del hijo"));
         thread::sleep(std::time::Duration::from_millis(600));
-        kill_process_group(pid);
+        crate::child::kill_process_group(pid);
         let status = waiter.join().expect("el hijo debe terminar tras el kill");
         assert_ne!(
             status.code(),
