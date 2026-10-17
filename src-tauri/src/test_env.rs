@@ -1,4 +1,5 @@
-//! Test-only helpers for process env access (KES-17).
+//! Test-only helpers for process env access and temporary directories (KES-17,
+//! KES-51).
 //!
 //! `std::env` is **process-global**: a test that mutates `HOME` /
 //! `XDG_CONFIG_HOME` / `KESTREL_CONFIG_DIR` without restoring them pollutes
@@ -14,6 +15,12 @@
 //! interfere; the strict fix would be serializing env-mutating tests with a
 //! global Mutex (future hint). The guard alone removes the failure class fixed
 //! here: residual contamination left behind after a test finishes.
+//!
+//! [`TempDir`] is the same idea for files: a test that builds a directory tree
+//! (a fake `PATH`, an override file, a seed database) owns a [`TempDir`] instead
+//! of a path, so `remove_dir_all` runs on the way out whether the assertions
+//! passed or panicked. A `remove_file` at the end of a test — the pattern the
+//! LSP schema test used — cleans only the file and only when nothing failed.
 
 /// RAII guard: captures the current value of the given env vars and restores
 /// them on `Drop`.
@@ -49,5 +56,34 @@ impl Drop for EnvGuard {
                 None => unsafe { std::env::remove_var(var) },
             }
         }
+    }
+}
+
+/// RAII directory under the system temp dir: created by [`TempDir::new`] with
+/// `kestrel-<tag>-<pid>` as the name, removed on `Drop` — including when the
+/// test panics, which is the case a plain `remove_file` at the end of a test
+/// never covers.
+pub(crate) struct TempDir {
+    path: std::path::PathBuf,
+}
+
+impl TempDir {
+    /// Create a fresh directory for `tag`, replacing a leftover of a previous
+    /// run that had the same tag and pid.
+    pub(crate) fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("kestrel-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        Self { path }
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
     }
 }

@@ -1,10 +1,10 @@
-//! Schema extraction for the LSP cache — KES-51.
+//! Schema extraction for Kestrel's own source — KES-51.
 //!
 //! Introspection itself is not reimplemented: [`refresh_schema`] calls the
 //! existing `get_schema` command (`db::schema`), which already offloads the
 //! `information_schema`/PRAGMA round-trips to a blocking thread and owns every
 //! per-engine rule (SQLite `table_info`, MySQL `information_schema`, Redis "not
-//! supported"). The LSP therefore caches exactly the tree the schema explorer
+//! supported"). Kestrel therefore caches exactly the tree the schema explorer
 //! shows, and an engine change has one place to happen.
 //!
 //! What this module adds is the versioning contract: the caller passes the
@@ -69,6 +69,7 @@ mod tests {
     use crate::config::EngineKind;
     use crate::db::schema::{SchemaColumn, SchemaObject, SchemaObjectKind};
     use crate::lsp::state::ActiveConnection;
+    use crate::test_env::TempDir;
 
     fn tree() -> SchemaTree {
         SchemaTree {
@@ -145,10 +146,8 @@ mod tests {
 
     #[test]
     fn a_real_connection_fills_the_slot_through_the_get_schema_command() {
-        let dir = std::env::temp_dir().join(format!("kestrel-lsp-schema-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        let path = dir.join("kestrel-lsp.db");
-        let _ = std::fs::remove_file(&path);
+        let dir = TempDir::new("lsp-schema");
+        let path = dir.path().join("kestrel-lsp.db");
         let seed = rusqlite::Connection::open(&path).expect("open seed database");
         seed.execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);")
             .expect("seed database");

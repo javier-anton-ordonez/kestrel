@@ -1,10 +1,12 @@
-//! State shared by the LSP backend — KES-51.
+//! State shared by the LSP client and Kestrel's own source — KES-51.
 //!
 //! Two things live here:
 //!
-//! - `documents`: the text of every open document, keyed by URI, written by
-//!   `textDocument/didOpen` / `textDocument/didChange`. Schema-aware completion
-//!   reads it to know what is being typed.
+//! - `documents`: the text of every open document, keyed by URI. It is what
+//!   Kestrel's own completion reads to know what is being typed, and the text a
+//!   running server is kept in sync with (full text on every change, ADR-014).
+//!   The editor writes it from the buffer it displays; the transport never
+//!   changes it.
 //! - the schema slot: which connection is active and the table/column cache
 //!   extracted from it. The cache is keyed by `(connection id, catalog, schema)`
 //!   and stamped with the `version` it was loaded for, so a load that finishes
@@ -12,9 +14,9 @@
 //!   overwriting a newer cache.
 //!
 //! Invalidation is deliberately coarse in this step: a connection change (a
-//! different key) clears the cache and starts a new version, and an explicit
-//! refresh does the same. DDL detection is future work; the version guard is
-//! what makes adding it safe.
+//! different key) clears the cache and starts a new version, while an explicit
+//! refresh starts a new version and keeps the cache the editor already had.
+//! DDL detection is future work; the version guard is what makes adding it safe.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -86,15 +88,20 @@ struct SchemaSlot {
     cache: Option<SchemaCache>,
 }
 
-/// The `kestrel/connectionChanged` notification payload.
+/// Which connection the editor is bound to, and the catalog/schema that bind
+/// selects.
 ///
-/// The frontend sends the same `ConnectionEntry` it already holds for the
+/// The frontend sends the same [`ConnectionEntry`] it already holds for the
 /// `get_schema` command, so the backend can introspect the active connection
 /// with that command unchanged. `catalog`/`schema` override the defaults
-/// derived from the entry ([`ConnectionChangedParams::key`]).
+/// derived from the entry ([`ConnectionBinding::key`]).
+///
+/// Binding is a Tauri command/event of its own — never a protocol
+/// notification: a language server has no say in which connection Kestrel is
+/// open to.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConnectionChangedParams {
+pub struct ConnectionBinding {
     pub connection: ConnectionEntry,
     #[serde(default)]
     pub catalog: Option<String>,
@@ -102,7 +109,7 @@ pub struct ConnectionChangedParams {
     pub schema: Option<String>,
 }
 
-impl ConnectionChangedParams {
+impl ConnectionBinding {
     /// The cache key this notification selects: the entry's database (or file
     /// path for SQLite) as catalog, plus an explicit schema override when one
     /// was sent.
@@ -175,15 +182,6 @@ impl LspState {
         Some(slot.version)
     }
 
-    /// Drop the cache and start a new version without scheduling a load.
-    pub fn invalidate_schema(&self) -> u64 {
-        let mut slot = self.schema.lock().expect("poisoned lock");
-        slot.version += 1;
-        slot.loading = false;
-        slot.cache = None;
-        slot.version
-    }
-
     /// Start a new version for an explicit refresh. `None` when no connection is
     /// active: there is nothing to reload and the caller must not report a load
     /// that will never finish.
@@ -232,10 +230,6 @@ impl LspState {
             loading: slot.loading,
             engine: slot.active.as_ref().map(|active| active.engine),
         }
-    }
-
-    pub fn active_connection(&self) -> Option<ActiveConnection> {
-        self.schema.lock().expect("poisoned lock").active.clone()
     }
 }
 
@@ -353,8 +347,29 @@ mod tests {
     }
 
     #[test]
-    fn connection_changed_key_falls_back_to_the_entry_database_or_path() {
-        let mysql = ConnectionChangedParams {
+    fn the_document_of_a_uri_is_kept_and_replaced_as_it_is_edited() {
+        let state = LspState::new();
+        assert_eq!(state.document("file:///a.sql"), None);
+
+        state.set_document("file:///a.sql", "SELECT ".to_string());
+        state.set_document("file:///b.py", "import kestrel".to_string());
+        assert_eq!(state.document("file:///a.sql").as_deref(), Some("SELECT "));
+        assert_eq!(
+            state.document("file:///b.py").as_deref(),
+            Some("import kestrel")
+        );
+
+        state.set_document("file:///a.sql", "SELECT 1".to_string());
+        assert_eq!(state.document("file:///a.sql").as_deref(), Some("SELECT 1"));
+        assert_eq!(
+            state.document("file:///b.py").as_deref(),
+            Some("import kestrel")
+        );
+    }
+
+    #[test]
+    fn binding_key_falls_back_to_the_entry_database_or_path() {
+        let mysql = ConnectionBinding {
             connection: ConnectionEntry {
                 id: "c1".to_string(),
                 name: "local".to_string(),
@@ -378,7 +393,7 @@ mod tests {
             }
         );
 
-        let sqlite = ConnectionChangedParams {
+        let sqlite = ConnectionBinding {
             connection: ConnectionEntry {
                 id: "c2".to_string(),
                 name: "file".to_string(),

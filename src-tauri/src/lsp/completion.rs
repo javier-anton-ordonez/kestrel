@@ -1,8 +1,10 @@
-//! Schema-aware SQL completion — KES-51.
+//! Kestrel's own SQL completion source — KES-51 (`docs/adr-014-lsp-client.md`).
 //!
-//! Pure logic, no LSP types beyond the item it returns and no state: the handler
-//! (`handlers::completion`) reads the document and the schema snapshot and calls
-//! [`completions`]. What is decided here:
+//! Pure logic, no state and no process: this is the source Kestrel serves *on
+//! its own*, with no language server involved, because a generic SQL server
+//! cannot know the schema of the connection being edited. The caller reads the
+//! document and the schema snapshot out of [`state`] and calls [`completions`].
+//! What is decided here:
 //!
 //! 1. **What is being completed.** A word after `FROM`/`JOIN`/`UPDATE`/`INSERT
 //!    INTO`/`CREATE TABLE` is a table reference; a word after a `.` is a column
@@ -24,13 +26,16 @@
 //!
 //! The list is bounded by [`MAX_COMPLETION_ITEMS`] and deduplicated by label, so
 //! one column reached through two tables appears once. The prefix already typed
-//! filters everything server-side (the client filters too; doing it here keeps
-//! the payload small). The client owns the edit range — the server returns no
-//! `textEdit`, so the frontend's position mapping (C7) stays the single place
-//! that decides what text a chosen item replaces.
+//! filters the list at the source (the editor filters too; doing it here keeps
+//! the payload small). No `textEdit` is returned, so the frontend's position
+//! mapping (`src/lib/lspPositions.ts`) stays the single place that decides what
+//! text a chosen item replaces.
+//!
+//! [`state`]: crate::lsp::state
 
 use std::collections::HashSet;
 
+use lsp_types::{CompletionItem, CompletionItemKind};
 use sqlparser::ast::{
     FromTable, Ident, ObjectName, Query, SetExpr, Statement, TableFactor, TableObject,
     TableWithJoins, UpdateTableFromKind,
@@ -39,7 +44,6 @@ use sqlparser::dialect::{Dialect, GenericDialect, MySqlDialect, SQLiteDialect};
 use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer};
-use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind};
 
 use crate::config::EngineKind;
 use crate::db::schema::SchemaObjectKind;
