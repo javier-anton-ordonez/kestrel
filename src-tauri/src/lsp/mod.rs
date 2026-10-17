@@ -23,6 +23,8 @@
 //!   existing `get_schema` command — introspection is not reimplemented here.
 //! - [`completion`]: the pure, testable half of SQL completion (what is being
 //!   completed, which relations are in scope, what to offer).
+//! - [`kestrel_api`]: the other source of Kestrel's own — the Python API of the
+//!   `kestrel` helper and of the `db` global the script runner injects.
 //! - [`utils`]: the SQL keyword vocabulary.
 //!
 //! The contract — framing, discovery order, the override, the lifecycle, the
@@ -32,6 +34,7 @@ pub mod client;
 pub mod completion;
 pub mod discovery;
 pub mod framing;
+pub mod kestrel_api;
 pub mod lsp_conf;
 pub mod schema;
 pub mod state;

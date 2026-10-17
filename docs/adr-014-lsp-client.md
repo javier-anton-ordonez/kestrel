@@ -170,8 +170,30 @@ they can see:
 
 The list lives in a pure module, and one of its tests contrasts it against
 `src-tauri/src/python/kestrel.py` itself, so the day the helper grows a function
-the editor's list fails its test instead of quietly lying. (That module is the
-next step's; this ADR fixes the contract.)
+the editor's list fails its test instead of quietly lying.
+
+#### Kestrel's own source (step 5)
+
+Both sources of Kestrel's own therefore live in the `lsp` module and both return
+`lsp_types::CompletionItem`, so the editor treats them alike and the merge can
+end up in one place. They differ only in what they are allowed to answer:
+
+- the SQL one, `completion.rs`, knows the schema of the active connection and
+  answers table references, columns and keywords, as §5 above describes;
+- the Python one, `kestrel_api.rs`, knows what the script runner injects and
+  answers `kestrel.` (the public names of `python/kestrel.py`), `db.` (the
+  connection object's methods — on Redis, `query` takes the command text) and a
+  bare line, where it offers the module and the global. Any other qualifier is
+  left to the external server and to the keyword floor: an object Kestrel did
+  not create is not one it can describe.
+
+The Python list is not kept in sync by hand. Every signature it offers — names,
+order and `self` dropped — is contrasted in a unit test against the `def` of the
+helper file itself, and the module names against its `__all__`, so a renamed
+parameter breaks the test instead of the user's editor.
+
+The fusion with the external server's items happens in the frontend (§6), where
+the server wins on an equal label; the module decides only what Kestrel knows.
 
 ### 6. One popup, two sources
 
