@@ -25,11 +25,16 @@
 //!   completed, which relations are in scope, what to offer).
 //! - [`kestrel_api`]: the other source of Kestrel's own — the Python API of the
 //!   `kestrel` helper and of the `db` global the script runner injects.
+//! - [`bridge`]: the Tauri bridge — the six commands and the two events
+//!   (`lsp://status`, `lsp://diagnostics`) of ADR-014 §10, plus the managed state.
+//!   Its core takes an injected event sink and no `AppHandle`, so the whole
+//!   contract is testable with no app running; only the command layer is Tauri's.
 //! - [`utils`]: the SQL keyword vocabulary.
 //!
 //! The contract — framing, discovery order, the override, the lifecycle, the
 //! honesty rule and the v1 scope — is `docs/adr-014-lsp-client.md`.
 
+pub mod bridge;
 pub mod client;
 pub mod completion;
 pub mod discovery;

@@ -182,6 +182,25 @@ impl LspState {
         Some(slot.version)
     }
 
+    /// Unbind the editor: the slot is left with no active connection and no
+    /// cache.
+    ///
+    /// Returns `false` when there was nothing bound, so the caller does not
+    /// report a change that did not happen. The version is bumped, so a load
+    /// already in flight is dropped when it arrives instead of resurrecting the
+    /// cache of the connection the user just left.
+    pub fn clear_active_connection(&self) -> bool {
+        let mut slot = self.schema.lock().expect("poisoned lock");
+        if slot.active.is_none() {
+            return false;
+        }
+        slot.active = None;
+        slot.version += 1;
+        slot.loading = false;
+        slot.cache = None;
+        true
+    }
+
     /// Start a new version for an explicit refresh. `None` when no connection is
     /// active: there is nothing to reload and the caller must not report a load
     /// that will never finish.
@@ -344,6 +363,28 @@ mod tests {
         let state = LspState::new();
         assert_eq!(state.begin_schema_refresh(), None);
         assert!(!state.schema_snapshot().loading);
+    }
+
+    #[test]
+    fn clearing_the_active_connection_drops_the_cache_and_the_engine() {
+        let state = LspState::new();
+        assert!(!state.clear_active_connection());
+
+        let connection = active("c1", "main");
+        let version = state
+            .set_active_connection(connection.clone())
+            .expect("first bind invalidates");
+        assert!(state.store_schema(cache(&connection, version, "users")));
+
+        assert!(state.clear_active_connection());
+        let snapshot = state.schema_snapshot();
+        assert!(snapshot.engine.is_none());
+        assert!(snapshot.cache.is_none());
+        assert!(!snapshot.loading);
+
+        assert!(!state.store_schema(cache(&connection, version, "users")));
+        assert_eq!(state.begin_schema_refresh(), None);
+        assert!(!state.clear_active_connection());
     }
 
     #[test]

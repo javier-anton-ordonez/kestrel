@@ -40,7 +40,12 @@ const SQL_LANGUAGE_SERVER: Candidate = Candidate {
 };
 
 /// The languages Kestrel looks an external server up for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// The serialized form is the same lowercase key [`Language::id`] returns, so
+/// the events the bridge emits (`lsp://status`, `lsp://diagnostics`) carry the
+/// language in the vocabulary of the override file and the status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Language {
     Python,
     Sql,

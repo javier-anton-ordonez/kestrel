@@ -1,6 +1,6 @@
 # ADR-014 — Kestrel as an LSP client, and its own completion source (KES-51)
 
-**Status:** accepted (KES-51, steps 3 and 4 of the re-framed ticket; the Tauri commands and the frontend half land in the step that follows)
+**Status:** accepted (KES-51, steps 3-6 of the re-framed ticket: framing/discovery/override, the child process, Kestrel's own sources, and the Tauri commands and events below; the frontend half — position mapping, merged popup, status line and the diagnostics overlay — still lands in the step that follows)
 **Date:** 2026-10-17
 **Ticket:** KES-51 — the editor core this sits behind is [ADR-013](./adr-013-editor-vim-core.md); the manual pass is KES-48
 
@@ -310,16 +310,65 @@ Out: **goto-definition, rename, format, code actions and references**. Each is a
 real feature with its own contract; none of them is in this ticket, and a
 half-wired one is worse than an absent one.
 
-### 10. Commands and events (next step)
+### 10. Commands and events
 
 The connection binding and a document's open/change are **Tauri commands and
 events of Kestrel's own**, never protocol notifications: a language server has no
 say in which connection Kestrel is open to. Retiring the server of steps 1-2
 removed the `kestrel/connectionChanged` notification it defined; its payload
 survives as the plain Rust structure `lsp::state::ConnectionBinding`, which is
-what the command will deserialize. The status the editor paints comes from an
-event too, so §8 can be honest without polling. The concrete command and event
-names are fixed in the step that wires them, and this ADR is updated there.
+what the bind command deserializes.
+
+All six live in `lsp::bridge`, and all six are **thin**: they map the language
+name (`"python"` / `"sql"`, compared case-insensitively; anything else is an
+error that names what arrived), call the core and return what it answered.
+`LspBridge` itself carries no Tauri type — it publishes through an injected sink
+(`Arc<dyn Fn(BridgeEvent) + Send + Sync>`) — which is what keeps the whole
+contract testable with no app running: production hands in the sink that emits on
+the app handle, the tests one that records.
+
+```text
+lsp_status(language: String) -> LspStatus
+lsp_open(language: String, uri: String, text: String) -> LspStatus
+lsp_completion(language: String, uri: String, text: String, line: u32, character: u32) -> LspReply
+lsp_close(language: String, uri: String)
+lsp_stop(language: String)
+lsp_bind(binding: Option<ConnectionBinding>)
+```
+
+`lsp_status` **starts nothing**: it answers where the server of a language is,
+which is the lazy start of §7. `lsp_open` is what starts it, on the first document
+of that language, and a start that fails comes back as a status — plain `Gone`
+carrying the reason — never as a thrown error: §8 is a state, not an exception.
+
+Two events, named with the repo's `scheme://name` convention (`python://output`
+in KES-12) and both carrying the language they belong to, camelCase:
+
+- `lsp://status`, payload `{ kind: "status", language, status }` with `status` as
+  `{ state, server?, reason? }`, `state` being `running`, `stopped`, `gone` or
+  `noServer`. It is emitted on every change — a start that failed, a session that
+  stopped, a server that died — so the status line is **event-driven and is never
+  polled**.
+- `lsp://diagnostics`, payload `{ kind: "diagnostics", language, uri,
+  diagnostics }`, the raw `publishDiagnostics` objects, which the overlay draws as
+  an underline under the editor and clears on `lsp_close`.
+
+`lsp_completion` answers the two sources **separately**: `own` are Kestrel's own
+items as `lsp_types::CompletionItem`, and `server` is the server's list exactly as
+it sent it — an array of items or a `CompletionList`, flattened to its `items`
+with `isIncomplete` folded into `incomplete`. The merge is not done here: it
+happens in the frontend by label, with the server's item winning (§6), because
+that is where the popup, the position mapping and the prefix replacement live.
+`incomplete` is true whenever a source says its list is partial — the schema cache
+still loading, Kestrel's own cap, or the server's flag — and the request is
+answered with no server at all, with `own` carrying Kestrel's half (§5, §8).
+
+`lsp_bind(None)` unbinds: the active connection goes and every session is stopped.
+`lsp_bind(Some(binding))` records the connection and, **only when the key
+changed**, stops every session and reloads the cache through the existing
+`get_schema` command (`lsp::schema`); re-selecting the same connection is not a
+reason to re-introspect, and leaves the cache and the servers alone. A child never
+outlives the connection it served, nor the language change, nor the app (§7).
 
 ## History — steps 1 and 2 built the opposite, and this is what survived
 

@@ -8,7 +8,7 @@ pub mod queries;
 #[cfg(test)]
 pub(crate) mod test_env;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// Register app state and commands.
 ///
@@ -18,6 +18,9 @@ use tauri::Manager;
 ///   in KES-9) lives under the same config dir.
 /// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
 ///   managed as app state.
+/// - `lsp::bridge::LspBridge` (LSP client bridge, CONTRACT in KES-51 /
+///   `docs/adr-014-lsp-client.md` §10) is created in `setup` with the sink that
+///   emits `lsp://status` and `lsp://diagnostics` on the app handle.
 /// - Commands: `list_connections`, `save_connection`, `delete_connection`,
 ///   `test_connection`, `import_connection`, `list_recents`, `touch_recent`
 ///   (see `config.rs`), `get_schema` (see `db::schema`),
@@ -25,7 +28,8 @@ use tauri::Manager;
 ///   `delete_rows` (see `db::write`), the seven `queries::*` commands (see
 ///   `queries.rs`), `scan_keys`, `inspect_key`, `edit_key` (see
 ///   `db::redis_browser`),
-///   `python::run_python_script`, `python::stop_python` (see `python.rs`) and
+///   `python::run_python_script`, `python::stop_python` (see `python.rs`),
+///   the six `lsp::bridge::lsp_*` commands (see `lsp::bridge`) and
 ///   the four import/export commands `export_grid`, `export_table`,
 ///   `preview_import`, `import_rows` (see `import_export`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,6 +38,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(config::ConfigStore::new(config::kestrel_config_dir()));
+            let handle = app.handle().clone();
+            let sink: lsp::bridge::EventSink = std::sync::Arc::new(move |event| {
+                let _ = handle.emit(event.name(), event.payload());
+            });
+            app.manage(lsp::bridge::LspBridge::new(sink));
             Ok(())
         })
         .manage(python::PythonState::new())
@@ -64,6 +73,12 @@ pub fn run() {
             queries::delete_query_node,
             python::run_python_script,
             python::stop_python,
+            lsp::bridge::lsp_status,
+            lsp::bridge::lsp_open,
+            lsp::bridge::lsp_completion,
+            lsp::bridge::lsp_close,
+            lsp::bridge::lsp_stop,
+            lsp::bridge::lsp_bind,
             import_export::export::export_grid,
             import_export::export::export_table,
             import_export::import::preview_import,
