@@ -1,6 +1,7 @@
 // Typed wrappers around the Tauri commands: connection management
 // (src-tauri/src/config.rs), the schema command, the bounded data-grid page
-// command and the three row-writing commands.
+// command, the three row-writing commands and the language-server commands
+// (src-tauri/src/lsp/bridge.rs).
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ConnectionEntry,
@@ -184,6 +185,67 @@ export function runPythonScript(
 /** Ask the Python runner to kill the current script; false when none runs. */
 export function stopPython(): Promise<boolean> {
   return invoke("stop_python");
+}
+
+/** The four states the editor's status line can paint: a live session, a server
+ *  that was not started (or was ended), one that died or failed to start, and
+ *  nothing to start at all. `server` names the program and `reason` says why the
+ *  state is not `running`; both are absent when there is nothing to say. */
+export interface LspStatus {
+  state: "running" | "stopped" | "gone" | "noServer";
+  server?: string | null;
+  reason?: string | null;
+}
+
+/** One completion answer, split by source: `own` are Kestrel's items (typed
+ *  `label`/`kind`/`detail`), `server` the language server's exactly as it sent
+ *  them, and `incomplete` flags a list one of them reported as partial. */
+export interface LspReply {
+  status: LspStatus;
+  own: unknown[];
+  server: unknown[];
+  incomplete: boolean;
+}
+
+/** Where the language server of a language stands, without starting it. */
+export function lspStatus(language: string): Promise<LspStatus> {
+  return invoke("lsp_status", { language });
+}
+
+/** Open (or re-open) a document in the server of its language, starting it when
+ *  it is not up yet; resolves with the status the editor should paint. */
+export function lspOpen(language: string, uri: string, text: string): Promise<LspStatus> {
+  return invoke("lsp_open", { language, uri, text });
+}
+
+/** The completion items at a position: Kestrel's own and, when there is a
+ *  server, the server's, each kept in its own list for the frontend to merge. */
+export function lspCompletion(
+  language: string,
+  uri: string,
+  text: string,
+  line: number,
+  character: number,
+): Promise<LspReply> {
+  return invoke("lsp_completion", { language, uri, text, line, character });
+}
+
+/** Close a document in the server and forget its text. */
+export function lspClose(language: string, uri: string): Promise<void> {
+  return invoke("lsp_close", { language, uri });
+}
+
+/** End the language server of a language, child included. */
+export function lspStop(language: string): Promise<void> {
+  return invoke("lsp_stop", { language });
+}
+
+/** Bind the editor to the active connection (what Kestrel's own SQL completion
+ *  reads), or unbind it with `null`. */
+export function lspBind(
+  binding: { connection: ConnectionEntry; catalog?: string | null; schema?: string | null } | null,
+): Promise<void> {
+  return invoke("lsp_bind", { binding });
 }
 
 /** Write the rows the webview holds (a grid page or a query result) to

@@ -29,16 +29,37 @@
   that mount this editor inherit the same behaviour without a line of their own.
   The rules behind the key table and the keyboard's way out are in
   `docs/adr-013-editor-vim-core.md`.
+
+  The editor can also be one document of a language server, which is the `lsp`
+  prop's decision and not this component's: the prop names the document, and what
+  the component does with it is tell the server what the text and the caret are,
+  paint the status line and the diagnostics it is handed, and merge the two
+  completion sources in the popup. Where the positions, the merge and the
+  underline come from is `../lspPositions`, `../lspCompletion`,
+  `../lspDiagnostics` and `../lspStatus`; with no prop none of it runs and the
+  editor stays the one it was.
 -->
 <script lang="ts">
-  import { flushSync, untrack } from "svelte";
+  import { flushSync, onDestroy, onMount, untrack } from "svelte";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import { lspClose, lspCompletion, lspOpen, lspStop, type LspStatus } from "../api";
   import {
     lineColumnAt,
     wordAt,
     type Completion,
     type EditorLanguage,
   } from "../editorLanguage";
-  import { acceptsGhost, completionEdit, ghostText, layerPieces } from "../editorGhost";
+  import {
+    GHOST_KIND,
+    acceptsGhost,
+    completionEdit,
+    ghostText,
+    layerPieces,
+  } from "../editorGhost";
+  import { mergeCompletions, serverCompletions } from "../lspCompletion";
+  import { markUnderlined, underlineRanges } from "../lspDiagnostics";
+  import { fromLspPosition, toLspPosition } from "../lspPositions";
+  import { lspStatusText } from "../lspStatus";
   import { placePopup } from "../editorPopup";
   import {
     initialVimState,
@@ -54,6 +75,15 @@
   const GUTTER_WIDTH = 44;
   const POPUP_MAX = 8;
 
+  /**
+   * How long the editor waits before telling the language server about the
+   * document. A keystroke, a paste and a whole re-typed line all arrive as many
+   * `text` changes, and only the last one describes the document that is there;
+   * waiting collapses them into one message. It is also the wait before asking
+   * for completions, so a burst of typing asks the server once.
+   */
+  const LSP_DELAY = 120;
+
   /** Everything the browser itself makes focusable, in document order. */
   const TABBABLE =
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
@@ -68,6 +98,7 @@
     onText,
     onRun,
     onSave,
+    lsp,
   }: {
     text: string;
     language: EditorLanguage;
@@ -81,6 +112,10 @@
     onRun: (onlyLine: number | null) => void;
     /** Ctrl/⌘+S, offered by workspaces that own a file to write. */
     onSave?: () => void;
+    /** The language-server document this editor owns, when it has one. Absent
+     *  (or `null`) leaves the component on the language's own completions and
+     *  off the IPC bridge entirely. */
+    lsp?: { language: string; uri: string } | null;
   } = $props();
 
   let caret = $state(0);
@@ -90,6 +125,13 @@
   let input: HTMLTextAreaElement | undefined = $state();
   let frame: HTMLDivElement | undefined = $state();
   let vim = $state<VimState>(initialVimState());
+  let lspStatusState = $state<LspStatus | null>(null);
+  let lspServer = $state<Completion[]>([]);
+  let lspOwn = $state<Completion[]>([]);
+  let diagnostics = $state<unknown[]>([]);
+  let unlisteners: UnlistenFn[] = [];
+  let disposed = false;
+  let generation = 0;
 
   /**
    * The last text this component produced itself, as opposed to one arriving in
@@ -127,12 +169,22 @@
   const offers = $derived<Completion[]>(
     !inserting(vim) || (wordAt(text, caret)?.word ?? "") === ""
       ? []
-      : language.completionAt(text, caret, schema).slice(0, POPUP_MAX),
+      : mergeCompletions(
+          lspServer,
+          lspOwn,
+          language.completionAt(text, caret, schema),
+          POPUP_MAX,
+        ),
   );
 
   const suggestion = $derived(offers[active]?.label ?? null);
   const ghost = $derived(ghostText(text, caret, suggestion));
-  const pieces = $derived(layerPieces(tokens, caret, ghost));
+  const pieces = $derived(
+    markUnderlined(layerPieces(tokens, caret, ghost), underlineRanges(text, diagnostics)),
+  );
+  const lspDocument = $derived(lsp ?? null);
+  const lspText = $derived(lspDocument === null ? null : lspStatusText(lspStatusState));
+  const diagnosticLines = $derived(shownDiagnostics(text, diagnostics));
   const placement = $derived(
     placePopup({ caretLine, scrollTop, rows: offers.length, viewportHeight: frameHeight() }),
   );
@@ -147,6 +199,159 @@
     const height = frame?.clientHeight ?? 0;
     return height > 0 ? height : viewportHeight;
   }
+
+  /** One diagnostic as the list under the editor shows it. */
+  interface DiagnosticLine {
+    key: string;
+    /** The 1-based line the complaint sits on. */
+    line: number;
+    message: string;
+  }
+
+  /**
+   * The diagnostics the server sent, as lines a reader can act on.
+   *
+   * The payload is the server's own JSON, arriving over an event: a diagnostic
+   * without a message or without a usable start position is dropped rather than
+   * printed as a blank line or pointed at a line that does not exist.
+   */
+  function shownDiagnostics(text: string, diagnostics: unknown[]): DiagnosticLine[] {
+    const shown: DiagnosticLine[] = [];
+    diagnostics.forEach((diagnostic, index) => {
+      if (typeof diagnostic !== "object" || diagnostic === null) return;
+      const { message, range } = diagnostic as { message?: unknown; range?: unknown };
+      if (typeof message !== "string" || message === "") return;
+      if (typeof range !== "object" || range === null) return;
+      const start = (range as { start?: unknown }).start;
+      if (typeof start !== "object" || start === null) return;
+      const { line, character } = start as { line?: unknown; character?: unknown };
+      if (typeof line !== "number" || typeof character !== "number") return;
+      shown.push({
+        key: `${index}:${line}:${character}`,
+        line: lineColumnAt(text, fromLspPosition(text, { line, character })).line,
+        message,
+      });
+    });
+    return shown;
+  }
+
+  /**
+   * The status and diagnostics the bridge publishes while this editor is open.
+   *
+   * One listener serves every editor, so each payload is filtered down to the
+   * language — and, for diagnostics, the document — this editor owns; without
+   * that filter an SQL panel would paint a Python server's complaint.
+   */
+  async function wireEvents(target: { language: string; uri: string }) {
+    const [onStatus, onDiagnostics] = await Promise.all([
+      listen<{ language: string; status: LspStatus }>("lsp://status", (event) => {
+        if (event.payload.language !== target.language) return;
+        lspStatusState = event.payload.status;
+      }),
+      listen<{ language: string; uri: string; diagnostics: unknown[] }>(
+        "lsp://diagnostics",
+        (event) => {
+          if (event.payload.language !== target.language) return;
+          if (event.payload.uri !== target.uri) return;
+          diagnostics = event.payload.diagnostics;
+        },
+      ),
+    ]);
+    if (disposed) {
+      onStatus();
+      onDiagnostics();
+      return;
+    }
+    unlisteners = [onStatus, onDiagnostics];
+  }
+
+  /** Tell the server this document's text, and paint what it says about itself.
+   *  A refused call is no server behind this editor: the line says so and the
+   *  language's own completions keep the caret, which is the honest fallback. */
+  async function openDocument(target: { language: string; uri: string }, content: string) {
+    try {
+      const reported = await lspOpen(target.language, target.uri, content);
+      if (disposed) return;
+      lspStatusState = reported;
+    } catch {
+      lspStatusState = { state: "noServer" };
+    }
+  }
+
+  /**
+   * Ask for completions at the caret and keep what came back.
+   *
+   * `wanted` is the generation the answer belongs to: several requests can be in
+   * flight while the user types, and an answer to an older caret would move the
+   * popup under a word it was not asked about. A refused request is not an error
+   * to show — it drops the server's contribution and leaves the language's own
+   * list under the caret, which is what the editor did before it had a server.
+   */
+  async function complete(
+    target: { language: string; uri: string },
+    content: string,
+    at: number,
+    wanted: number,
+  ) {
+    try {
+      const position = toLspPosition(content, at);
+      const reply = await lspCompletion(
+        target.language,
+        target.uri,
+        content,
+        position.line,
+        position.character,
+      );
+      if (disposed || wanted !== generation) return;
+      lspServer = serverCompletions(reply.server);
+      lspOwn = serverCompletions(reply.own);
+      lspStatusState = reply.status;
+    } catch {
+      lspServer = [];
+      lspOwn = [];
+    }
+  }
+
+  /** Close the document and end the server, in that order. Both are cleanup: a
+   *  failure leaves the process to end with the app, so it is not reported. */
+  async function releaseServer(target: { language: string; uri: string }) {
+    await lspClose(target.language, target.uri).catch(() => undefined);
+    await lspStop(target.language).catch(() => undefined);
+  }
+
+  $effect(() => {
+    const target = lspDocument;
+    if (target === null) return;
+    const content = text;
+    const timer = setTimeout(() => void openDocument(target, content), LSP_DELAY);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    const target = lspDocument;
+    if (target === null) return;
+    const content = text;
+    const at = caret;
+    generation += 1;
+    const wanted = generation;
+    const timer = setTimeout(() => void complete(target, content, at, wanted), LSP_DELAY);
+    return () => clearTimeout(timer);
+  });
+
+  onMount(() => {
+    const target = lspDocument;
+    if (target === null) return;
+    void wireEvents(target).catch(() => undefined);
+  });
+
+  onDestroy(() => {
+    disposed = true;
+    for (const unlisten of unlisteners) unlisten();
+    unlisteners = [];
+    const target = lspDocument;
+    if (target === null) return;
+    void releaseServer(target);
+  });
 
   /**
    * Another document arriving through `text` clears the core, because the
@@ -340,7 +545,8 @@
   <div class="code-editor__body" bind:this={frame}>
     <pre class="code-editor__layer code-editor__layer--highlight" aria-hidden="true"
       ><span style:transform={`translate(${-scrollLeft}px, ${-scrollTop}px)`}>{#each pieces as piece (piece.key)}<span
-          class={`code-token code-token--${piece.kind}`}>{piece.text}</span
+          class={`code-token code-token--${piece.kind}`}
+          class:is-underlined={piece.underlined && piece.kind !== GHOST_KIND}>{piece.text}</span
         >{/each}</span
       ></pre
     >
@@ -392,11 +598,22 @@
   </div>
 </div>
 
+{#if diagnosticLines.length > 0}
+  <p class="code-editor__diagnostics">
+    {#each diagnosticLines as item (item.key)}
+      <span class="code-editor__diagnostic">Line {item.line}: {item.message}</span>
+    {/each}
+  </p>
+{/if}
+
 <p id={hintId} class="code-editor__hint">
   <span class="code-editor__mode" class:is-insert={inserting(vim)} role="status" aria-live="polite"
     >{status}</span
   >
   {hint}
+  {#if lspText !== null}
+    <span class="code-editor__lsp">{lspText}</span>
+  {/if}
 </p>
 
 <style>
@@ -516,6 +733,12 @@
     color: var(--text-muted);
   }
 
+  .code-token.is-underlined {
+    text-decoration: underline;
+    text-decoration-style: wavy;
+    text-decoration-color: var(--error-text);
+  }
+
   .code-editor__popup {
     position: absolute;
     left: 12px;
@@ -564,6 +787,24 @@
     margin: 6px 0 0;
     color: var(--text-muted);
     font-size: var(--font-size-body);
+  }
+
+  .code-editor__lsp {
+    margin-left: 8px;
+    font-family: var(--font-code);
+  }
+
+  .code-editor__diagnostics {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 6px 0 0;
+    color: var(--error-text);
+    font-size: var(--font-size-body);
+  }
+
+  .code-editor__diagnostic {
+    font-family: var(--font-code);
   }
 
   .code-editor__mode {

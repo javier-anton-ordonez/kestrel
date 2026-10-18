@@ -7,7 +7,7 @@
 // screen stay manual verification.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadComponent, mountComponent } from "../testing/componentHarness.ts";
+import { loadComponent, mountComponent, setInvoke } from "../testing/componentHarness.ts";
 import type { MountedComponent } from "../testing/componentHarness.ts";
 import type { Completion, EditorLanguage, Token } from "../editorLanguage.ts";
 import {
@@ -25,6 +25,7 @@ interface EditorProps {
   label: string;
   hint: string;
   onText: (next: string, caret: number) => void;
+  lsp?: { language: string; uri: string } | null;
 }
 
 type Editor = MountedComponent<EditorProps>;
@@ -63,9 +64,14 @@ const Editor = await loadComponent<EditorProps>(
   new URL("./CodeEditor.svelte", import.meta.url).href,
 );
 
-function render(text: string, language: EditorLanguage = SELECT, seen?: string[]): Editor {
+function render(
+  text: string,
+  language: EditorLanguage = SELECT,
+  seen?: string[],
+  lsp?: { language: string; uri: string } | null,
+): Editor {
   let editor: Editor | null = null;
-  editor = mountComponent<EditorProps>(Editor, {
+  const props: EditorProps = {
     text,
     language,
     schema: null,
@@ -76,8 +82,22 @@ function render(text: string, language: EditorLanguage = SELECT, seen?: string[]
       if (editor !== null) editor.props.text = next;
       seen?.push(next);
     },
-  });
+  };
+  if (lsp !== undefined) props.lsp = lsp;
+  editor = mountComponent<EditorProps>(Editor, props);
   return editor;
+}
+
+/**
+ * Give the component the time its debounced calls need before they reach the
+ * fake bridge, flushing each round so the DOM keeps up with the state.
+ */
+async function settle(editor: Editor, ready: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !ready(); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    editor.flush();
+  }
+  assert.ok(ready(), "the editor did not reach the state the test waited for");
 }
 
 function inputOf(editor: Editor): HTMLTextAreaElement {
@@ -130,6 +150,29 @@ function popup(editor: Editor): Element | null {
 
 function ghost(editor: Editor): string | null {
   return editor.target.querySelector(".code-token--ghost")?.textContent ?? null;
+}
+
+function offerLabels(editor: Editor): string[] {
+  return editor
+    .queryAll(".code-editor__offer-label")
+    .map((element) => element.textContent ?? "");
+}
+
+interface TauriInternals {
+  __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => void };
+}
+
+/**
+ * Point the component at a fake bridge: `setInvoke` answers the commands, and
+ * the event plugin's own global is what the unlisten path reads, so without it
+ * tearing down an editor that listens would throw.
+ */
+function installBridge(
+  handler: (command: string, args: Record<string, unknown>) => unknown,
+): void {
+  setInvoke(handler);
+  const internals = window as unknown as TauriInternals;
+  internals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 }
 
 test("the editor opens inserting and Escape leaves the mode written in the badge", () => {
@@ -363,4 +406,73 @@ test("clicking a row of the box accepts that row", () => {
   assert.equal(inputOf(editor).value, "set");
   assert.equal(ghost(editor), null);
   editor.unmount();
+});
+
+test("with no language-server prop the editor never reaches the bridge", () => {
+  const commands: string[] = [];
+  installBridge((command: string) => {
+    commands.push(command);
+    return null;
+  });
+  const editor = render("select");
+  placeCaret(editor, 4);
+  assert.deepEqual(offerLabels(editor), ["select"]);
+  type(editor, "select 1");
+  editor.unmount();
+  assert.deepEqual(commands, []);
+});
+
+test("with a language-server prop the editor opens the document, paints its status and closes it", async () => {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "pyright" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return { status: running, own: [], server: [], incomplete: false };
+    }
+    return null;
+  });
+  const editor = render("select 1", SELECT, undefined, { language: "sql", uri: "file:///q.sql" });
+  await settle(editor, () => calls.some((call) => call.command === "lsp_open"));
+
+  const open = calls.find((call) => call.command === "lsp_open");
+  assert.deepEqual(open?.args, { language: "sql", uri: "file:///q.sql", text: "select 1" });
+  const events = calls
+    .filter((call) => call.command === "plugin:event|listen")
+    .map((call) => call.args.event);
+  assert.deepEqual(events, ["lsp://status", "lsp://diagnostics"]);
+  assert.equal(editor.target.querySelector(".code-editor__lsp")?.textContent, "LSP: pyright");
+
+  editor.unmount();
+  await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
+  const closed = calls.findIndex((call) => call.command === "lsp_close");
+  const stopped = calls.findIndex((call) => call.command === "lsp_stop");
+  assert.ok(closed !== -1, "the document is closed on unmount");
+  assert.ok(stopped !== -1, "the server is ended on unmount");
+  assert.ok(closed < stopped, "the document closes before the server ends");
+});
+
+test("the popup fuses the server's completions ahead of the language's own", async () => {
+  const commands: string[] = [];
+  const running = { state: "running", server: "pyright" };
+  installBridge((command: string) => {
+    commands.push(command);
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return {
+        status: running,
+        own: [{ label: "orders", kind: 6 }],
+        server: [{ label: "order_items", kind: 6 }],
+        incomplete: false,
+      };
+    }
+    return null;
+  });
+  const editor = render("ord", SELECT, undefined, { language: "sql", uri: "file:///q.sql" });
+  placeCaret(editor, 3);
+  await settle(editor, () => offerLabels(editor)[0] === "order_items");
+  assert.deepEqual(offerLabels(editor), ["order_items", "orders", "select"]);
+  editor.unmount();
+  await settle(editor, () => commands.includes("lsp_stop"));
 });
