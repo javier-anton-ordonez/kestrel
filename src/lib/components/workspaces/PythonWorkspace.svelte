@@ -19,6 +19,7 @@
   import {
     describeInvokeError,
     getSchema,
+    lspBind,
     runPythonScript,
     saveQuery,
     stopPython,
@@ -38,6 +39,16 @@
   let schema = $state<SchemaTree | null>(null);
 
   const dirty = $derived(open !== null && open.content !== open.saved);
+
+  /**
+   * The document the editor is editing, as the language server names it: the
+   * script's path inside this connection's store. The store hands the pane that
+   * path relative to the connection's folder, so there is no absolute file path
+   * for the editor to give the server (ADR-014, step 7).
+   */
+  const lspDocument = $derived(
+    open === null ? null : { language: "python", uri: `kestrel://python/${open.path}` },
+  );
 
   /** `db` is mounted from the connection's id, so with none there is nothing
    *  to mount and Run would start a script missing a global it is written
@@ -93,6 +104,7 @@
   // popup its table offers, not the script.
   $effect(() => {
     let live = true;
+    void lspBind({ connection }).catch(() => undefined);
     void getSchema(connection)
       .then((tree) => {
         if (live) schema = tree;
@@ -103,6 +115,7 @@
     return () => {
       live = false;
       schema = null;
+      void lspBind(null).catch(() => undefined);
     };
   });
 
@@ -187,6 +200,7 @@
             text={open.content}
             {schema}
             {running}
+            lsp={lspDocument}
             onText={(next) => {
               if (open !== null) open = { ...open, content: next };
             }}

@@ -13,7 +13,7 @@
   import QueryExplorer from "../QueryExplorer.svelte";
   import CodeEditor from "../CodeEditor.svelte";
   import QueryResults from "../QueryResults.svelte";
-  import { describeInvokeError, getSchema, runQuery, saveQuery } from "../../api";
+  import { describeInvokeError, getSchema, lspBind, runQuery, saveQuery } from "../../api";
   import { sqlLanguage } from "../../sqlLanguage";
   import type { QueryRun, SchemaTree } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
@@ -39,6 +39,16 @@
 
   const dirty = $derived(open !== null && open.content !== open.saved);
 
+  /**
+   * The document the editor is editing, as the language server names it: the
+   * query's path inside this connection's store. The store hands the pane that
+   * path relative to the connection's folder, so there is no absolute file path
+   * for the editor to give the server (ADR-014, step 7).
+   */
+  const lspDocument = $derived(
+    open === null ? null : { language: "sql", uri: `kestrel://sql/${open.path}` },
+  );
+
   async function save() {
     if (open === null || saving || !dirty) return;
     saving = true;
@@ -63,6 +73,7 @@
   // the script the user is writing.
   $effect(() => {
     let live = true;
+    void lspBind({ connection }).catch(() => undefined);
     void getSchema(connection)
       .then((tree) => {
         if (live) schema = tree;
@@ -73,6 +84,7 @@
     return () => {
       live = false;
       schema = null;
+      void lspBind(null).catch(() => undefined);
     };
   });
 
@@ -150,6 +162,7 @@
           text={open.content}
           {schema}
           {running}
+          lsp={lspDocument}
           onText={(next) => {
             if (open !== null) open = { ...open, content: next };
           }}

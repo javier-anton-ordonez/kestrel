@@ -1,6 +1,6 @@
 # ADR-014 — Kestrel as an LSP client, and its own completion source (KES-51)
 
-**Status:** accepted (KES-51, steps 3-6 of the re-framed ticket: framing/discovery/override, the child process, Kestrel's own sources, and the Tauri commands and events below; the frontend half — position mapping, merged popup, status line and the diagnostics overlay — still lands in the step that follows)
+**Status:** accepted (KES-51, the whole re-framed ticket: framing/discovery/override of §2-§4, the child process of §7, Kestrel's own sources of §5, the commands and events of §10, and the frontend half — position mapping, merged popup, status line, diagnostics overlay and the document the two editor panes now name)
 **Date:** 2026-10-17
 **Ticket:** KES-51 — the editor core this sits behind is [ADR-013](./adr-013-editor-vim-core.md); the manual pass is KES-48
 
@@ -290,6 +290,48 @@ the state after `shutdown` refusing further work. Each one ends by requiring the
 fixture's pid to be **absent** from `/proc` — a `Z` counts as still there, because
 a zombie is exactly the child nobody reaped.
 
+#### The editor's half (step 7)
+
+The editor owns a document only when it is handed one. `CodeEditor.svelte`'s
+`lsp` prop is `{ language, uri }`, optional, and with no prop the component never
+reaches the bridge at all: no `lsp_open`, no listener, no status line, and the
+popup stays what it was. Naming the document is the pane's job, and the two panes
+that mount the editor do it — `QueryWorkspace` as `sql`, `PythonWorkspace` as
+`python`, the `Language::id()` values of §3, in lower case.
+
+In the popup the language's own synchronous list — `sqlLanguage` /
+`pythonLanguage`'s `completionAt`, the floor the editor offered before it had a
+server — stops being the whole list and becomes its last source. The three are
+fused by `lspCompletion.ts` in the order of authority: **the server's items, then
+Kestrel's own, then that floor**, the first label wins compared without case, and
+the result is capped. Kestrel's own items and the server's arrive in one
+`lsp_completion` round-trip, each in its own list until the merge; a refused
+request drops the server's half and leaves the floor, which is §8's honest
+fallback and not an error to show. Positions go through `lspPositions.ts` (the
+protocol's 0-based line/character, counted in UTF-16 and not in JS string
+indices), the server's `publishDiagnostics` are drawn by `lspDiagnostics.ts` as an
+underline in the overlay plus the message under the editor, and the status line's
+copy is `lspStatus.ts`, in English like the rest of the UI copy, painted from the
+event because the status is never polled (§10).
+
+The uri is `kestrel://sql/<path>` or `kestrel://python/<path>`, where `<path>` is
+the document's path inside the connection's store — the same identity
+`read_query` and `save_query` take. It is derived from that path alone, so it does
+not change while the document does not: a uri per render would show the server a
+new document on every keystroke. **And that is the limit of the uri**: the store
+answers with paths *relative* to the connection's directory (`queries.rs`), and
+the pane has no absolute file path to offer instead — resolving the config dir is
+not the frontend's business. A server that insists on a real path on disk
+therefore finds no file behind these documents, saved or not, and on them it is
+worth what it knows without opening one.
+
+The connection bind is the pane's too, because the pane is what holds the
+`ConnectionEntry`: it is sent from the same effect that loads the schema for the
+pane's own completion (§5), and that effect's teardown unbinds
+(`lsp_bind(None)`), which is what covers the connection going away and the shell
+closing. Sending it again for the connection already bound is not a rebind: the
+backend acts on a changed key only (§10).
+
 ### 8. The honesty rule
 
 Without a server, after a failed start, or after the server has died, the editor
@@ -399,9 +441,10 @@ since the protocol types no longer come re-exported from a framework.
 
 - The ticket's own module documentation pointed at `docs/adr-002-connectors.md`
   for choices that ADR does not make; it points here now.
-- Nothing in this step touches `src/`: the frontend contract (position mapping,
-  merged popup, status line) lands with the commands that feed it, and until then
-  the editors are exactly as KES-37 left them.
+- Nothing in the Rust steps touched `src/`: the frontend contract (position
+  mapping, merged popup, status line, diagnostics overlay and the document the
+  panes name) landed with the commands that feed it, in the step that followed, and
+  until then the editors were exactly as KES-37 left them.
 - Discovery and the override are decided before the transport exists, so the step
   that wired it needed *what* to run rather than also deciding *where to look*; the
   two are testable with a fake PATH and a fake config file, and neither needs a
@@ -429,11 +472,21 @@ real webview and the real machine, and they belong to the app's manual pass
 
 - With a server installed and with none: the status line says which case it is,
   the editor keeps completing from Kestrel's own source, and no text is lost.
+- The status line tells the truth in each of its four states — a live session, one
+  that was never started, one that died or failed to start (with its reason), and
+  no server found at all — and it says nothing before the first answer.
+- Kestrel's own source is there without any server: in a Python script `db.`
+  offers the methods the active connection really has (`query`, `execute`,
+  `close`; on Redis `query` and `close`) and `kestrel.` the helper's public names,
+  and in SQL the tables and columns of the bound connection.
 - Real diagnostics: the underline lands on the offending span, the message shows
   under the editor, and both clear when the document closes.
 - The merged popup: a label offered by both sources appears once, and the
   server's item is the one that wins.
+- The box keeps out of the way of the line being written with the ghost showing
+  after the caret, and the ghost does not move the box or the caret.
 - The child does not survive app close, a connection change or a language change
-  (`pgrep -f pylsp` after each).
+  (`pgrep -f pylsp` after each), nor the editor going away — closing the pane
+  leaves no child behind it.
 - An override in `lsp.json` is picked up without restarting the app, and an
   unknown `version` is refused with its message and the file left untouched.
