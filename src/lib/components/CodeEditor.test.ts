@@ -591,6 +591,104 @@ test("the diagnostics painted are the ones of the document on screen", async () 
   await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
 });
 
+test("another document arriving through the prop drops the diagnostics of the one before", async () => {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "pyright" };
+  const emit = installBridge((command: string, args: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return { status: running, own: [], server: [], incomplete: false };
+    }
+    return null;
+  });
+  const editor = render("select 1", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  await settle(editor, () => calls.some((call) => call.command === "lsp_open"));
+
+  emit("lsp://diagnostics", {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+    diagnostics: [complaint("nothing to select")],
+  });
+  editor.flush();
+  assert.deepEqual(diagnosticLines(editor), ["Line 1: nothing to select"]);
+
+  editor.props.lsp = { language: "sql", uri: "kestrel://sql/b.sql" };
+  editor.flush();
+  assert.deepEqual(
+    diagnosticLines(editor),
+    [],
+    "the new document does not inherit the previous diagnostics",
+  );
+
+  emit("lsp://diagnostics", {
+    language: "sql",
+    uri: "kestrel://sql/b.sql",
+    diagnostics: [complaint("column does not exist")],
+  });
+  editor.flush();
+  assert.deepEqual(diagnosticLines(editor), ["Line 1: column does not exist"]);
+
+  editor.unmount();
+  await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
+});
+
+test("a change of language ends the server of the language left behind", async () => {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "pyright" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return { status: running, own: [], server: [], incomplete: false };
+    }
+    return null;
+  });
+  const editor = render("select 1", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  await settle(editor, () => calls.some((call) => call.command === "lsp_open"));
+  assert.equal(
+    calls.some((call) => call.command === "lsp_stop"),
+    false,
+    "opening a document does not stop any session",
+  );
+
+  editor.props.lsp = { language: "python", uri: "kestrel://python/a.py" };
+  editor.flush();
+  await settle(editor, () =>
+    calls.some((call) => call.command === "lsp_stop" && call.args.language === "sql"),
+  );
+
+  const closed = calls.findIndex((call) => call.command === "lsp_close");
+  const stopped = calls.findIndex((call) => call.command === "lsp_stop");
+  assert.equal(
+    calls[closed]?.args.uri,
+    "kestrel://sql/a.sql",
+    "the old document is closed before its server is stopped",
+  );
+  assert.ok(closed < stopped, "the close comes before the stop");
+  assert.equal(
+    calls[stopped]?.args.language,
+    "sql",
+    "the language left behind is the one stopped",
+  );
+  assert.equal(
+    calls.filter((call) => call.command === "lsp_stop").length,
+    1,
+    "only the language left behind is stopped",
+  );
+
+  editor.unmount();
+  await settle(editor, () =>
+    calls.some((call) => call.command === "lsp_stop" && call.args.language === "python"),
+  );
+});
+
 test("the popup fuses the server's completions ahead of the language's own", async () => {
   const commands: string[] = [];
   const running = { state: "running", server: "pyright" };

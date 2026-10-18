@@ -43,11 +43,10 @@ test("a character outside the BMP counts two units, because that is what LSP cou
   assert.equal(fromLspPosition("a😀b", { line: 0, character: 4 }), 4);
 });
 
-test("a position inside a surrogate pair still answers with a whole offset", () => {
+test("a position inside a surrogate pair answers that raw UTF-16 index, inside the pair", () => {
   const position = fromLspPosition("😀x", { line: 0, character: 1 });
   assert.equal(position, 1);
-  assert.equal(Number.isInteger(position), true);
-  assert.equal(position >= 0 && position <= 3, true);
+  assert.equal(position < "😀x".indexOf("x"), true, "the offset lands inside the surrogate pair");
   assert.deepEqual(toLspPosition("😀x", position), { line: 0, character: 1 });
 });
 

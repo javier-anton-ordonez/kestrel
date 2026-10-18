@@ -332,20 +332,32 @@
   let opened: { language: string; uri: string } | null = null;
 
   /**
-   * Hand the previous document's slot back when the editor is pointed at another
-   * one. The server keeps every document it was told to open until it is told to
-   * close it, so the one that just left the screen would otherwise sit there for
-   * the life of the server. The close is cleanup, so a refusal is swallowed; and
-   * this body runs on a change of document, never on a teardown, which is what
-   * keeps the unmount path's close the only one for the document on screen.
+   * Hand the previous document's slot back — and end the session of a language
+   * the editor has left — when the editor is pointed at another document.
+   *
+   * The server keeps every document it was told to open until it is told to close
+   * it, so the one that just left the screen would otherwise sit there for the
+   * life of the server. Its diagnostics go with it: they belong to that document,
+   * and a complaint painted over the new one is a lie the reader cannot tell from
+   * a real one. A genuine change of language also ends the server of the language
+   * left behind, because that server is the one holding the document and a session
+   * kept for a panel that no longer shows it is a process nobody asked for. The
+   * close is cleanup, so a refusal is swallowed; and this body runs on a change of
+   * document, never on a teardown, which is what keeps the unmount path's close
+   * the only one for the document on screen.
    */
   $effect(() => {
     const target = lspDocument;
     const previous = opened;
     opened = target;
     if (previous === null) return;
-    if (target === null || target.uri !== previous.uri || target.language !== previous.language) {
-      void lspClose(previous.language, previous.uri).catch(() => undefined);
+    if (target !== null && target.uri === previous.uri && target.language === previous.language) {
+      return;
+    }
+    diagnostics = [];
+    void lspClose(previous.language, previous.uri).catch(() => undefined);
+    if (target !== null && target.language !== previous.language) {
+      void lspStop(previous.language).catch(() => undefined);
     }
   });
 
@@ -377,6 +389,7 @@
     disposed = true;
     for (const unlisten of unlisteners) unlisten();
     unlisteners = [];
+    diagnostics = [];
     const target = lspDocument;
     if (target === null) return;
     void releaseServer(target);

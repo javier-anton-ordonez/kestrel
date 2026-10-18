@@ -18,17 +18,25 @@ Modes:
   ``textDocument/completion`` with one item; and on ``exit`` writes its report and
   leaves. Exit code 0 when all three of its checks were ``ok``, 2 otherwise, and
   the report says which one was ``mal: <what arrived>``.
+- ``descendant``: the same as ``normal``, and before it serves it starts a
+  long-lived helper (``sleep``) that inherits its process group — what a real
+  server does when it forks (``pylsp`` and its plugins). The pid file then carries
+  two lines, its own pid first and the helper's after, because a server that forks
+  is the only way to tell whether ending the child ends the group.
 - ``mute``: reads and never answers, so what ends it is the client's startup
   timeout.
 - ``die``: writes one line on stderr and exits 3 at once.
 
-The pid file is written before anything else, so the test can always find the
-process and check that it is really gone. Nothing is written anywhere else: the
-process can be SIGKILLed at any point and leaves no litter behind.
+The pid file is written before any protocol work, so the test can always find the
+process and check that it is really gone — in ``descendant`` the helper comes
+first, because its pid is the second line the file has to carry. Nothing is written
+anywhere else: the process can be SIGKILLed at any point and leaves no litter
+behind.
 """
 
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -36,6 +44,7 @@ DIAGNOSTIC_MESSAGE = "fake-kes51-diagnostic"
 COMPLETION_LABEL = "fake_kestrel_item"
 DIAGNOSTIC_SOURCE = "fake-lsp"
 STDERR_LINE = "fake-kes51-stderr: dying on purpose"
+DESCENDANT_SECONDS = 300
 
 CHECKS = (
     (
@@ -182,8 +191,17 @@ def mute():
             time.sleep(0.05)
 
 
+def descendant(pidfile, reportfile):
+    helper = subprocess.Popen(["sleep", str(DESCENDANT_SECONDS)])
+    with open(pidfile, "w") as handle:
+        handle.write("{}\n{}\n".format(os.getpid(), helper.pid))
+    return serve(sys.stdout.buffer, reportfile)
+
+
 def main(argv):
     mode, pidfile, reportfile = argv[1], argv[2], argv[3]
+    if mode == "descendant":
+        return descendant(pidfile, reportfile)
     with open(pidfile, "w") as handle:
         handle.write(str(os.getpid()))
     if mode == "die":

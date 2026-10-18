@@ -213,11 +213,12 @@ mod tests {
         );
     }
 
+    /// `KESTREL_CONFIG_DIR` decides where the override lives, and the test moves
+    /// it for its duration: the guard restores the variable when the test ends.
     #[test]
     fn the_override_lives_in_the_kestrel_config_dir() {
         let dir = TempDir::new("lsp-conf-path");
         let _guard = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
-        // SAFETY: the guard restores the variable when the test ends.
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", dir.path());
         }

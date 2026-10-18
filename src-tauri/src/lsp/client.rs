@@ -449,12 +449,15 @@ impl LspClient {
             .write(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
     }
 
-    /// Ends the session: `shutdown`, `exit`, and the child gone.
+    /// Ends the session: `shutdown`, `exit`, and the whole process group gone.
     ///
     /// The reply to `shutdown` is not the point — a server that never answers it
-    /// still has to die — so it waits boundedly and then, if the child is still
-    /// there, kills the group. Calling it on a server that is already gone is a
-    /// no-op.
+    /// still has to die — so it waits boundedly for the child to leave after
+    /// `exit` and then kills the group **whatever the child did**: a descendant
+    /// the server started (`pylsp` forks helpers) is in the group this process
+    /// created and does not end with the direct child, so the kill cannot be made
+    /// to depend on `is_running()`. Calling it on a server that is already gone is
+    /// a no-op.
     pub fn shutdown(&self) -> Result<(), ClientError> {
         if !self.is_running() {
             return Ok(());
@@ -465,9 +468,7 @@ impl LspClient {
         while self.is_running() && Instant::now() < deadline {
             thread::sleep(POLL_STEP);
         }
-        if self.is_running() {
-            self.kill();
-        }
+        self.inner.kill_group();
         Ok(())
     }
 
@@ -601,6 +602,20 @@ impl Inner {
         if self.reaped.load(Ordering::SeqCst) {
             return;
         }
+        self.kill_group();
+    }
+
+    /// Kills the process group and marks the session over, reaped child included.
+    ///
+    /// The group is killed even when the supervisor already reaped the direct
+    /// child, because the group is not the child: a server that leaves normally
+    /// leaves the descendants it started (`pylsp` forks helpers) inside the group
+    /// this process created, and skipping the kill on a reaped child is how one
+    /// of them outlives the editor. Sound in the closing path of
+    /// [`LspClient::shutdown`], where it runs right after the child was given its
+    /// chance to leave on `exit`; the window in which the pid could have been
+    /// recycled by then is the one named in `docs/adr-014-lsp-client.md` §7.
+    fn kill_group(&self) {
         crate::child::kill_process_group(self.pid);
         self.mark_gone("the language server was killed".to_string());
     }

@@ -270,25 +270,35 @@ and `is_running()` is false for good; nothing after that can panic. `didOpen` an
 business, not the caller's.
 
 Ending it: `shutdown` sends `shutdown` (bounded, the reply is not the point) and
-`exit`, waits up to 2 s for the child to leave and kills the group if it does not.
-The kill itself is **one implementation for the whole app**,
-`child::kill_process_group` — moved out of `python.rs` so the Python runner and the
-editor cannot drift — and it is only used while the supervisor has not reaped the
-child, so a recycled pid is never hit by mistake. `Drop` on the shared handle kills
-the same way, which is what makes "no orphans" a property and not a promise
-(`pgrep -f fake-lsp` after every test).
+`exit`, waits up to 2 s for the child to leave, and then kills the **whole process
+group** — always, whether the direct child is still there or the supervisor has
+already reaped it, because a server that leaves normally leaves the helpers it
+forked inside the group — with the one residual risk this accepts: between the
+direct child's death and that kill the group id could in principle be recycled, and
+the kill would then land on a group that is no longer ours. The kill itself is
+**one implementation for the whole app**, `child::kill_process_group` — moved out of
+`python.rs` so the Python runner and the editor cannot drift. `Drop` on the shared
+handle keeps the older, narrower rule — kill only while the supervisor has not
+reaped the child, since a reaped pid is nobody's to hit — and that is the path that
+covers the app closing with a server still up; the two together are what make "no
+orphans" a property and not a promise (`pgrep -f fake-lsp` after every test).
 
 The client is testable without any server installed: `tests/fixtures/fake_lsp_server.py`
-is a dependency-free `python3` script with three modes — `normal` (answers the
+is a dependency-free `python3` script with four modes — `normal` (answers the
 handshake, asks the client its three requests and checks the answers, publishes a
-diagnostic on `didOpen`, completes, and writes a JSON report on `exit`), `mute`
-(reads and never answers, so only the startup timeout ends it) and `die` (one line
-on stderr and exit 3 at once). `tests/lsp_client.rs` drives the four: the whole
-loop with the report saying `ok` on all three checks, the mute server hitting the
-startup timeout within its bound, the immediate death reported with its stderr, and
-the state after `shutdown` refusing further work. Each one ends by requiring the
-fixture's pid to be **absent** from `/proc` — a `Z` counts as still there, because
-a zombie is exactly the child nobody reaped.
+diagnostic on `didOpen`, completes, and writes a JSON report on `exit`),
+`descendant` (the same, and before it serves it starts a long-lived helper that
+inherits its process group, which is what a server that forks leaves behind; its
+pid file carries both pids), `mute` (reads and never answers, so only the startup
+timeout ends it) and `die` (one line on stderr and exit 3 at once).
+`tests/lsp_client.rs` drives the five: the whole loop with the report saying `ok`
+on all three checks, the mute server hitting the startup timeout within its bound,
+the immediate death reported with its stderr, the state after `shutdown` refusing
+further work, and a clean `shutdown` that takes the descendant with it — the same
+criterion `tests/lsp_bridge.rs` applies to a change of connection. Each one ends by
+requiring the fixture's pid to be **absent** from `/proc` — a `Z` counts as still
+there, because a zombie is exactly the child nobody reaped — and the two that leave
+a descendant behind require its pid to be absent too.
 
 #### The editor's half (step 7)
 

@@ -4,7 +4,10 @@
 //! sin red, sin puertos y sin Tauri: el bucle completo (handshake, diagnóstico,
 //! completion, apagado y el informe del fixture con las tres peticiones que el
 //! servidor hace al cliente), el timeout de arranque contra un servidor mudo, el
-//! servidor que muere al instante, y el estado tras `shutdown`.
+//! servidor que muere al instante, el estado tras `shutdown`, y el apagado de un
+//! servidor que dejó un descendiente vivo — un `sleep` que hereda su grupo, lo que
+//! un servidor que bifurca deja detrás —, que solo desaparece si el apagado mata el
+//! grupo entero y no solo al hijo directo.
 //!
 //! El criterio de huérfanos es el de `docs/adr-014-lsp-client.md` §7: al final de
 //! cada caso el proceso del fixture tiene que haber desaparecido de `/proc`, y un
@@ -105,6 +108,29 @@ fn wait_for_pid(pidfile: &Path) -> u32 {
 fn process_state(pid: u32) -> Option<char> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     stat.rsplit_once(')')?.1.trim_start().chars().next()
+}
+
+/// Los dos pids que el fixture en modo `descendant` deja: el suyo y el de su
+/// descendiente, uno por línea.
+fn wait_for_pids(pidfile: &Path) -> (u32, u32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(text) = fs::read_to_string(pidfile) {
+            let pids: Vec<u32> = text
+                .lines()
+                .filter_map(|line| line.trim().parse().ok())
+                .collect();
+            if let [server, descendant] = pids[..] {
+                return (server, descendant);
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "el fixture no escribió sus dos pids en {}",
+            pidfile.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Muerto es solo que `/proc/<pid>/stat` no esté: un `Z` sigue contando como
@@ -298,4 +324,34 @@ fn after_shutdown_the_client_reports_it_is_gone() {
     );
 
     assert_process_is_gone(pid);
+}
+
+#[test]
+fn a_clean_shutdown_takes_the_server_and_its_descendant_with_it() {
+    let dir = TempDir::new();
+    let (launch, pidfile, reportfile) = launch("descendant", &dir);
+    let (client, _events) =
+        LspClient::start(&launch, options(Duration::from_secs(5))).expect("arranque del fixture");
+    let (pid, descendant) = wait_for_pids(&pidfile);
+
+    assert!(
+        !process_is_gone(descendant),
+        "el descendiente {descendant} del fixture tiene que estar vivo antes del apagado"
+    );
+
+    let uri = "file:///tmp/kes51-descendant.py";
+    client
+        .did_open(uri, "python", "x = 1\n")
+        .expect("didOpen antes del apagado");
+    client.shutdown().expect("shutdown");
+
+    assert_process_is_gone(pid);
+    assert_process_is_gone(descendant);
+
+    let report = read_report(&reportfile);
+    assert_eq!(
+        report["configuration"],
+        serde_json::json!("ok"),
+        "el hijo directo sale por su propio pie, con su informe: {report}"
+    );
 }

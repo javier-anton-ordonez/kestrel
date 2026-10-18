@@ -3,15 +3,18 @@
 //! Ejercitan `lsp::bridge` entero sin app de Tauri: el ciclo completo a través
 //! del override (`open` → `Running`, completion con las dos fuentes, el
 //! diagnóstico llegando al sink inyectado, `close`, `stop` y el proceso del
-//! servidor ausente de `/proc`), y el refresco del esquema al atar una conexión
-//! SQLite real, que es lo que hace útil la completion de SQL.
+//! servidor ausente de `/proc`), el refresco del esquema al atar una conexión
+//! SQLite real, que es lo que hace útil la completion de SQL, y el cambio de
+//! conexión, que tiene que llevarse también al descendiente que el servidor dejó
+//! vivo dentro de su grupo.
 //!
 //! El servidor es el fixture de `tests/fixtures/fake_lsp_server.py`, el mismo que
 //! usa `tests/lsp_client.rs`, y el criterio de huérfanos es el de
 //! `docs/adr-014-lsp-client.md` §7: un `Z` sigue contando como vivo.
 //!
-//! `KESTREL_CONFIG_DIR` es global al proceso, así que el test del override lo
-//! fija y lo restaura dentro de sí mismo; el del esquema no lo necesita.
+//! `KESTREL_CONFIG_DIR` es global al proceso, así que los dos tests del override
+//! lo fijan y lo restauran dentro de sí mismos y se serializan con un cerrojo; el
+//! del esquema no lo necesita.
 
 use std::{
     fs,
@@ -67,6 +70,16 @@ struct ConfigDirGuard {
     saved: Option<std::ffi::OsString>,
 }
 
+/// Serializa los dos tests que escriben un override: `KESTREL_CONFIG_DIR` es
+/// global al proceso, así que sin el cerrojo uno de ellos lee el fichero del otro
+/// —o ninguno, cuando la guarda ajena restaura la variable— mientras el suyo
+/// sigue vivo.
+static ENV: Mutex<()> = Mutex::new(());
+
+fn serial_env() -> std::sync::MutexGuard<'static, ()> {
+    ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl ConfigDirGuard {
     fn set(path: &Path) -> Self {
         let saved = std::env::var_os("KESTREL_CONFIG_DIR");
@@ -117,6 +130,49 @@ fn wait_for_pid(pidfile: &Path) -> u32 {
 fn process_state(pid: u32) -> Option<char> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     stat.rsplit_once(')')?.1.trim_start().chars().next()
+}
+
+/// Los dos pids que el fixture en modo `descendant` deja: el suyo y el de su
+/// descendiente, uno por línea.
+fn wait_for_pids(pidfile: &Path) -> (u32, u32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(text) = fs::read_to_string(pidfile) {
+            let pids: Vec<u32> = text
+                .lines()
+                .filter_map(|line| line.trim().parse().ok())
+                .collect();
+            if let [server, descendant] = pids[..] {
+                return (server, descendant);
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "el fixture no escribió sus dos pids en {}",
+            pidfile.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Una conexión SQLite: lo único que `bind` necesita para tener una conexión
+/// activa, y lo que hace que la siguiente sea un cambio de conexión.
+fn sqlite_binding(id: &str, path: &Path) -> ConnectionBinding {
+    ConnectionBinding {
+        connection: ConnectionEntry {
+            id: id.to_string(),
+            name: "lsp bridge test".to_string(),
+            engine: EngineKind::Sqlite,
+            host: String::new(),
+            port: None,
+            username: None,
+            password: None,
+            database: None,
+            path: Some(path.display().to_string()),
+        },
+        catalog: None,
+        schema: None,
+    }
 }
 
 /// Muerto es solo que `/proc/<pid>/stat` no esté: un `Z` sigue contando como
@@ -176,6 +232,7 @@ fn the_bridge_runs_a_server_through_the_override_and_leaves_no_child() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
+    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let events: Arc<Mutex<Vec<BridgeEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -250,21 +307,7 @@ fn binding_a_sqlite_file_fills_the_cache_and_sql_completion_offers_the_table() {
     drop(seed);
 
     let bridge = LspBridge::silent();
-    bridge.bind(Some(ConnectionBinding {
-        connection: ConnectionEntry {
-            id: "lsp-bridge-test".to_string(),
-            name: "lsp bridge test".to_string(),
-            engine: EngineKind::Sqlite,
-            host: String::new(),
-            port: None,
-            username: None,
-            password: None,
-            database: None,
-            path: Some(path.display().to_string()),
-        },
-        catalog: None,
-        schema: None,
-    }));
+    bridge.bind(Some(sqlite_binding("lsp-bridge-test", &path)));
 
     wait_until("el esquema de la conexión activa", || {
         bridge.schema_snapshot().cache.is_some()
@@ -294,4 +337,57 @@ fn binding_a_sqlite_file_fills_the_cache_and_sql_completion_offers_the_table() {
         reply.own.iter().map(|item| &item.label).collect::<Vec<_>>()
     );
     assert!(!reply.incomplete);
+}
+
+#[test]
+fn a_connection_change_takes_the_server_and_its_descendant_with_it() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let pidfile = dir.path().join("descendant.pid");
+    let reportfile = dir.path().join("descendant.report.json");
+    let program = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "descendant",
+                    pidfile.display().to_string(),
+                    reportfile.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let bridge = LspBridge::silent();
+    let db = dir.path().join("kestrel-lsp-bridge-descendant.db");
+    bridge.bind(Some(sqlite_binding("lsp-bridge-c1", &db)));
+
+    let uri = "file:///tmp/kes51-bridge-descendant.py";
+    let status = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(status.state, LspStatusState::Running, "{status:?}");
+
+    let (pid, descendant) = wait_for_pids(&pidfile);
+    assert!(
+        process_state(descendant).is_some(),
+        "el descendiente {descendant} del fixture tiene que estar vivo antes del cambio"
+    );
+
+    bridge.bind(Some(sqlite_binding(
+        "lsp-bridge-other",
+        &dir.path().join("other.db"),
+    )));
+
+    assert_eq!(
+        bridge.status(Language::Python).state,
+        LspStatusState::Stopped
+    );
+    assert_process_is_gone(pid);
+    assert_process_is_gone(descendant);
 }

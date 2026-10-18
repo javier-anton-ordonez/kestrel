@@ -17,9 +17,11 @@
  * or a character past the end of its line, land on the closest offset the
  * document offers — its end, that line's end — never outside it.
  *
- * Because the arithmetic only ever counts `\n`, a position landing inside a
- * surrogate pair — which no server should ask for — answers the whole offset
- * there instead of splitting the pair or rounding it away.
+ * The arithmetic only counts `\n` and adds the character to the line's start, so
+ * a position whose character falls **inside** a surrogate pair answers that raw
+ * UTF-16 index — an offset in the middle of the pair — instead of rounding it out
+ * of the pair. No server should ask for one, and the round trip still holds for
+ * every offset a caret can reach.
  */
 
 /** A 0-based line and character, both in UTF-16 code units, as LSP writes them. */
