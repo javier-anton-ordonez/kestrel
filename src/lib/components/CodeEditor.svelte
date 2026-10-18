@@ -241,17 +241,24 @@
    * One listener serves every editor, so each payload is filtered down to the
    * language — and, for diagnostics, the document — this editor owns; without
    * that filter an SQL panel would paint a Python server's complaint.
+   *
+   * The document is the one the editor holds when the event arrives, not the one
+   * it was wired with: a workspace swaps the query or the script inside a single
+   * instance, and a listener that kept the document it was opened with would drop
+   * every message about the document now on screen.
    */
-  async function wireEvents(target: { language: string; uri: string }) {
+  async function wireEvents() {
     const [onStatus, onDiagnostics] = await Promise.all([
       listen<{ language: string; status: LspStatus }>("lsp://status", (event) => {
-        if (event.payload.language !== target.language) return;
+        const target = lspDocument;
+        if (target === null || event.payload.language !== target.language) return;
         lspStatusState = event.payload.status;
       }),
       listen<{ language: string; uri: string; diagnostics: unknown[] }>(
         "lsp://diagnostics",
         (event) => {
-          if (event.payload.language !== target.language) return;
+          const target = lspDocument;
+          if (target === null || event.payload.language !== target.language) return;
           if (event.payload.uri !== target.uri) return;
           diagnostics = event.payload.diagnostics;
         },
@@ -319,6 +326,29 @@
     await lspStop(target.language).catch(() => undefined);
   }
 
+  /** The document the server holds from this editor, as opposed to the one the
+   *  prop names now: the pair is what says which document a change has to hand
+   *  back. */
+  let opened: { language: string; uri: string } | null = null;
+
+  /**
+   * Hand the previous document's slot back when the editor is pointed at another
+   * one. The server keeps every document it was told to open until it is told to
+   * close it, so the one that just left the screen would otherwise sit there for
+   * the life of the server. The close is cleanup, so a refusal is swallowed; and
+   * this body runs on a change of document, never on a teardown, which is what
+   * keeps the unmount path's close the only one for the document on screen.
+   */
+  $effect(() => {
+    const target = lspDocument;
+    const previous = opened;
+    opened = target;
+    if (previous === null) return;
+    if (target === null || target.uri !== previous.uri || target.language !== previous.language) {
+      void lspClose(previous.language, previous.uri).catch(() => undefined);
+    }
+  });
+
   $effect(() => {
     const target = lspDocument;
     if (target === null) return;
@@ -339,9 +369,8 @@
   });
 
   onMount(() => {
-    const target = lspDocument;
-    if (target === null) return;
-    void wireEvents(target).catch(() => undefined);
+    if (lspDocument === null) return;
+    void wireEvents().catch(() => undefined);
   });
 
   onDestroy(() => {

@@ -158,21 +158,71 @@ function offerLabels(editor: Editor): string[] {
     .map((element) => element.textContent ?? "");
 }
 
+/** The shape the event module reads a listener's callback out of. */
+type EventCallback = (event: { event: string; id: number; payload: unknown }) => void;
+
 interface TauriInternals {
   __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => void };
+  __TAURI_INTERNALS__: { transformCallback: (callback: EventCallback) => number };
 }
+
+/** Hands one payload to every listener the component has registered. */
+type Emitter = (event: string, payload: unknown) => void;
 
 /**
  * Point the component at a fake bridge: `setInvoke` answers the commands, and
  * the event plugin's own global is what the unlisten path reads, so without it
  * tearing down an editor that listens would throw.
+ *
+ * `setInvoke` stubs `transformCallback` with a constant id, which is enough to
+ * register and unregister a listener but drops the callback itself. This bridge
+ * keeps it, along with the event it was registered for, and returns the function
+ * that hands a payload to that event's listeners — what the Rust side does when
+ * it publishes one.
  */
 function installBridge(
   handler: (command: string, args: Record<string, unknown>) => unknown,
-): void {
-  setInvoke(handler);
+): Emitter {
+  const callbacks = new Map<number, EventCallback>();
+  const registered = new Map<number, string>();
+  let nextId = 1;
+  setInvoke((command, args) => {
+    const answer = handler(command, args);
+    const id = args.handler;
+    if (command === "plugin:event|listen" && typeof id === "number") {
+      registered.set(id, String(args.event));
+    }
+    return answer;
+  });
   const internals = window as unknown as TauriInternals;
   internals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  internals.__TAURI_INTERNALS__.transformCallback = (callback) => {
+    const id = nextId;
+    nextId += 1;
+    callbacks.set(id, callback);
+    return id;
+  };
+  return (event, payload) => {
+    for (const [id, callback] of callbacks) {
+      if (registered.get(id) !== event) continue;
+      callback({ event, id, payload });
+    }
+  };
+}
+
+/** One diagnostic shaped the way the language server publishes it. */
+function complaint(message: string): unknown {
+  return { message, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } };
+}
+
+function diagnosticLines(editor: Editor): string[] {
+  return editor
+    .queryAll(".code-editor__diagnostic")
+    .map((element) => element.textContent ?? "");
+}
+
+function listenCalls(calls: { command: string; args: Record<string, unknown> }[]): number {
+  return calls.filter((call) => call.command === "plugin:event|listen").length;
 }
 
 test("the editor opens inserting and Escape leaves the mode written in the badge", () => {
@@ -451,6 +501,94 @@ test("with a language-server prop the editor opens the document, paints its stat
   assert.ok(closed !== -1, "the document is closed on unmount");
   assert.ok(stopped !== -1, "the server is ended on unmount");
   assert.ok(closed < stopped, "the document closes before the server ends");
+});
+
+test("another document arriving through the prop closes the one the server was holding", async () => {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "pyright" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return { status: running, own: [], server: [], incomplete: false };
+    }
+    return null;
+  });
+  const editor = render("select 1", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  await settle(editor, () => calls.some((call) => call.command === "lsp_open"));
+
+  editor.props.lsp = { language: "sql", uri: "kestrel://sql/b.sql" };
+  editor.flush();
+  await settle(
+    editor,
+    () =>
+      calls.some(
+        (call) => call.command === "lsp_close" && call.args.uri === "kestrel://sql/a.sql",
+      ) &&
+      calls.some(
+        (call) => call.command === "lsp_open" && call.args.uri === "kestrel://sql/b.sql",
+      ),
+  );
+
+  const closed = calls.filter((call) => call.command === "lsp_close").map((call) => call.args.uri);
+  assert.deepEqual(closed, ["kestrel://sql/a.sql"]);
+
+  editor.unmount();
+  await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
+  const afterUnmount = calls
+    .filter((call) => call.command === "lsp_close")
+    .map((call) => call.args.uri);
+  assert.deepEqual(afterUnmount, ["kestrel://sql/a.sql", "kestrel://sql/b.sql"]);
+});
+
+test("the diagnostics painted are the ones of the document on screen", async () => {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "pyright" };
+  const emit = installBridge((command: string, args: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return { status: running, own: [], server: [], incomplete: false };
+    }
+    return null;
+  });
+  const editor = render("select 1", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  await settle(editor, () => listenCalls(calls) === 2);
+
+  emit("lsp://diagnostics", {
+    language: "sql",
+    uri: "kestrel://sql/b.sql",
+    diagnostics: [complaint("of another document")],
+  });
+  editor.flush();
+  assert.deepEqual(diagnosticLines(editor), []);
+
+  editor.props.lsp = { language: "sql", uri: "kestrel://sql/b.sql" };
+  editor.flush();
+  emit("lsp://diagnostics", {
+    language: "sql",
+    uri: "kestrel://sql/b.sql",
+    diagnostics: [complaint("nothing to select")],
+  });
+  editor.flush();
+  assert.deepEqual(diagnosticLines(editor), ["Line 1: nothing to select"]);
+
+  emit("lsp://diagnostics", {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+    diagnostics: [complaint("of the document before")],
+  });
+  editor.flush();
+  assert.deepEqual(diagnosticLines(editor), ["Line 1: nothing to select"]);
+
+  editor.unmount();
+  await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
 });
 
 test("the popup fuses the server's completions ahead of the language's own", async () => {
