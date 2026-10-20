@@ -21,6 +21,9 @@ const SQLITE_CONN_ID: &str = "c1";
 /// Mutex global para tests que tocan el entorno del proceso (PATH).
 /// Los tests que usan `run_script` (auto-detección de python3 vía PATH) deben
 /// tomarlo para no pisarse entre sí; los de `run_script_with` no lo necesitan.
+/// El `PATH` en sí lo serializa `kestrel_lib::python::PathGuard`, cuyo cerrojo
+/// también toma `find_python3`; este mutex cierra el caso de dos mutadores de
+/// este fichero.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 type Event = (Stream, String);
@@ -230,15 +233,9 @@ print(json.dumps(db.query("SELECT v FROM t")), flush=True)
 #[test]
 fn missing_python3_is_handled_gracefully() {
     let _guard = ENV_LOCK.lock().unwrap();
-    let prev_path = std::env::var_os("PATH");
-    // Safety: tests con el mutex ENV_LOCK; el PATH se restaura antes de salir.
-    unsafe { std::env::set_var("PATH", "/tmp/kes12-sin-python") };
+    let _path = kestrel_lib::python::PathGuard::set(std::ffi::OsStr::new("/tmp/kes12-sin-python"));
     let (events, emit) = collector();
-    // `run_script` resuelve python3 desde el PATH → debe fallar con mensaje claro.
     let err = run_script("print('x')", None, emit).unwrap_err();
-    // Safety: restaura el PATH del proceso; ver arriba.
-    unsafe { std::env::set_var("PATH", prev_path.unwrap_or_default()) };
-    drop(_guard);
 
     assert!(
         err.contains("no se encontró 'python3'"),

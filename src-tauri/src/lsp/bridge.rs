@@ -882,10 +882,12 @@ mod tests {
     use crate::test_env::{EnvGuard, TempDir};
 
     /// Serializes the env-mutating tests of this module. `KESTREL_CONFIG_DIR`
-    /// and `PATH` are global to the process and the test run is parallel, so two
-    /// of them setting their own values would make each read the other's
-    /// (`crate::test_env` records this hazard); every test that mutates the
-    /// environment holds this for its whole body.
+    /// is global to the process and the test run is parallel, so two of them
+    /// setting their own values would make each read the other's
+    /// (`crate::test_env` records this hazard); every test that mutates it holds
+    /// this for its whole body. `PATH` is no longer covered here: it moved to
+    /// [`crate::python::PathGuard`], whose lock the module that *reads* `PATH`
+    /// also takes, which is what the private mutex here could not do.
     static ENV: Mutex<()> = Mutex::new(());
 
     fn serial_env() -> std::sync::MutexGuard<'static, ()> {
@@ -942,10 +944,10 @@ mod tests {
             r#"{"version":1,"servers":{"python":{"program":"/opt/kestrel/pylsp","args":["--stdio"]}}}"#,
         );
         let _serial = serial_env();
-        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::set(path.path().as_os_str());
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
-            std::env::set_var("PATH", path.path());
         }
 
         let plan = plan(Language::Python);
@@ -964,10 +966,10 @@ mod tests {
         let path = TempDir::new("lsp-bridge-discovery-path");
         write_executable(&path.path().join("pylsp"));
         let _serial = serial_env();
-        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::set(path.path().as_os_str());
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
-            std::env::set_var("PATH", path.path());
         }
 
         let plan = plan(Language::Python);
@@ -988,10 +990,10 @@ mod tests {
             r#"{"version":9,"servers":{"python":{"program":"/opt/kestrel/pylsp","args":[]}}}"#,
         );
         let _serial = serial_env();
-        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::set(path.path().as_os_str());
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
-            std::env::set_var("PATH", path.path());
         }
 
         let plan = plan(Language::Python);
@@ -1007,10 +1009,10 @@ mod tests {
     fn without_a_server_the_status_says_so_and_nothing_starts() {
         let config = TempDir::new("lsp-bridge-nothing");
         let _serial = serial_env();
-        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::unset();
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
-            std::env::set_var("PATH", "");
         }
         let bridge = LspBridge::silent();
 
@@ -1068,10 +1070,10 @@ mod tests {
             r#"{"version":1,"servers":{"python":{"program":"/no/such/kestrel-lsp","args":[]}}}"#,
         );
         let _serial = serial_env();
-        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::unset();
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
-            std::env::set_var("PATH", "");
         }
         let bridge = LspBridge::silent();
         let uri = "file:///tmp/kes51-failed.py";
@@ -1118,10 +1120,10 @@ mod tests {
             r#"{"version":1,"servers":{"python":{"program":"/no/such/kestrel-lsp","args":[]}}}"#,
         );
         let _serial = serial_env();
-        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::unset();
         unsafe {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
-            std::env::set_var("PATH", "");
         }
         let bridge = LspBridge::silent();
         let uri = "file:///tmp/kes51-rebind.py";

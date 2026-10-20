@@ -835,21 +835,22 @@ fn lsp_status_answers_over_a_real_state_and_starts_nothing() {
     fs::copy(&program, &fake).expect("un pylsp de mentira en el PATH");
     let _serial = serial_env();
     let _env = ConfigDirGuard::set(empty.path());
-    let saved_path = std::env::var_os("PATH");
-    unsafe { std::env::set_var("PATH", path.path()) };
 
     let app = tauri::test::mock_builder()
         .manage(LspBridge::silent())
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("la app de prueba");
-    let status =
-        kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
-            .expect("lsp_status contesta el idioma que conoce");
-    assert_eq!(status.state, LspStatusState::Stopped, "{status:?}");
-    assert_eq!(
-        status.server.as_deref(),
-        Some(fake.display().to_string().as_str())
-    );
+    {
+        let _path = kestrel_lib::python::PathGuard::set(path.path().as_os_str());
+        let status =
+            kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
+                .expect("lsp_status contesta el idioma que conoce");
+        assert_eq!(status.state, LspStatusState::Stopped, "{status:?}");
+        assert_eq!(
+            status.server.as_deref(),
+            Some(fake.display().to_string().as_str())
+        );
+    }
 
     let again = kestrel_lib::lsp::bridge::lsp_status("SQL".to_string(), app.state::<LspBridge>())
         .expect("el idioma se reconoce sin distinguir mayúsculas");
@@ -864,10 +865,6 @@ fn lsp_status_answers_over_a_real_state_and_starts_nothing() {
             .expect_err("un idioma que Kestrel no conoce se rechaza");
     assert!(unknown.contains("ruby"), "{unknown}");
 
-    match saved_path {
-        Some(value) => unsafe { std::env::set_var("PATH", value) },
-        None => unsafe { std::env::remove_var("PATH") },
-    }
     let none = kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
         .expect("lsp_status contesta aunque no haya servidor");
     assert_eq!(none.state, LspStatusState::NoServer, "{none:?}");

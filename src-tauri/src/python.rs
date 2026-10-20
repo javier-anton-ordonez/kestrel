@@ -141,8 +141,93 @@ pub(crate) fn config_path() -> PathBuf {
     crate::config::kestrel_config_dir().join("connections.json")
 }
 
+/// Cerrojo único del `PATH` del proceso bajo `cargo test`.
+///
+/// `PATH` es global al proceso y el runner de cargo es paralelo, así que fijarlo
+/// en un test y leerlo en otro sin el mismo cerrojo hacía fallar la suite: los
+/// tests de [`crate::lsp::bridge`] fijaban un `PATH` falso bajo su propio mutex y
+/// `python::tests::python3()` leía el `PATH` real sin pasar por ninguna guardia
+/// (KES-51, defecto de baseline intermitente). La regla es que **leer y fijar
+/// comparten este mutex**: un test que fija `PATH` impide que otro lo lea a
+/// medias. No hay cerrojo en el binario de producción — [`find_python3`] solo lo
+/// toma en las builds de test.
+pub static PATH_LOCK: Mutex<()> = Mutex::new(());
+
+/// Toma [`PATH_LOCK`], sobrevive a un cerrojo envenenado.
+///
+/// Un test que paniquea mientras sostiene el cerrojo lo envenena; recuperar el
+/// guard interior es aquí lo correcto, porque el dato protegido es el `PATH`
+/// —que [`PathGuard`] ya restauró al salir— y no una invariante que el panic
+/// pueda haber roto.
+pub fn lock_path() -> std::sync::MutexGuard<'static, ()> {
+    PATH_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Fija el `PATH` del proceso y lo restaura al salir del ámbito.
+///
+/// Existe porque una mutación manual —`set_var` seguido de un `set_var` de
+/// restauración al final del cuerpo del test— deja el `PATH` apuntando a un
+/// directorio temporal para **todo el resto del proceso** en cuanto algo
+/// paniquea entre las dos líneas, y a partir de ahí cualquier test que resuelva
+/// `python3` falla en cascada. El `Drop` restaura el valor capturado también en
+/// el camino del panic, que es el que una restauración manual no cubre. El
+/// guard sostiene además [`PATH_LOCK`] mientras vive, de modo que fijar y leer
+/// quedan serializados; mantenerlo como valor del test (`let _guard = ...`) es
+/// lo que extiende esa exclusión a todo el cuerpo.
+pub struct PathGuard {
+    _serial: std::sync::MutexGuard<'static, ()>,
+    saved: Option<std::ffi::OsString>,
+}
+
+impl PathGuard {
+    /// Fija `PATH` a `value` bajo [`PATH_LOCK`], capturando el valor anterior.
+    pub fn set(value: &std::ffi::OsStr) -> Self {
+        let serial = lock_path();
+        let saved = std::env::var_os("PATH");
+        // SAFETY: el guard sostiene PATH_LOCK desde aquí hasta su Drop, y todo
+        // lector del PATH en tests pasa por ese mismo cerrojo.
+        unsafe { std::env::set_var("PATH", value) };
+        Self {
+            _serial: serial,
+            saved,
+        }
+    }
+
+    /// Quita `PATH` del entorno bajo [`PATH_LOCK`] (caso "python3 ausente").
+    pub fn unset() -> Self {
+        let serial = lock_path();
+        let saved = std::env::var_os("PATH");
+        // SAFETY: ver `set`.
+        unsafe { std::env::remove_var("PATH") };
+        Self {
+            _serial: serial,
+            saved,
+        }
+    }
+}
+
+impl Drop for PathGuard {
+    fn drop(&mut self) {
+        // SAFETY: ver `set`; el cerrojo que serializa la escritura sigue vivo
+        // hasta después de este bloque, porque el campo se suelta al final.
+        match self.saved.take() {
+            Some(value) => unsafe { std::env::set_var("PATH", value) },
+            None => unsafe { std::env::remove_var("PATH") },
+        }
+    }
+}
+
 /// Busca el ejecutable `python3` en el PATH actual.
+///
+/// En builds de test toma [`PATH_LOCK`] para no leer el `PATH` a medias mientras
+/// otro test lo fija; en el binario de producción no adquiere ningún cerrojo (el
+/// `#[cfg(test)]` no compila), así que la app lee el `PATH` real sin coste ni
+/// dependencia de tests.
 pub fn find_python3() -> Option<PathBuf> {
+    #[cfg(test)]
+    let _serial = lock_path();
     find_python3_from(std::env::var_os("PATH")?.as_ref())
 }
 
@@ -474,10 +559,47 @@ mod tests {
 
     #[test]
     fn find_python3_respects_path_override() {
-        // PATH vacío / inexistente → None (caso "python3 ausente").
         assert!(find_python3_from(std::ffi::OsStr::new("/no-existe")).is_none());
-        // El PATH actual incluye python3 (el entorno de test lo tiene).
         assert!(find_python3().is_some());
+    }
+
+    /// El defecto de KES-51: un test fijaba `PATH` y el lector de `find_python3`
+    /// no esperaba, así que la suite paralela era roja intermitente. No hay
+    /// forma determinista de forzar el interleaving desde un test (el scheduler
+    /// decide), así que se cubren las dos propiedades que lo hacían posible:
+    /// el guard restaura también si el cuerpo paniquea, y leer y fijar `PATH`
+    /// comparten el mismo cerrojo, de modo que no pueden intercalarse.
+    #[test]
+    fn path_guard_restores_on_panic_and_shares_the_reader_lock() {
+        let original = std::env::var_os("PATH");
+        let temp = crate::test_env::TempDir::new("path-guard-panic");
+        let result = std::panic::catch_unwind(|| {
+            let _path = PathGuard::set(temp.path().as_os_str());
+            panic!("el cuerpo paniquea con el PATH ya fijado");
+        });
+        assert!(result.is_err(), "el cuerpo del test tenía que paniquear");
+        assert_eq!(
+            std::env::var_os("PATH"),
+            original,
+            "el PATH se restaura aunque el cuerpo paniquee"
+        );
+
+        let held = lock_path();
+        let (tx, rx) = std::sync::mpsc::channel::<Option<PathBuf>>();
+        let waiter = std::thread::spawn(move || {
+            let _ = tx.send(find_python3());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "find_python3 no puede resolver mientras otro sostiene el cerrojo del PATH"
+        );
+        drop(held);
+        let found = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("una vez suelto el cerrojo, find_python3 resuelve");
+        waiter.join().expect("el lector no paniquea");
+        assert!(found.is_some(), "y resuelve el python3 real del entorno");
     }
 
     /// `config_path()` delega en la resolución de KES-3 (`kestrel_config_dir`)
