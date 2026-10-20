@@ -304,12 +304,37 @@ risk this accepts sits in that second case — the group id has outlived its lea
 so between the direct child's death and the kill it could in principle be
 recycled, and the kill would then land on a group that is no longer ours. The kill
 itself is **one implementation for the whole app**, `child::kill_process_group` —
-moved out of `python.rs` so the Python runner and the editor cannot drift. `Drop`
-on the shared handle keeps the older, narrower rule — kill only while the
-supervisor has not reaped the child, since a reaped pid is nobody's to hit — and
-that is the path that covers the app closing with a server still up; the two
-together are what make "no orphans" a property and not a promise
-(`pgrep -f fake-lsp` after every test).
+moved out of `python.rs` so the Python runner and the editor cannot drift.
+
+**Closing the app is a `RunEvent` hook, not `Drop`.** `lib.rs` builds the app and
+runs it with `App::run_return`, and its callback ends every live session on
+`RunEvent::ExitRequested` — the event Tauri emits when the last window is closed
+and the one that still has the app handle — through `LspBridge::stop_all`, which
+is the `shutdown` above per language: the group dies whether the server answers or
+has already died. That hook is the path that covers the app closing with a server
+still up, and it is the only one that can: it is the first thing to run, while the
+supervisor has not reaped the children yet.
+
+`Drop for Inner` is **defence in depth, and in practice it never gets the chance
+to be the app's**. Each handle is shared with the reader, stderr and supervisor
+threads, so the last `Arc` falls only after the child has been reaped — the
+supervisor is the one that drops its `Arc` at the end of its own body — and by
+then `Drop`'s `kill` finds `reaped` set and returns without touching the group. It
+can therefore only fire on the paths where it is already redundant: the `start`
+that failed, where the same `kill` was called explicitly, and `shutdown`, where the
+group is killed unconditionally. It is kept because it costs one `if` and makes a
+future caller that drops a handle without `shutdown` kill the group instead of
+leaking it, but it is not a guarantee: **if the hook ever goes away, a live child
+would outlive the app**, and no test can cover the hook itself (it is a real event
+loop; the manual pass of KES-48 checks it with `pgrep -f pylsp` after closing the
+app). What *is* covered is `stop_all` itself, in `tests/lsp_bridge.rs`, with two
+languages at once — a live server with a forked helper and a server that died on
+its own leaving one — and it requires all four pids absent from `/proc`.
+
+So "no orphans" rests on two calls that do the same unbounded group kill:
+`shutdown`, reached from a language stop, a connection change, `stop_all` and the
+closing hook, and the killing half of `Drop` on the paths that still reach an
+unreaped child (`pgrep -f fake-lsp` after every test).
 
 The client is testable without any server installed: `tests/fixtures/fake_lsp_server.py`
 is a dependency-free `python3` script with five modes — `normal` (answers the
@@ -528,6 +553,8 @@ real webview and the real machine, and they belong to the app's manual pass
   after the caret, and the ghost does not move the box or the caret.
 - The child does not survive app close, a connection change or a language change
   (`pgrep -f pylsp` after each), nor the editor going away — closing the pane
-  leaves no child behind it.
+  leaves no child behind it. The app-close case is the one only this pass can
+  check: it is a real event loop, so no test in the repo drives it, and what it
+  exercises is the `RunEvent::ExitRequested` hook of §7.
 - An override in `lsp.json` is picked up without restarting the app, and an
   unknown `version` is refused with its message and the file left untouched.

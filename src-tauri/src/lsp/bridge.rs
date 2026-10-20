@@ -623,12 +623,20 @@ impl LspBridge {
             .remove(uri);
     }
 
-    /// Stop every session of the bridge, each one reported as `Stopped`. Used when
-    /// the connection changes: the servers were told a schema that is no longer
-    /// the one under the user's cursor, and a child never outlives the connection
-    /// it served (§7). A remembered failure goes with them: the new connection is
-    /// a new reason to try the server again.
-    fn stop_all(&self) {
+    /// Stop every session of the bridge, exactly once per language, each one
+    /// reported as `Stopped`.
+    ///
+    /// This is the call the app's closing hook makes (`lib.rs`), and it is also
+    /// what a connection change runs: a child never outlives the connection it
+    /// served, nor the app (§7). It asks nothing of the sessions — not whether
+    /// they look alive, not what their status says — because each one goes
+    /// through [`Self::stop`], whose `shutdown` kills the process group whether
+    /// the server still answers or already died; a session that only *looks*
+    /// gone and left descendants in its group is picked up by the same call
+    /// (`client::LspClient::shutdown`). A remembered failure goes with the
+    /// sessions: the connection that follows, or the app that follows, is a new
+    /// reason to try the server again.
+    pub fn stop_all(&self) {
         let languages: Vec<Language> = self
             .slots
             .lock()

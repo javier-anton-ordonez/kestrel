@@ -15,8 +15,8 @@
 //! usa `tests/lsp_client.rs`, y el criterio de huérfanos es el de
 //! `docs/adr-014-lsp-client.md` §7: un `Z` sigue contando como vivo.
 //!
-//! `KESTREL_CONFIG_DIR` es global al proceso, así que los dos tests del override
-//! lo fijan y lo restauran dentro de sí mismos y se serializan con un cerrojo; el
+//! `KESTREL_CONFIG_DIR` es global al proceso, así que los tests del override lo
+//! fijan y lo restauran dentro de sí mismos y se serializan con un cerrojo; el
 //! del esquema no lo necesita.
 
 use std::{
@@ -413,6 +413,76 @@ fn a_connection_change_takes_the_server_and_its_descendant_with_it() {
     );
     assert_process_is_gone(pid);
     assert_process_is_gone(descendant);
+}
+
+#[test]
+fn stopping_every_session_takes_each_server_and_its_descendant_with_it() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let python_pidfile = dir.path().join("descendant.pid");
+    let python_report = dir.path().join("descendant.report.json");
+    let sql_pidfile = dir.path().join("orphan.pid");
+    let sql_report = dir.path().join("orphan.report.json");
+    let program = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "descendant",
+                    python_pidfile.display().to_string(),
+                    python_report.display().to_string(),
+                ],
+            },
+            "sql": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "orphan",
+                    sql_pidfile.display().to_string(),
+                    sql_report.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let bridge = LspBridge::silent();
+    let python = bridge.open(
+        Language::Python,
+        "file:///tmp/kes51-stop-all.py",
+        "import os\n",
+    );
+    assert_eq!(python.state, LspStatusState::Running, "{python:?}");
+    let (python_pid, python_descendant) = wait_for_pids(&python_pidfile);
+    let sql = bridge.open(
+        Language::Sql,
+        "file:///tmp/kes51-stop-all.sql",
+        "SELECT 1\n",
+    );
+    assert_eq!(sql.state, LspStatusState::Running, "{sql:?}");
+    let (sql_pid, sql_descendant) = wait_for_pids(&sql_pidfile);
+    wait_until("el servidor SQL caído por su cuenta", || {
+        bridge.status(Language::Sql).state == LspStatusState::Gone
+    });
+
+    bridge.stop_all();
+
+    for language in [Language::Python, Language::Sql] {
+        assert_eq!(
+            bridge.status(language).state,
+            LspStatusState::Stopped,
+            "{language:?} queda parado tras stop_all"
+        );
+    }
+    for pid in [python_pid, python_descendant, sql_pid, sql_descendant] {
+        assert_process_is_gone(pid);
+    }
 }
 
 #[test]

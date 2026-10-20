@@ -32,6 +32,14 @@ use tauri::{Emitter, Manager};
 ///   the six `lsp::bridge::lsp_*` commands (see `lsp::bridge`) and
 ///   the four import/export commands `export_grid`, `export_table`,
 ///   `preview_import`, `import_rows` (see `import_export`).
+///
+/// `run` ends with [`tauri::App::run_return`] and not with `Builder::run`: the
+/// app's closing hook is `RunEvent::ExitRequested`, the event Tauri emits when
+/// the user closes the window and the one that still owns the app handle, and
+/// it is where every live LSP session is ended through
+/// `LspBridge::stop_all` — the `shutdown` that kills each server's process
+/// group — so no language server outlives the app (ADR-014 §7; its §7 also
+/// records why `Drop` cannot be that path).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -84,6 +92,13 @@ pub fn run() {
             import_export::import::preview_import,
             import_export::import::import_rows,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run_return(|app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event
+                && let Some(bridge) = app.try_state::<lsp::bridge::LspBridge>()
+            {
+                bridge.stop_all();
+            }
+        });
 }
