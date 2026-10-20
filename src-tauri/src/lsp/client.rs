@@ -456,25 +456,32 @@ impl LspClient {
     /// `exit` and then kills the group **whatever the child did**: a descendant
     /// the server started (`pylsp` forks helpers) is in the group this process
     /// created and does not end with the direct child, so the kill cannot be made
-    /// to depend on `is_running()`. Calling it on a server that is already gone is
-    /// a no-op.
+    /// to depend on `is_running()`. A server that died on its own and is already
+    /// gone gets no handshake — nobody is left to ask — but it does get the same
+    /// kill, because its descendants are still in that group and this is the call
+    /// that has to pick them up.
     pub fn shutdown(&self) -> Result<(), ClientError> {
-        if !self.is_running() {
-            return Ok(());
-        }
-        let _ = self.send_request("shutdown", Value::Null, SHUTDOWN_WAIT);
-        let _ = self.notify("exit", Value::Null);
-        let deadline = Instant::now() + SHUTDOWN_WAIT;
-        while self.is_running() && Instant::now() < deadline {
-            thread::sleep(POLL_STEP);
+        if self.is_running() {
+            let _ = self.send_request("shutdown", Value::Null, SHUTDOWN_WAIT);
+            let _ = self.notify("exit", Value::Null);
+            let deadline = Instant::now() + SHUTDOWN_WAIT;
+            while self.is_running() && Instant::now() < deadline {
+                thread::sleep(POLL_STEP);
+            }
         }
         self.inner.kill_group();
         Ok(())
     }
 
-    /// Kills the process group — descendants included — unless the supervisor has
-    /// already reaped the child, in which case the pid is no longer Kestrel's to
-    /// kill and a recycled one would not be hit by mistake.
+    /// The guarded way to end a session: the group and everything in it, but only
+    /// while the supervisor has not reaped the child, because from then on the pid
+    /// is no longer Kestrel's and a recycled one would not be hit by mistake.
+    ///
+    /// `Drop` applies that same rule through `Inner::kill`, and this is also the
+    /// public kill for a server that is still running. [`LspClient::shutdown`]
+    /// deliberately does not come through here: it kills unconditionally, since
+    /// descendants left in the group are exactly what the guard would leave
+    /// behind.
     pub fn kill(&self) {
         self.inner.kill();
     }
@@ -605,16 +612,19 @@ impl Inner {
         self.kill_group();
     }
 
-    /// Kills the process group and marks the session over, reaped child included.
+    /// Kills the process group and marks the session over, reaped child included —
+    /// a session already gone keeps the reason it died with.
     ///
     /// The group is killed even when the supervisor already reaped the direct
-    /// child, because the group is not the child: a server that leaves normally
-    /// leaves the descendants it started (`pylsp` forks helpers) inside the group
-    /// this process created, and skipping the kill on a reaped child is how one
-    /// of them outlives the editor. Sound in the closing path of
-    /// [`LspClient::shutdown`], where it runs right after the child was given its
-    /// chance to leave on `exit`; the window in which the pid could have been
-    /// recycled by then is the one named in `docs/adr-014-lsp-client.md` §7.
+    /// child, because the group is not the child: a server that leaves normally —
+    /// or dies on its own — leaves the descendants it started (`pylsp` forks
+    /// helpers) inside the group this process created, and skipping the kill on a
+    /// reaped child is how one of them outlives the editor. It is
+    /// [`LspClient::shutdown`]'s closing step either way: the server still there
+    /// and given its `exit` first, or already gone and reaped. In the second case
+    /// the group id outlives its leader, and the window in which it could have
+    /// been recycled before the kill is the residual risk written down in
+    /// `docs/adr-014-lsp-client.md` §7.
     fn kill_group(&self) {
         crate::child::kill_process_group(self.pid);
         self.mark_gone("the language server was killed".to_string());

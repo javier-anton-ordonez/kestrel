@@ -271,34 +271,43 @@ business, not the caller's.
 
 Ending it: `shutdown` sends `shutdown` (bounded, the reply is not the point) and
 `exit`, waits up to 2 s for the child to leave, and then kills the **whole process
-group** — always, whether the direct child is still there or the supervisor has
-already reaped it, because a server that leaves normally leaves the helpers it
-forked inside the group — with the one residual risk this accepts: between the
-direct child's death and that kill the group id could in principle be recycled, and
-the kill would then land on a group that is no longer ours. The kill itself is
-**one implementation for the whole app**, `child::kill_process_group` — moved out of
-`python.rs` so the Python runner and the editor cannot drift. `Drop` on the shared
-handle keeps the older, narrower rule — kill only while the supervisor has not
-reaped the child, since a reaped pid is nobody's to hit — and that is the path that
-covers the app closing with a server still up; the two together are what make "no
-orphans" a property and not a promise (`pgrep -f fake-lsp` after every test).
+group** — always. The handshake half only happens while the server is still there
+to hear it: when it has already died on its own, the supervisor has reaped it and
+the status is `Gone`, so `shutdown` skips straight to that same kill, because the
+helpers the server forked are still inside the group and nobody else is coming for
+them. The kill therefore never depends on `is_running()`, and the one residual
+risk this accepts sits in that second case — the group id has outlived its leader,
+so between the direct child's death and the kill it could in principle be
+recycled, and the kill would then land on a group that is no longer ours. The kill
+itself is **one implementation for the whole app**, `child::kill_process_group` —
+moved out of `python.rs` so the Python runner and the editor cannot drift. `Drop`
+on the shared handle keeps the older, narrower rule — kill only while the
+supervisor has not reaped the child, since a reaped pid is nobody's to hit — and
+that is the path that covers the app closing with a server still up; the two
+together are what make "no orphans" a property and not a promise
+(`pgrep -f fake-lsp` after every test).
 
 The client is testable without any server installed: `tests/fixtures/fake_lsp_server.py`
-is a dependency-free `python3` script with four modes — `normal` (answers the
+is a dependency-free `python3` script with five modes — `normal` (answers the
 handshake, asks the client its three requests and checks the answers, publishes a
 diagnostic on `didOpen`, completes, and writes a JSON report on `exit`),
 `descendant` (the same, and before it serves it starts a long-lived helper that
 inherits its process group, which is what a server that forks leaves behind; its
-pid file carries both pids), `mute` (reads and never answers, so only the startup
-timeout ends it) and `die` (one line on stderr and exit 3 at once).
-`tests/lsp_client.rs` drives the five: the whole loop with the report saying `ok`
+pid file carries both pids), `orphan` (the same two pids, and then the server dies
+**on its own** — exit code 3 as soon as the client opens a document, nobody having
+asked it to leave — while the helper keeps running), `mute` (reads and never
+answers, so only the startup timeout ends it) and `die` (one line on stderr and
+exit 3 at once).
+`tests/lsp_client.rs` drives the six: the whole loop with the report saying `ok`
 on all three checks, the mute server hitting the startup timeout within its bound,
 the immediate death reported with its stderr, the state after `shutdown` refusing
-further work, and a clean `shutdown` that takes the descendant with it — the same
-criterion `tests/lsp_bridge.rs` applies to a change of connection. Each one ends by
-requiring the fixture's pid to be **absent** from `/proc` — a `Z` counts as still
-there, because a zombie is exactly the child nobody reaped — and the two that leave
-a descendant behind require its pid to be absent too.
+further work, a clean `shutdown` that takes the descendant with it, and a
+`shutdown` arriving after the server already died alone that takes the descendant
+with it too — the same criterion `tests/lsp_bridge.rs` applies to a change of
+connection. Each one ends by requiring the fixture's pid to be **absent** from
+`/proc` — a `Z` counts as still there, because a zombie is exactly the child nobody
+reaped — and the three cases that leave a helper behind (two here, one in the
+bridge) require the helper's pid to be absent too.
 
 #### The editor's half (step 7)
 

@@ -23,15 +23,20 @@ Modes:
   server does when it forks (``pylsp`` and its plugins). The pid file then carries
   two lines, its own pid first and the helper's after, because a server that forks
   is the only way to tell whether ending the child ends the group.
+- ``orphan``: the same two pids in the pid file as ``descendant``, and then the
+  server dies **on its own** — exit code 3 as soon as the client opens a document,
+  with nobody having asked it to leave — while the helper keeps running. This is
+  the state a forked helper is left in when the direct child is already reaped
+  before any shutdown arrives.
 - ``mute``: reads and never answers, so what ends it is the client's startup
   timeout.
 - ``die``: writes one line on stderr and exits 3 at once.
 
 The pid file is written before any protocol work, so the test can always find the
-process and check that it is really gone — in ``descendant`` the helper comes
-first, because its pid is the second line the file has to carry. Nothing is written
-anywhere else: the process can be SIGKILLed at any point and leaves no litter
-behind.
+process and check that it is really gone — in ``descendant`` and ``orphan`` it
+carries two lines, the server's own pid first and the helper's after. Nothing is
+written anywhere else: the process can be SIGKILLed at any point and leaves no
+litter behind.
 """
 
 import json
@@ -45,6 +50,7 @@ COMPLETION_LABEL = "fake_kestrel_item"
 DIAGNOSTIC_SOURCE = "fake-lsp"
 STDERR_LINE = "fake-kes51-stderr: dying on purpose"
 DESCENDANT_SECONDS = 300
+DIES_ALONE_CODE = 3
 
 CHECKS = (
     (
@@ -100,7 +106,7 @@ def write_report(reportfile, results):
         handle.write("\n")
 
 
-def serve(out, reportfile):
+def serve(out, reportfile, dies_on=None):
     results = {key: "sin respuesta" for key, _, _ in CHECKS}
     pending = {}
     counter = 0
@@ -109,6 +115,8 @@ def serve(out, reportfile):
         if message is None:
             break
         method = message.get("method")
+        if dies_on is not None and method == dies_on:
+            os._exit(DIES_ALONE_CODE)
         if method == "initialize":
             write_message(
                 out,
@@ -198,10 +206,19 @@ def descendant(pidfile, reportfile):
     return serve(sys.stdout.buffer, reportfile)
 
 
+def orphan(pidfile, reportfile):
+    helper = subprocess.Popen(["sleep", str(DESCENDANT_SECONDS)])
+    with open(pidfile, "w") as handle:
+        handle.write("{}\n{}\n".format(os.getpid(), helper.pid))
+    return serve(sys.stdout.buffer, reportfile, dies_on="textDocument/didOpen")
+
+
 def main(argv):
     mode, pidfile, reportfile = argv[1], argv[2], argv[3]
     if mode == "descendant":
         return descendant(pidfile, reportfile)
+    if mode == "orphan":
+        return orphan(pidfile, reportfile)
     with open(pidfile, "w") as handle:
         handle.write(str(os.getpid()))
     if mode == "die":
