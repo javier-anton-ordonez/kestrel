@@ -198,18 +198,12 @@ export interface LspStatus {
 }
 
 /** One completion answer, split by source: `own` are Kestrel's items (typed
- *  `label`/`kind`/`detail`), `server` the language server's exactly as it sent
- *  them, and `incomplete` flags a list one of them reported as partial. */
+ *  `label`/`kind`/`detail`) and `server` the language server's items exactly as
+ *  it sent them. */
 export interface LspReply {
   status: LspStatus;
   own: unknown[];
   server: unknown[];
-  incomplete: boolean;
-}
-
-/** Where the language server of a language stands, without starting it. */
-export function lspStatus(language: string): Promise<LspStatus> {
-  return invoke("lsp_status", { language });
 }
 
 /** Open (or re-open) a document in the server of its language, starting it when

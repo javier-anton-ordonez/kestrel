@@ -224,6 +224,30 @@ sent it with.
 - A server that dies mid-session does not take the editor with it: the state
   becomes the degraded one of §8, and nothing is restarted behind the user's back.
 
+Three invariants make that last rule a property instead of a promise, and they
+came out of the reviewer's pass over the bridge (same ticket, 2026-10-20):
+
+- **A failed start is remembered per language.** The `Gone` status with its
+  reason is kept in the language's slot, and `lsp_status` and `lsp_completion`
+  keep answering with it — not with `stopped`, which would say the opposite of
+  what happened — until the user does something explicit: `lsp_stop` or a
+  connection rebind clear it. `lsp_open` does **not** clear it and does not
+  retry: the editor sends `open` on every typing pause, and retrying behind its
+  back is exactly what the rule above forbids. A server that dies mid-session is
+  held by the same rule — its session stays and keeps answering `gone`; the next
+  start is the user's call.
+- **One start in flight per language.** The handshake is synchronous, so while
+  one is under way the language is marked in flight: the next `lsp_open` (and
+  `lsp_status`) answers `running` with the name of the server that is coming up
+  instead of spawning a second one. Should the user stop the language while it
+  comes up, the start finishes its handshake and ends itself: a session nobody
+  has open any more is torn down, not installed.
+- **Every session carries a generation, and the events are checked against it.**
+  The `drain` of a session only republishes its `Exited` while that generation is
+  still the current one for the language, so the death of a session that was
+  stopped or replaced cannot paint `gone` over the `stopped` the user asked for,
+  nor over the `running` of the session that took its place.
+
 #### The child, in practice (step 4)
 
 One `LspClient` owns one server, and it is **synchronous on std threads** — the
@@ -416,13 +440,11 @@ in KES-12) and both carrying the language they belong to, camelCase:
 
 `lsp_completion` answers the two sources **separately**: `own` are Kestrel's own
 items as `lsp_types::CompletionItem`, and `server` is the server's list exactly as
-it sent it — an array of items or a `CompletionList`, flattened to its `items`
-with `isIncomplete` folded into `incomplete`. The merge is not done here: it
-happens in the frontend by label, with the server's item winning (§6), because
-that is where the popup, the position mapping and the prefix replacement live.
-`incomplete` is true whenever a source says its list is partial — the schema cache
-still loading, Kestrel's own cap, or the server's flag — and the request is
-answered with no server at all, with `own` carrying Kestrel's half (§5, §8).
+it sent it — an array of items or a `CompletionList`, flattened to its `items`.
+The merge is not done here: it happens in the frontend by label, with the server's
+item winning (§6), because that is where the popup, the position mapping and the
+prefix replacement live. The request is answered with no server at all when there
+is none, with `own` carrying Kestrel's half (§5, §8).
 
 `lsp_bind(None)` unbinds: the active connection goes and every session is stopped.
 `lsp_bind(Some(binding))` records the connection and, **only when the key

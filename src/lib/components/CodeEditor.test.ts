@@ -479,7 +479,7 @@ test("with a language-server prop the editor opens the document, paints its stat
     calls.push({ command, args });
     if (command === "lsp_open") return running;
     if (command === "lsp_completion") {
-      return { status: running, own: [], server: [], incomplete: false };
+      return { status: running, own: [], server: [] };
     }
     return null;
   });
@@ -510,7 +510,7 @@ test("another document arriving through the prop closes the one the server was h
     calls.push({ command, args });
     if (command === "lsp_open") return running;
     if (command === "lsp_completion") {
-      return { status: running, own: [], server: [], incomplete: false };
+      return { status: running, own: [], server: [] };
     }
     return null;
   });
@@ -551,7 +551,7 @@ test("the diagnostics painted are the ones of the document on screen", async () 
     calls.push({ command, args });
     if (command === "lsp_open") return running;
     if (command === "lsp_completion") {
-      return { status: running, own: [], server: [], incomplete: false };
+      return { status: running, own: [], server: [] };
     }
     return null;
   });
@@ -598,7 +598,7 @@ test("another document arriving through the prop drops the diagnostics of the on
     calls.push({ command, args });
     if (command === "lsp_open") return running;
     if (command === "lsp_completion") {
-      return { status: running, own: [], server: [], incomplete: false };
+      return { status: running, own: [], server: [] };
     }
     return null;
   });
@@ -643,7 +643,7 @@ test("a change of language ends the server of the language left behind", async (
     calls.push({ command, args });
     if (command === "lsp_open") return running;
     if (command === "lsp_completion") {
-      return { status: running, own: [], server: [], incomplete: false };
+      return { status: running, own: [], server: [] };
     }
     return null;
   });
@@ -700,7 +700,6 @@ test("the popup fuses the server's completions ahead of the language's own", asy
         status: running,
         own: [{ label: "orders", kind: 6 }],
         server: [{ label: "order_items", kind: 6 }],
-        incomplete: false,
       };
     }
     return null;

@@ -4,9 +4,12 @@
 //! del override (`open` → `Running`, completion con las dos fuentes, el
 //! diagnóstico llegando al sink inyectado, `close`, `stop` y el proceso del
 //! servidor ausente de `/proc`), el refresco del esquema al atar una conexión
-//! SQLite real, que es lo que hace útil la completion de SQL, y el cambio de
+//! SQLite real, que es lo que hace útil la completion de SQL, el cambio de
 //! conexión, que tiene que llevarse también al descendiente que el servidor dejó
-//! vivo dentro de su grupo.
+//! vivo dentro de su grupo, y la tira del reviewer sobre el arranque: un fallo
+//! se recuerda hasta un `stop`/`bind` explícito sin que `open` reintente, un
+//! arranque en vuelo no arranca un segundo servidor, y el `Exited` de una
+//! sesión vieja no pisa al `running` de la que la sustituyó.
 //!
 //! El servidor es el fixture de `tests/fixtures/fake_lsp_server.py`, el mismo que
 //! usa `tests/lsp_client.rs`, y el criterio de huérfanos es el de
@@ -31,6 +34,7 @@ use kestrel_lib::{
     config::{ConnectionEntry, EngineKind},
     lsp::{
         bridge::{BridgeEvent, EventSink, LspBridge, LspStatusState},
+        client::StartOptions,
         discovery::Language,
         state::ConnectionBinding,
     },
@@ -120,6 +124,26 @@ fn wait_for_pid(pidfile: &Path) -> u32 {
         assert!(
             Instant::now() < deadline,
             "el fixture no escribió su pid en {}",
+            pidfile.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// El segundo pid que el fixture escribe: espera a que el fichero deje de decir
+/// el de la sesión anterior, que es lo que un re-arranque sobreescribe.
+fn wait_for_other_pid(pidfile: &Path, old: u32) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(text) = fs::read_to_string(pidfile)
+            && let Ok(pid) = text.trim().parse::<u32>()
+            && pid != old
+        {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "el fixture no escribió un pid distinto de {old} en {}",
             pidfile.display()
         );
         thread::sleep(Duration::from_millis(20));
@@ -336,7 +360,6 @@ fn binding_a_sqlite_file_fills_the_cache_and_sql_completion_offers_the_table() {
         "la tabla de la conexión activa se ofrece: {:?}",
         reply.own.iter().map(|item| &item.label).collect::<Vec<_>>()
     );
-    assert!(!reply.incomplete);
 }
 
 #[test]
@@ -390,4 +413,214 @@ fn a_connection_change_takes_the_server_and_its_descendant_with_it() {
     );
     assert_process_is_gone(pid);
     assert_process_is_gone(descendant);
+}
+
+#[test]
+fn a_start_in_flight_is_not_started_again() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let pidfile = dir.path().join("single.pid");
+    let reportfile = dir.path().join("single.report.json");
+    let program = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "mute",
+                    pidfile.display().to_string(),
+                    reportfile.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let options = StartOptions {
+        startup_timeout: Duration::from_millis(700),
+        ..StartOptions::default()
+    };
+    let bridge = Arc::new(LspBridge::with_start_options(Arc::new(|_| {}), options));
+    let uri = "file:///tmp/kes51-single.py";
+    let first = {
+        let bridge = Arc::clone(&bridge);
+        thread::spawn(move || bridge.open(Language::Python, uri, "import os\n"))
+    };
+    let pid = wait_for_pid(&pidfile);
+
+    let second = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(
+        second.state,
+        LspStatusState::Running,
+        "con un arranque en vuelo el segundo open dice que el servidor está subiendo: {second:?}"
+    );
+    assert_eq!(
+        second.server.as_deref(),
+        Some(program.display().to_string().as_str())
+    );
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        fs::read_to_string(&pidfile)
+            .expect("el fixture escribió su pid")
+            .trim()
+            .parse::<u32>()
+            .expect("el pid es un número"),
+        pid,
+        "un solo proceso: el open en vuelo no arrancó un segundo servidor"
+    );
+
+    let first = first.join().expect("el hilo del primer open");
+    assert_eq!(first.state, LspStatusState::Gone, "{first:?}");
+    assert!(
+        first
+            .reason
+            .expect("el arranque fallido se explica")
+            .contains("initialize"),
+        "el arranque en vuelo terminó por su propio timeout"
+    );
+    assert_eq!(bridge.status(Language::Python).state, LspStatusState::Gone);
+    assert_process_is_gone(pid);
+    bridge.stop(Language::Python);
+}
+
+#[test]
+fn a_failed_start_stays_reported_and_is_not_retried_behind_the_editor() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let pidfile = dir.path().join("die.pid");
+    let reportfile = dir.path().join("die.report.json");
+    let program = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "die",
+                    pidfile.display().to_string(),
+                    reportfile.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let bridge = LspBridge::silent();
+    let uri = "file:///tmp/kes51-die.py";
+    let first = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(first.state, LspStatusState::Gone, "{first:?}");
+    let reason = first.reason.expect("el arranque fallido se explica");
+    assert!(reason.contains("exited with code 3"), "{reason}");
+    let pid = wait_for_pid(&pidfile);
+    assert_process_is_gone(pid);
+
+    let second = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(second.state, LspStatusState::Gone, "{second:?}");
+    assert_eq!(
+        second.reason.as_deref(),
+        Some(reason.as_str()),
+        "el fallo sigue contestando con su motivo en llamadas sucesivas"
+    );
+    assert_eq!(
+        fs::read_to_string(&pidfile)
+            .expect("el fixture escribió su pid")
+            .trim()
+            .parse::<u32>()
+            .expect("el pid es un número"),
+        pid,
+        "lsp_open no volvió a arrancar el servidor: el pid no cambió"
+    );
+
+    let reply = bridge.completion(Language::Python, uri, "import os\n", 1, 0);
+    assert_eq!(
+        reply.status.state,
+        LspStatusState::Gone,
+        "{:?}",
+        reply.status
+    );
+    assert_eq!(reply.status.reason.as_deref(), Some(reason.as_str()));
+    assert!(!reply.own.is_empty(), "la fuente propia sigue respondiendo");
+
+    bridge.stop(Language::Python);
+    assert_eq!(
+        bridge.status(Language::Python).state,
+        LspStatusState::Stopped
+    );
+}
+
+#[test]
+fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let pidfile = dir.path().join("generation.pid");
+    let reportfile = dir.path().join("generation.report.json");
+    let program = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "normal",
+                    pidfile.display().to_string(),
+                    reportfile.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let events: Arc<Mutex<Vec<BridgeEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink: EventSink = {
+        let events = Arc::clone(&events);
+        Arc::new(move |event| events.lock().expect("poisoned lock").push(event))
+    };
+    let bridge = LspBridge::new(sink);
+    let uri = "file:///tmp/kes51-generation.py";
+
+    let first = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(first.state, LspStatusState::Running, "{first:?}");
+    let first_pid = wait_for_pid(&pidfile);
+
+    bridge.stop(Language::Python);
+    let second = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(second.state, LspStatusState::Running, "{second:?}");
+    let second_pid = wait_for_other_pid(&pidfile, first_pid);
+    assert_ne!(first_pid, second_pid);
+
+    thread::sleep(Duration::from_millis(300));
+    let painted = events
+        .lock()
+        .expect("poisoned lock")
+        .iter()
+        .filter_map(|event| match event {
+            BridgeEvent::Status { status, .. } => Some(status.state.clone()),
+            BridgeEvent::Diagnostics { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        painted.iter().all(|state| *state != LspStatusState::Gone),
+        "el Exited de la sesión vieja no pisa a la nueva: {painted:?}"
+    );
+    assert_eq!(
+        bridge.status(Language::Python).state,
+        LspStatusState::Running
+    );
+
+    bridge.stop(Language::Python);
+    assert_process_is_gone(first_pid);
+    assert_process_is_gone(second_pid);
 }

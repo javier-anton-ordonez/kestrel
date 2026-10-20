@@ -9,9 +9,11 @@
 //!
 //! - [`LspBridge`] is the **core**: no `AppHandle`, no Tauri type in its
 //!   signature. It talks to the outside world through an injected [`EventSink`],
-//!   so the whole contract — lazy start, the honesty rule, the merged completion
-//!   and the lifecycle of the child — is unit- and integration-testable with no
-//!   app running.
+//!   so the whole contract — lazy start, the honesty rule (a failed start is
+//!   remembered per language), one start in flight per language, the session
+//!   generations that drop a stale `Exited`, the merged completion and the
+//!   lifecycle of the child — is unit- and integration-testable with no app
+//!   running.
 //! - the six `#[tauri::command]` functions below are the **thin** layer: they map
 //!   the language name the frontend sends, call the core and return what it
 //!   answered. They add no behaviour.
@@ -73,17 +75,13 @@ pub struct LspStatus {
 /// `own` are Kestrel's items (typed, so the frontend can read `label`, `kind` and
 /// `detail`), `server` the server's items exactly as it sent them (raw JSON: a
 /// foreign vocabulary Kestrel deliberately does not round-trip through its own
-/// types, §7 of the ADR). `incomplete` is true when a source said the list is
-/// partial — the schema cache still loading, Kestrel's own cap, or the server's
-/// `isIncomplete` — so the editor can ask again as the user types. The merge is
-/// the frontend's (§6).
+/// types, §7 of the ADR). The merge is the frontend's (§6).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LspReply {
     pub status: LspStatus,
     pub own: Vec<lsp_types::CompletionItem>,
     pub server: Vec<Value>,
-    pub incomplete: bool,
 }
 
 /// What the bridge publishes: a server's diagnostics, or a change of status.
@@ -130,6 +128,7 @@ struct Session {
     server: Option<String>,
     note: Option<String>,
     documents: Vec<String>,
+    generation: u64,
 }
 
 impl Session {
@@ -158,6 +157,42 @@ struct Plan {
     note: Option<String>,
 }
 
+/// A start the bridge handed a generation and is waiting on: the generation
+/// tells which server finishes the handshake of which start, and the name is
+/// what the status line shows while the server is still coming up.
+struct Starting {
+    generation: u64,
+    server: String,
+}
+
+/// A start that failed, remembered per language: `status` and `completion` keep
+/// answering `Gone` with this reason until the user ends it explicitly, because
+/// the editor sends `open` on every typing pause and retrying behind its back is
+/// what ADR-014 §7 forbids.
+struct FailedStart {
+    server: Option<String>,
+    reason: String,
+}
+
+impl FailedStart {
+    fn status(&self) -> LspStatus {
+        LspStatus {
+            state: LspStatusState::Gone,
+            server: self.server.clone(),
+            reason: Some(self.reason.clone()),
+        }
+    }
+}
+
+/// What the bridge holds for one language: at any moment at most one of a live
+/// (or dead) session, a start in flight and a remembered failure — never two of
+/// them, which is what keeps the single-flight and the persistence honest.
+struct Slot {
+    starting: Option<Starting>,
+    session: Option<Session>,
+    failure: Option<FailedStart>,
+}
+
 impl Plan {
     /// The state of a language with no session: `Stopped` when there is something
     /// to start (lazily, so nothing has been started yet), `NoServer` when there
@@ -180,22 +215,31 @@ impl Plan {
 
 /// The bridge: the six commands of ADR-014 §10 over the core of the LSP steps.
 ///
-/// One session per language, started on the first `open` and never before
-/// (lazy start, §7); the documents Kestrel holds and the schema slot are shared
+/// One slot per language — holding the live session, the start in flight or the
+/// remembered failure — started on the first `open` and never before (lazy
+/// start, §7); the documents Kestrel holds and the schema slot are shared
 /// with the completion source through [`LspState`].
 pub struct LspBridge {
     state: Arc<LspState>,
-    sessions: Mutex<HashMap<Language, Session>>,
+    slots: Arc<Mutex<HashMap<Language, Slot>>>,
     sink: EventSink,
+    start_options: StartOptions,
 }
 
 impl LspBridge {
     /// A bridge whose events go to `sink` and whose state is its own.
     pub fn new(sink: EventSink) -> Self {
+        Self::with_start_options(sink, StartOptions::default())
+    }
+
+    /// A bridge whose handshake and request deadlines are told: what the tests
+    /// use to keep their runs short; production takes [`StartOptions::default`].
+    pub fn with_start_options(sink: EventSink, start_options: StartOptions) -> Self {
         Self {
             state: Arc::new(LspState::new()),
-            sessions: Mutex::new(HashMap::new()),
+            slots: Arc::new(Mutex::new(HashMap::new())),
             sink,
+            start_options,
         }
     }
 
@@ -205,49 +249,124 @@ impl LspBridge {
         Self::new(Arc::new(|_| {}))
     }
 
-    /// Where the language server of `language` is: live, dead or not started.
+    /// Where the language server of `language` is: live, dead, coming up, failed
+    /// to start or not started.
     ///
     /// Starts nothing — the status is asked for by the status line, and an app
-    /// that spawns processes nobody asked for is a bug (§7).
+    /// that spawns processes nobody asked for is a bug (§7). A start in flight
+    /// answers `Running` with the server that is coming up, and a start that
+    /// failed keeps answering `Gone` with its reason until the user ends it
+    /// explicitly (`stop` or a rebind).
     pub fn status(&self, language: Language) -> LspStatus {
-        if let Some(session) = self.sessions.lock().expect("poisoned lock").get(&language) {
-            return session.described();
+        let slots = self.slots.lock().expect("poisoned lock");
+        if let Some(slot) = slots.get(&language) {
+            if let Some(session) = &slot.session {
+                return session.described();
+            }
+            if let Some(starting) = &slot.starting {
+                return LspStatus {
+                    state: LspStatusState::Running,
+                    server: Some(starting.server.clone()),
+                    reason: None,
+                };
+            }
+            if let Some(failure) = &slot.failure {
+                return failure.status();
+            }
         }
         plan(language).status()
     }
 
     /// Open (or re-open) `uri` in the server of `language` and answer where it is.
     ///
-    /// Starts the server when there is none, which is the lazy start of §7; a
-    /// start that fails is reported as such instead of panicking. The text always
-    /// reaches a live server: on a first sight of the document as `didOpen`, and
-    /// as a full `didChange` afterwards (§7).
+    /// Starts the server when there is none, which is the lazy start of §7, and
+    /// at most one start per language flies at a time: while one is in flight
+    /// this answers with the server that is coming up instead of spawning a
+    /// second one. A start that fails is remembered per language and kept
+    /// answering `Gone` with its reason until the user ends it explicitly
+    /// (`stop` or a rebind); this call does not end it and does not retry, since
+    /// the editor sends it on every typing pause and retrying behind its back is
+    /// what §7 forbids. The text always reaches a live server: on a first sight
+    /// of the document as `didOpen`, and as a full `didChange` afterwards (§7).
     pub fn open(&self, language: Language, uri: &str, text: &str) -> LspStatus {
-        if self.live_client(language).is_some() {
-            self.sync_document(language, uri, text);
-            return self.status(language);
-        }
         let plan = plan(language);
-        let Some(launch) = plan.launch.clone() else {
-            return plan.status();
+        let (launch, server, generation) = {
+            let mut slots = self.slots.lock().expect("poisoned lock");
+            if let Some(slot) = slots.get(&language) {
+                if let Some(session) = &slot.session {
+                    if session.client.is_running() {
+                        drop(slots);
+                        self.sync_document(language, uri, text);
+                        return self.status(language);
+                    }
+                    return session.described();
+                }
+                if let Some(starting) = &slot.starting {
+                    return LspStatus {
+                        state: LspStatusState::Running,
+                        server: Some(starting.server.clone()),
+                        reason: None,
+                    };
+                }
+                if let Some(failure) = &slot.failure {
+                    return failure.status();
+                }
+            }
+            let (launch, server) = match (plan.launch.clone(), plan.server.clone()) {
+                (Some(launch), Some(server)) => (launch, server),
+                _ => return plan.status(),
+            };
+            let generation = 1;
+            slots.insert(
+                language,
+                Slot {
+                    starting: Some(Starting {
+                        generation,
+                        server: server.clone(),
+                    }),
+                    session: None,
+                    failure: None,
+                },
+            );
+            (launch, server, generation)
         };
-        self.discard_session(language);
-        match LspClient::start(&launch, StartOptions::default()) {
+        match LspClient::start(&launch, self.start_options.clone()) {
             Ok((client, events)) => {
-                self.drain(language, plan.server.clone(), events);
-                self.sessions.lock().expect("poisoned lock").insert(
-                    language,
-                    Session {
-                        client,
-                        server: plan.server.clone(),
-                        note: plan.note.clone(),
-                        documents: Vec::new(),
-                    },
-                );
+                let rejected = {
+                    let mut slots = self.slots.lock().expect("poisoned lock");
+                    match slots.get_mut(&language) {
+                        Some(slot)
+                            if slot
+                                .starting
+                                .as_ref()
+                                .is_some_and(|starting| starting.generation == generation) =>
+                        {
+                            slot.starting = None;
+                            slot.session = Some(Session {
+                                client,
+                                server: Some(server.clone()),
+                                note: plan.note.clone(),
+                                documents: Vec::new(),
+                                generation,
+                            });
+                            None
+                        }
+                        _ => Some(client),
+                    }
+                };
+                if let Some(client) = rejected {
+                    let _ = client.shutdown();
+                    return LspStatus {
+                        state: LspStatusState::Stopped,
+                        server: Some(server),
+                        reason: None,
+                    };
+                }
+                self.drain(language, Some(server.clone()), generation, events);
                 self.sync_document(language, uri, text);
                 let status = LspStatus {
                     state: LspStatusState::Running,
-                    server: plan.server,
+                    server: Some(server),
                     reason: None,
                 };
                 self.emit(BridgeEvent::Status {
@@ -257,15 +376,37 @@ impl LspBridge {
                 status
             }
             Err(err) => {
+                let reason = err.to_string();
+                let remembered = {
+                    let mut slots = self.slots.lock().expect("poisoned lock");
+                    match slots.get_mut(&language) {
+                        Some(slot)
+                            if slot
+                                .starting
+                                .as_ref()
+                                .is_some_and(|starting| starting.generation == generation) =>
+                        {
+                            slot.starting = None;
+                            slot.failure = Some(FailedStart {
+                                server: Some(server.clone()),
+                                reason: reason.clone(),
+                            });
+                            true
+                        }
+                        _ => false,
+                    }
+                };
                 let status = LspStatus {
                     state: LspStatusState::Gone,
-                    server: plan.server,
-                    reason: Some(err.to_string()),
+                    server: Some(server),
+                    reason: Some(reason),
                 };
-                self.emit(BridgeEvent::Status {
-                    language,
-                    status: status.clone(),
-                });
+                if remembered {
+                    self.emit(BridgeEvent::Status {
+                        language,
+                        status: status.clone(),
+                    });
+                }
                 status
             }
         }
@@ -288,13 +429,10 @@ impl LspBridge {
     ) -> LspReply {
         self.sync_document(language, uri, text);
         let snapshot = self.state.schema_snapshot();
-        let mut incomplete = snapshot.loading;
         let own = match language {
             Language::Sql => {
                 let offset = completion::offset_at(text, line, character);
-                let items = completion::completions(text, offset, &snapshot);
-                incomplete |= items.truncated;
-                items.items
+                completion::completions(text, offset, &snapshot).items
             }
             Language::Python => {
                 let offset = completion::offset_at(text, line, character);
@@ -306,11 +444,7 @@ impl LspBridge {
 
         if let Some(client) = self.live_client(language) {
             match client.completion(uri, line, character) {
-                Ok(value) => {
-                    let normalized = normalize_completion(&value);
-                    incomplete |= normalized.incomplete;
-                    server = normalized.items;
-                }
+                Ok(value) => server = normalize_completion(&value),
                 Err(err) => failure = Some(err.to_string()),
             }
         }
@@ -323,7 +457,6 @@ impl LspBridge {
             status,
             own,
             server,
-            incomplete,
         }
     }
 
@@ -345,33 +478,44 @@ impl LspBridge {
     /// holding a document nobody edits is a leak the user should not have to find
     /// — and then the child is asked to leave and killed if it does not (§7). A
     /// session that has already died gets no `didClose` (there is nobody to tell),
-    /// but its documents are dropped all the same.
+    /// but its documents are dropped all the same. Ending the language also
+    /// clears its remembered failure, so the next `open` may try again; a session
+    /// that raced this stop and is already open again keeps its own `Running` on
+    /// the line — the newer session speaks for itself.
     pub fn stop(&self, language: Language) {
-        let Some(session) = self
-            .sessions
+        let removed = {
+            let mut slots = self.slots.lock().expect("poisoned lock");
+            slots.remove(&language)
+        };
+        if let Some(session) = removed.as_ref().and_then(|slot| slot.session.as_ref()) {
+            for uri in &session.documents {
+                let _ = session.client.notify(
+                    "textDocument/didClose",
+                    json!({ "textDocument": { "uri": uri } }),
+                );
+                self.forget_text(uri);
+            }
+            let _ = session.client.shutdown();
+            if session.client.is_running() {
+                session.client.kill();
+            }
+        }
+        let reopened = self
+            .slots
             .lock()
             .expect("poisoned lock")
-            .remove(&language)
-        else {
-            let status = self.status(language);
-            self.emit(BridgeEvent::Status { language, status });
+            .get(&language)
+            .is_some_and(|slot| slot.session.is_some());
+        if reopened {
             return;
-        };
-        for uri in &session.documents {
-            let _ = session.client.notify(
-                "textDocument/didClose",
-                json!({ "textDocument": { "uri": uri } }),
-            );
-            self.forget_text(uri);
         }
-        let _ = session.client.shutdown();
-        if session.client.is_running() {
-            session.client.kill();
-        }
-        let status = LspStatus {
-            state: LspStatusState::Stopped,
-            server: session.server.clone(),
-            reason: session.note.clone(),
+        let status = match removed.as_ref().and_then(|slot| slot.session.as_ref()) {
+            Some(session) => LspStatus {
+                state: LspStatusState::Stopped,
+                server: session.server.clone(),
+                reason: session.note.clone(),
+            },
+            None => self.status(language),
         };
         self.emit(BridgeEvent::Status { language, status });
     }
@@ -415,9 +559,10 @@ impl LspBridge {
     /// The live client of `language`, cloned so the caller talks to the server
     /// with no lock held.
     fn live_client(&self, language: Language) -> Option<LspClient> {
-        let sessions = self.sessions.lock().expect("poisoned lock");
-        sessions
+        let slots = self.slots.lock().expect("poisoned lock");
+        slots
             .get(&language)
+            .and_then(|slot| slot.session.as_ref())
             .filter(|session| session.client.is_running())
             .map(|session| session.client.clone())
     }
@@ -445,28 +590,13 @@ impl LspBridge {
         }
     }
 
-    /// Drop a session that is no longer alive, forgetting the documents it held:
-    /// a server that starts later must be told the whole text as a `didOpen`, not
-    /// a `didChange` about a document it never saw.
-    fn discard_session(&self, language: Language) {
-        let dead = self
-            .sessions
-            .lock()
-            .expect("poisoned lock")
-            .remove(&language);
-        if let Some(dead) = dead {
-            for uri in &dead.documents {
-                self.forget_text(uri);
-            }
-        }
-    }
-
     fn remember_uri(&self, language: Language, uri: &str) {
         if let Some(session) = self
-            .sessions
+            .slots
             .lock()
             .expect("poisoned lock")
             .get_mut(&language)
+            .and_then(|slot| slot.session.as_mut())
             && !session.documents.iter().any(|known| known == uri)
         {
             session.documents.push(uri.to_string());
@@ -475,10 +605,11 @@ impl LspBridge {
 
     fn forget_uri(&self, language: Language, uri: &str) {
         if let Some(session) = self
-            .sessions
+            .slots
             .lock()
             .expect("poisoned lock")
             .get_mut(&language)
+            .and_then(|slot| slot.session.as_mut())
         {
             session.documents.retain(|known| known != uri);
         }
@@ -495,10 +626,11 @@ impl LspBridge {
     /// Stop every session of the bridge, each one reported as `Stopped`. Used when
     /// the connection changes: the servers were told a schema that is no longer
     /// the one under the user's cursor, and a child never outlives the connection
-    /// it served (§7).
+    /// it served (§7). A remembered failure goes with them: the new connection is
+    /// a new reason to try the server again.
     fn stop_all(&self) {
         let languages: Vec<Language> = self
-            .sessions
+            .slots
             .lock()
             .expect("poisoned lock")
             .keys()
@@ -513,10 +645,11 @@ impl LspBridge {
     /// as the session named it, and the reason is what the call said.
     fn degraded(&self, language: Language, reason: String) -> LspStatus {
         let server = self
-            .sessions
+            .slots
             .lock()
             .expect("poisoned lock")
             .get(&language)
+            .and_then(|slot| slot.session.as_ref())
             .and_then(|session| session.server.clone());
         LspStatus {
             state: LspStatusState::Gone,
@@ -527,9 +660,19 @@ impl LspBridge {
 
     /// Consume the server's events for as long as the session lives, republishing
     /// them on the sink. The thread ends when the client is dropped and the
-    /// channel closes with it.
-    fn drain(&self, language: Language, server: Option<String>, events: EventStream) {
+    /// channel closes with it. An `Exited` only speaks for the session whose
+    /// generation is still the current one: the death of a session that was
+    /// stopped or replaced is not news, and painting it would put `gone` over the
+    /// `stopped` (or over the `running` of the session that took its place).
+    fn drain(
+        &self,
+        language: Language,
+        server: Option<String>,
+        generation: u64,
+        events: EventStream,
+    ) {
         let sink = Arc::clone(&self.sink);
+        let slots = Arc::clone(&self.slots);
         thread::spawn(move || {
             while let Ok(event) = events.recv() {
                 match event {
@@ -541,14 +684,22 @@ impl LspBridge {
                         });
                     }
                     ServerEvent::Exited { reason } => {
-                        sink(BridgeEvent::Status {
-                            language,
-                            status: LspStatus {
-                                state: LspStatusState::Gone,
-                                server: server.clone(),
-                                reason: Some(reason),
-                            },
-                        });
+                        let current = slots
+                            .lock()
+                            .expect("poisoned lock")
+                            .get(&language)
+                            .and_then(|slot| slot.session.as_ref())
+                            .is_some_and(|session| session.generation == generation);
+                        if current {
+                            sink(BridgeEvent::Status {
+                                language,
+                                status: LspStatus {
+                                    state: LspStatusState::Gone,
+                                    server: server.clone(),
+                                    reason: Some(reason),
+                                },
+                            });
+                        }
                     }
                 }
             }
@@ -614,41 +765,19 @@ fn line_prefix(text: &str, offset: usize) -> &str {
     &text[start..offset]
 }
 
-/// A server's completion result, flattened.
-struct NormalizedCompletion {
-    items: Vec<Value>,
-    incomplete: bool,
-}
-
 /// The items of whatever shape the server answered with: an array, a
-/// `CompletionList` (`items` plus `isIncomplete`), or `null` for an empty answer.
-/// A shape Kestrel does not know is no items, never a panic — the server's list is
-/// a bonus on top of Kestrel's own, and losing it must not lose the popup.
-fn normalize_completion(value: &Value) -> NormalizedCompletion {
+/// `CompletionList` (flattened to its `items`), or `null` for an empty answer.
+/// A shape Kestrel does not know is no items, never a panic — the server's list
+/// is a bonus on top of Kestrel's own, and losing it must not lose the popup.
+fn normalize_completion(value: &Value) -> Vec<Value> {
     match value {
-        Value::Null => NormalizedCompletion {
-            items: Vec::new(),
-            incomplete: false,
-        },
-        Value::Array(items) => NormalizedCompletion {
-            items: items.clone(),
-            incomplete: false,
-        },
-        Value::Object(object) => NormalizedCompletion {
-            incomplete: object
-                .get("isIncomplete")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            items: object
-                .get("items")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
-        },
-        _ => NormalizedCompletion {
-            items: Vec::new(),
-            incomplete: false,
-        },
+        Value::Array(items) => items.clone(),
+        Value::Object(object) => object
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 
@@ -866,7 +995,7 @@ mod tests {
             assert_eq!(status.server, None);
             assert_eq!(status.reason, None);
         }
-        assert!(bridge.sessions.lock().expect("poisoned lock").is_empty());
+        assert!(bridge.slots.lock().expect("poisoned lock").is_empty());
     }
 
     #[test]
@@ -875,7 +1004,6 @@ mod tests {
 
         let sql = bridge.completion(Language::Sql, "file:///q.sql", "SELECT * FROM ", 0, 14);
         assert!(sql.server.is_empty());
-        assert!(!sql.incomplete);
         assert!(
             sql.own.iter().any(|item| item.label == "select"),
             "el vocabulario SQL responde sin conexión ni servidor"
@@ -883,7 +1011,6 @@ mod tests {
 
         let python = bridge.completion(Language::Python, "file:///s.py", "db.", 0, 3);
         assert!(python.server.is_empty());
-        assert!(!python.incomplete);
         assert!(
             python.own.iter().any(|item| item.label == "query"),
             "los métodos del objeto de conexión responden sin servidor"
@@ -906,5 +1033,93 @@ mod tests {
         assert_eq!(snapshot.engine, None);
         assert!(snapshot.cache.is_none());
         assert!(!snapshot.loading);
+    }
+
+    #[test]
+    fn a_failed_start_is_remembered_until_the_user_ends_it() {
+        let config = TempDir::new("lsp-bridge-failed-start");
+        write_override(
+            &config,
+            r#"{"version":1,"servers":{"python":{"program":"/no/such/kestrel-lsp","args":[]}}}"#,
+        );
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+            std::env::set_var("PATH", "");
+        }
+        let bridge = LspBridge::silent();
+        let uri = "file:///tmp/kes51-failed.py";
+
+        let first = bridge.open(Language::Python, uri, "import os\n");
+        assert_eq!(first.state, LspStatusState::Gone);
+        let reason = first.reason.expect("el arranque fallido se explica");
+        assert!(reason.contains("kestrel-lsp"), "{reason}");
+
+        let repeated = bridge.open(Language::Python, uri, "import os\n");
+        assert_eq!(repeated.state, LspStatusState::Gone);
+        assert_eq!(
+            repeated.reason.as_deref(),
+            Some(reason.as_str()),
+            "lsp_open no reintenta a espaldas del editor"
+        );
+
+        let status = bridge.status(Language::Python);
+        assert_eq!(status.state, LspStatusState::Gone);
+        assert_eq!(status.reason.as_deref(), Some(reason.as_str()));
+
+        let reply = bridge.completion(Language::Python, uri, "import os\n", 1, 0);
+        assert_eq!(reply.status.state, LspStatusState::Gone);
+        assert_eq!(reply.status.reason.as_deref(), Some(reason.as_str()));
+        assert!(
+            !reply.own.is_empty(),
+            "la fuente propia de Kestrel sigue respondiendo con el arranque caído"
+        );
+
+        bridge.stop(Language::Python);
+        assert_eq!(
+            bridge.status(Language::Python).state,
+            LspStatusState::Stopped,
+            "lsp_stop limpia el fallo recordado"
+        );
+    }
+
+    #[test]
+    fn a_rebind_clears_the_remembered_failure() {
+        let config = TempDir::new("lsp-bridge-rebind-failure");
+        let dir = TempDir::new("lsp-bridge-rebind-failure-db");
+        write_override(
+            &config,
+            r#"{"version":1,"servers":{"python":{"program":"/no/such/kestrel-lsp","args":[]}}}"#,
+        );
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR", "PATH"]);
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+            std::env::set_var("PATH", "");
+        }
+        let bridge = LspBridge::silent();
+        let uri = "file:///tmp/kes51-rebind.py";
+
+        let first = bridge.open(Language::Python, uri, "import os\n");
+        assert_eq!(first.state, LspStatusState::Gone);
+
+        bridge.bind(Some(sqlite_binding(
+            "c1",
+            &dir.path().join("kestrel.db").display().to_string(),
+        )));
+        assert_eq!(
+            bridge.status(Language::Python).state,
+            LspStatusState::Stopped,
+            "lsp_bind con otra conexión limpia el fallo recordado"
+        );
+
+        let again = bridge.open(Language::Python, uri, "import os\n");
+        assert_eq!(
+            again.state,
+            LspStatusState::Gone,
+            "tras limpiar, el siguiente open vuelve a intentarlo (y vuelve a fallar)"
+        );
+        bridge.stop(Language::Python);
     }
 }
