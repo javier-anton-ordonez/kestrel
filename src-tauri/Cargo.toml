@@ -57,3 +57,11 @@ lsp-types = "0.95"
 #   cargo build --release --features custom-protocol
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+# `tauri/test` is what lets the `lsp_status` command of KES-51 be driven for
+# real in `tests/lsp_bridge.rs`: `mock_builder` + `mock_context` build an app
+# whose managed `LspBridge` answers through the command function itself, with no
+# Tauri app, window or IPC capability involved. The feature is unified into the
+# lib build during `cargo test` only, so the shipped binary is unaffected.
+tauri = { version = "2", features = ["test"] }

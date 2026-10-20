@@ -30,6 +30,10 @@ Modes:
   before any shutdown arrives.
 - ``mute``: reads and never answers, so what ends it is the client's startup
   timeout.
+- ``slow``: writes its pid file and only then sleeps the milliseconds given as its
+  fourth argument before serving, so a handshake can be made to finish in a chosen
+  order against another start of the same language — the schedule a start in
+  flight needs if a test is to force which one wins instead of hoping for it.
 - ``die``: writes one line on stderr and exits 3 at once.
 
 The pid file is written before any protocol work, so the test can always find the
@@ -213,12 +217,21 @@ def orphan(pidfile, reportfile):
     return serve(sys.stdout.buffer, reportfile, dies_on="textDocument/didOpen")
 
 
+def slow(pidfile, reportfile, delay_ms):
+    with open(pidfile, "w") as handle:
+        handle.write(str(os.getpid()))
+    time.sleep(delay_ms / 1000.0)
+    return serve(sys.stdout.buffer, reportfile)
+
+
 def main(argv):
     mode, pidfile, reportfile = argv[1], argv[2], argv[3]
     if mode == "descendant":
         return descendant(pidfile, reportfile)
     if mode == "orphan":
         return orphan(pidfile, reportfile)
+    if mode == "slow":
+        return slow(pidfile, reportfile, int(argv[4]))
     with open(pidfile, "w") as handle:
         handle.write(str(os.getpid()))
     if mode == "die":

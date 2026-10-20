@@ -39,6 +39,7 @@ use kestrel_lib::{
         state::ConnectionBinding,
     },
 };
+use tauri::Manager;
 
 /// Directorio temporal propio del test (el de `test_env` no es visible desde
 /// `tests/`): se borra al salir, pase lo que pase.
@@ -627,6 +628,37 @@ fn a_failed_start_stays_reported_and_is_not_retried_behind_the_editor() {
     );
 }
 
+/// Un cerrojo de un solo uso: `hold` deja bloqueado a quien lo alcance hasta que
+/// `release` lo abra. Es lo que convierte una carrera de planificador en un orden
+/// forzado: el hilo `drain` de la sesión vieja se queda dentro del `sink`
+/// entregando un diagnóstico, así que el `Exited` que llega después se lee
+/// garantizadamente más tarde que el arranque de la sesión nueva.
+struct Gate {
+    open: Mutex<bool>,
+    released: std::sync::Condvar,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Gate {
+            open: Mutex::new(false),
+            released: std::sync::Condvar::new(),
+        }
+    }
+
+    fn hold(&self) {
+        let mut open = self.open.lock().expect("poisoned lock");
+        while !*open {
+            open = self.released.wait(open).expect("poisoned lock");
+        }
+    }
+
+    fn release(&self) {
+        *self.open.lock().expect("poisoned lock") = true;
+        self.released.notify_all();
+    }
+}
+
 #[test]
 fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
     let dir = TempDir::new();
@@ -654,9 +686,16 @@ fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
     let _config = ConfigDirGuard::set(config.path());
 
     let events: Arc<Mutex<Vec<BridgeEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::new());
     let sink: EventSink = {
         let events = Arc::clone(&events);
-        Arc::new(move |event| events.lock().expect("poisoned lock").push(event))
+        let gate = Arc::clone(&gate);
+        Arc::new(move |event| {
+            if matches!(event, BridgeEvent::Diagnostics { .. }) {
+                gate.hold();
+            }
+            events.lock().expect("poisoned lock").push(event);
+        })
     };
     let bridge = LspBridge::new(sink);
     let uri = "file:///tmp/kes51-generation.py";
@@ -671,6 +710,7 @@ fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
     let second_pid = wait_for_other_pid(&pidfile, first_pid);
     assert_ne!(first_pid, second_pid);
 
+    gate.release();
     thread::sleep(Duration::from_millis(300));
     let painted = events
         .lock()
@@ -681,16 +721,207 @@ fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
             BridgeEvent::Diagnostics { .. } => None,
         })
         .collect::<Vec<_>>();
+    let last = painted
+        .iter()
+        .rposition(|state| *state == LspStatusState::Running)
+        .expect("la sesión nueva pintó su running");
     assert!(
-        painted.iter().all(|state| *state != LspStatusState::Gone),
+        painted[last..]
+            .iter()
+            .all(|state| *state != LspStatusState::Gone),
         "el Exited de la sesión vieja no pisa a la nueva: {painted:?}"
     );
     assert_eq!(
         bridge.status(Language::Python).state,
         LspStatusState::Running
     );
+    assert!(
+        process_state(second_pid).is_some(),
+        "el servidor de la sesión nueva sigue vivo"
+    );
 
     bridge.stop(Language::Python);
     assert_process_is_gone(first_pid);
     assert_process_is_gone(second_pid);
+}
+
+#[test]
+fn a_start_in_flight_that_comes_back_late_does_not_replace_the_newer_one() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let slow_pidfile = dir.path().join("old.pid");
+    let new_pidfile = dir.path().join("new.pid");
+    let reportfile = dir.path().join("generation.report.json");
+    let program = python3();
+    let override_for = |pidfile: &Path, delay_ms: u32| {
+        serde_json::json!({
+            "version": 1,
+            "servers": {
+                "python": {
+                    "program": program.display().to_string(),
+                    "args": [
+                        fixture().display().to_string(),
+                        "slow",
+                        pidfile.display().to_string(),
+                        reportfile.display().to_string(),
+                        delay_ms.to_string(),
+                    ],
+                }
+            }
+        })
+    };
+    fs::write(
+        config.path().join("lsp.json"),
+        override_for(&slow_pidfile, 400).to_string(),
+    )
+    .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let bridge = Arc::new(LspBridge::silent());
+    let uri = "file:///tmp/kes51-late.py";
+
+    let late = {
+        let bridge = Arc::clone(&bridge);
+        thread::spawn(move || bridge.open(Language::Python, uri, "import os\n"))
+    };
+    let old_pid = wait_for_pid(&slow_pidfile);
+
+    fs::write(
+        config.path().join("lsp.json"),
+        override_for(&new_pidfile, 800).to_string(),
+    )
+    .expect("el override nuevo se escribe");
+    bridge.stop(Language::Python);
+    let newer = {
+        let bridge = Arc::clone(&bridge);
+        thread::spawn(move || bridge.open(Language::Python, uri, "import os\n"))
+    };
+    let new_pid = wait_for_pid(&new_pidfile);
+    assert_ne!(old_pid, new_pid);
+
+    let late = late.join().expect("el hilo del arranque viejo");
+    assert_eq!(
+        late.state,
+        LspStatusState::Stopped,
+        "un arranque que vuelve tarde y encuentra otro nuevo no se instala: {late:?}"
+    );
+    assert!(
+        process_state(old_pid).is_none(),
+        "el arranque viejo se rechaza y su proceso se apaga"
+    );
+
+    let newer = newer.join().expect("el hilo del arranque nuevo");
+    assert_eq!(newer.state, LspStatusState::Running, "{newer:?}");
+    assert_eq!(
+        bridge.status(Language::Python).state,
+        LspStatusState::Running
+    );
+    assert!(
+        process_state(new_pid).is_some(),
+        "el servidor del arranque nuevo es el que queda vivo"
+    );
+
+    bridge.stop(Language::Python);
+    assert_process_is_gone(new_pid);
+}
+
+#[test]
+fn lsp_status_answers_over_a_real_state_and_starts_nothing() {
+    let empty = TempDir::new();
+    let path = TempDir::new();
+    let program = python3();
+    let fake = path.path().join("pylsp");
+    fs::copy(&program, &fake).expect("un pylsp de mentira en el PATH");
+    let _serial = serial_env();
+    let _env = ConfigDirGuard::set(empty.path());
+    let saved_path = std::env::var_os("PATH");
+    unsafe { std::env::set_var("PATH", path.path()) };
+
+    let app = tauri::test::mock_builder()
+        .manage(LspBridge::silent())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("la app de prueba");
+    let status =
+        kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
+            .expect("lsp_status contesta el idioma que conoce");
+    assert_eq!(status.state, LspStatusState::Stopped, "{status:?}");
+    assert_eq!(
+        status.server.as_deref(),
+        Some(fake.display().to_string().as_str())
+    );
+
+    let again = kestrel_lib::lsp::bridge::lsp_status("SQL".to_string(), app.state::<LspBridge>())
+        .expect("el idioma se reconoce sin distinguir mayúsculas");
+    assert_ne!(
+        again.state,
+        LspStatusState::Running,
+        "lsp_status no arranca nada: {again:?}"
+    );
+
+    let unknown =
+        kestrel_lib::lsp::bridge::lsp_status("ruby".to_string(), app.state::<LspBridge>())
+            .expect_err("un idioma que Kestrel no conoce se rechaza");
+    assert!(unknown.contains("ruby"), "{unknown}");
+
+    match saved_path {
+        Some(value) => unsafe { std::env::set_var("PATH", value) },
+        None => unsafe { std::env::remove_var("PATH") },
+    }
+    let none = kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
+        .expect("lsp_status contesta aunque no haya servidor");
+    assert_eq!(none.state, LspStatusState::NoServer, "{none:?}");
+}
+
+#[test]
+fn lsp_status_says_running_once_the_session_is_up() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let pidfile = dir.path().join("status.pid");
+    let reportfile = dir.path().join("status.report.json");
+    let program = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "normal",
+                    pidfile.display().to_string(),
+                    reportfile.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
+
+    let app = tauri::test::mock_builder()
+        .manage(LspBridge::silent())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("la app de prueba");
+    let bridge = app.state::<LspBridge>();
+    let uri = "file:///tmp/kes51-lsp-status.py";
+
+    let before = kestrel_lib::lsp::bridge::lsp_status("python".to_string(), bridge.clone())
+        .expect("lsp_status contesta antes de arrancar");
+    assert_eq!(before.state, LspStatusState::Stopped, "{before:?}");
+
+    bridge.open(Language::Python, uri, "import os\n");
+    let pid = wait_for_pid(&pidfile);
+
+    let running = kestrel_lib::lsp::bridge::lsp_status("python".to_string(), bridge.clone())
+        .expect("lsp_status contesta la sesión viva");
+    assert_eq!(running.state, LspStatusState::Running, "{running:?}");
+    assert_eq!(
+        running.server.as_deref(),
+        Some(program.display().to_string().as_str())
+    );
+
+    bridge.close(Language::Python, uri);
+    bridge.stop(Language::Python);
+    assert_process_is_gone(pid);
 }

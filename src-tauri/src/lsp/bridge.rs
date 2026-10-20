@@ -26,7 +26,10 @@
 //! which is why [`LspReply`] keeps them apart.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use std::thread;
 
 use serde::Serialize;
@@ -224,6 +227,12 @@ pub struct LspBridge {
     slots: Arc<Mutex<HashMap<Language, Slot>>>,
     sink: EventSink,
     start_options: StartOptions,
+    /// Where every new start takes its generation from: one bridge-wide counter,
+    /// bumped on each `Starting` installed, so a generation names exactly one
+    /// start and never repeats. The guards of `open` and of `drain` compare
+    /// against it, and a constant would make them compare `1 == 1` and let a
+    /// stale start or a stale `Exited` win over the session that replaced it.
+    generations: Arc<AtomicU64>,
 }
 
 impl LspBridge {
@@ -240,6 +249,7 @@ impl LspBridge {
             slots: Arc::new(Mutex::new(HashMap::new())),
             sink,
             start_options,
+            generations: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -316,7 +326,7 @@ impl LspBridge {
                 (Some(launch), Some(server)) => (launch, server),
                 _ => return plan.status(),
             };
-            let generation = 1;
+            let generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
             slots.insert(
                 language,
                 Slot {
@@ -460,15 +470,22 @@ impl LspBridge {
         }
     }
 
-    /// Tell the server `uri` is closed and forget its text.
+    /// Tell the server `uri` is closed and forget everything Kestrel held for it.
+    ///
+    /// The `didClose` goes to a live server only — a session that has already
+    /// died has nobody to tell — but forgetting is unconditional: the uri leaves
+    /// the session's document list and the text map whether or not the server
+    /// was there to hear it, so nothing of the closed document is kept behind.
+    /// This is the same rule [`Self::stop`] applies to the documents of the
+    /// session it ends.
     pub fn close(&self, language: Language, uri: &str) {
         if let Some(client) = self.live_client(language) {
             let _ = client.notify(
                 "textDocument/didClose",
                 json!({ "textDocument": { "uri": uri } }),
             );
-            self.forget_uri(language, uri);
         }
+        self.forget_uri(language, uri);
         self.forget_text(uri);
     }
 
@@ -1128,6 +1145,74 @@ mod tests {
             LspStatusState::Gone,
             "tras limpiar, el siguiente open vuelve a intentarlo (y vuelve a fallar)"
         );
+        bridge.stop(Language::Python);
+    }
+
+    #[test]
+    fn closing_a_document_forgets_its_uri_even_with_the_session_dead() {
+        let _serial = serial_env();
+        let dir = TempDir::new("lsp-bridge-close-dead");
+        let pidfile = dir.path().join("orphan.pid");
+        let reportfile = dir.path().join("orphan.report.json");
+        let program = crate::python::find_python3().expect("python3 disponible");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("fake_lsp_server.py");
+        let launch = ServerLaunch::new(
+            program,
+            vec![
+                fixture.into_os_string(),
+                "orphan".into(),
+                pidfile.clone().into_os_string(),
+                reportfile.into_os_string(),
+            ],
+        );
+        let (client, _events) =
+            LspClient::start(&launch, StartOptions::default()).expect("el servidor arranca");
+        let uri = "file:///tmp/kes51-close-dead.py";
+        let bridge = LspBridge::silent();
+        bridge.slots.lock().expect("poisoned lock").insert(
+            Language::Python,
+            Slot {
+                starting: None,
+                session: Some(Session {
+                    client: client.clone(),
+                    server: Some(launch.program.display().to_string()),
+                    note: None,
+                    documents: vec![uri.to_string()],
+                    generation: 1,
+                }),
+                failure: None,
+            },
+        );
+
+        client
+            .did_open(uri, "python", "import os\n")
+            .expect("el didOpen que el fixture muere por atender");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while client.is_running() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            !client.is_running(),
+            "el fixture se murió solo en el didOpen"
+        );
+
+        bridge.close(Language::Python, uri);
+        let slots = bridge.slots.lock().expect("poisoned lock");
+        let documents = &slots
+            .get(&Language::Python)
+            .expect("la sesión muerta sigue en su slot")
+            .session
+            .as_ref()
+            .expect("la sesión sigue instalada hasta que la cierre el usuario")
+            .documents;
+        assert!(
+            documents.is_empty(),
+            "el uri no se queda en la sesión muerta: {documents:?}"
+        );
+        drop(slots);
         bridge.stop(Language::Python);
     }
 }
