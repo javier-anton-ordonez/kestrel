@@ -622,20 +622,47 @@ mod tests {
     /// decide), así que se cubren las dos propiedades que lo hacían posible:
     /// el guard restaura también si el cuerpo paniquea, y leer y fijar `PATH`
     /// comparten el mismo cerrojo, de modo que no pueden intercalarse.
+    ///
+    /// La restauración se mide contra el valor que el **propio test** capturó
+    /// bajo el cerrojo justo antes de fijarlo, no contra una lectura a pelo del
+    /// ambiente: en el runner paralelo otro test de la lib puede estar
+    /// sosteniendo su [`PathGuard::unset`] —los de `crate::lsp::bridge` lo
+    /// hacen durante todo su cuerpo— y un snapshot sin cerrojo convierte esa
+    /// ventana ajena en un rojo intermitente de este test, que es lo que
+    /// medía el defecto de KES-51 en su segunda forma.
+    ///
+    /// El valor fijado se comprueba leyendo el `PATH` **dentro** del ámbito del
+    /// guard, pero sin volver a tomar el cerrojo: el guard lo sostiene él mismo
+    /// mientras vive y el `Mutex` no es reentrante, así que un `lock_path()`
+    /// anidado sería un autobloqueo. Esa lectura la serializa el propio guard.
     #[test]
     fn path_guard_restores_on_panic_and_shares_the_reader_lock() {
-        let original = std::env::var_os("PATH");
         let temp = crate::test_env::TempDir::new("path-guard-panic");
+        let before = {
+            let held = lock_path();
+            let before = std::env::var_os("PATH");
+            drop(held);
+            before
+        };
         let result = std::panic::catch_unwind(|| {
             let _path = PathGuard::set(temp.path().as_os_str());
+            assert_eq!(
+                std::env::var_os("PATH").as_deref(),
+                Some(temp.path().as_os_str()),
+                "el guard fija el PATH del test mientras vive"
+            );
             panic!("el cuerpo paniquea con el PATH ya fijado");
         });
         assert!(result.is_err(), "el cuerpo del test tenía que paniquear");
-        assert_eq!(
-            std::env::var_os("PATH"),
-            original,
-            "el PATH se restaura aunque el cuerpo paniquee"
-        );
+        {
+            let held = lock_path();
+            assert_eq!(
+                std::env::var_os("PATH"),
+                before,
+                "el PATH vuelve al valor que el test capturó antes de fijarlo, aunque el cuerpo paniquee"
+            );
+            drop(held);
+        }
 
         let held = lock_path();
         let (tx, rx) = std::sync::mpsc::channel::<Option<PathBuf>>();
