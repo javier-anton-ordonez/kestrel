@@ -1074,6 +1074,27 @@
         "Lo que solo se ve en la webview (aspecto del fantasma, sitio real de la caja con una y con ocho filas, alineacion con el caret despues de un salto de linea, comportamiento con scroll y tras pulsar Tab) queda enumerado como verificacion manual pendiente",
         "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con su ticket"
       ]
+    },
+    {
+      "id": "KES-55",
+      "nombre": "El PATH de plan() pasa por el mismo cerrojo que los demas lectores",
+      "descripcion": "Deuda declarada al cerrar KES-51 (2026-10-21), no bloqueante entonces y no cubierta por ningun ticket.\n\nKES-51 dejo la invariante de que todo lector del PATH del proceso pasa por el cerrojo compartido (PATH_LOCK / lock_path() / PathGuard con Drop, en src-tauri/src/python.rs) porque un test que lo fijaba sin que los lectores esperaran hacia que cargo test en paralelo fuera rojo 3 de 4 veces. La corrida final del tester sobre la rama cerrada (919dbae) senalo el unico lector que quedo fuera: src-tauri/src/lsp/bridge.rs:760, en Plan::plan(), que hace std::env::var(\"PATH\") directo. El reviewer lo valoro y lo dio por INERTE hoy, con el razonamiento explicito: los dos tests que llegan ahi (completion_without_a_server_still_answers_from_kestrel y closing_a_document_forgets_its_uri_even_with_the_session_dead) no asertan sobre el valor del PATH ni sobre el campo status que plan() alimenta, asi que la ventana en la que otro test de la lib sostiene PathGuard::unset() no puede voltear ninguna asercion. Es decir: la invariante esta rota en el codigo, pero no hay flake observable hoy.\n\nEste ticket existe para que la deuda no se quede invisible: la invariante que KES-51 vendio como propiedad (todo lector de PATH pasa por el cerrojo) debe ser total, y hoy no lo es. No incluye cambio de comportamiento en produccion mas alla del acceso al PATH.\n\nRuta preferida para cerrarlo, a decidir por el desarrollador tras leer el codigo: que plan() lea el PATH por el mismo camino que python::find_python3 (el helper compartido, o un acceso path_permitted() equivalente al lado de PathGuard), de modo que quede un solo punto de entrada al PATH del proceso; la alternativa que ya usa discovery (recibir el valor de PATH como parametro) es valida si resulta mas limpia, pero entonces debe aplicarse igual en plan() y no dejar dos formas distintas de leerlo.\n\nOrigen: src-tauri/src/lsp/bridge.rs:760, medido el 2026-10-21 con la rama feat/kes-51-lsp-schema-completion ya fusionada a main (4234854).",
+      "estado": "Doing",
+      "prioridad": "P2",
+      "fecha_inicio": "2026-10-21",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "src-tauri/src/lsp/bridge.rs:760 (Plan::plan()) no vuelve a leer el PATH con std::env::var/var_os directo: el acceso pasa por el mismo punto unico que usa python::find_python3 (el helper compartido o un acceso equivalente al lado de PathGuard), de forma que la invariante \"todo lector del PATH del proceso pasa por PATH_LOCK\" es total y comprobable con un grep",
+        "Un test permanente que falle contra el codigo previo demuestra la invariante: con el cerrojo del PATH tomado por otro hilo, una llamada a status()/plan() no puede leer un PATH a medias; si esa interleaving no es expresable de forma determinista, se cubre la propiedad que si lo es (que el lector de plan() toma el cerrojo compartido) y se explica en la descripcion del commit por que",
+        "El comportamiento de produccion no cambia: con PATH normal, el descubrimiento y el estado que plan() calcula devuelven exactamente lo mismo que antes del cambio (ningun test existente de discovery, lsp_conf, lsp_bridge o lsp_client cambia de resultado)",
+        "El binario de produccion no adquiere ningun cerrojo en el camino de plan(): si para compartir el punto unico hace falta un guard, este solo actua en el entorno de test (cfg(test)) como ya hace find_python3, o el acceso es de solo lectura sin bloqueo (comprobarlo con cargo build --bin kestrel y con la lectura del codigo)",
+        "No queda ningun std::env::var(\"PATH\"), std::env::var_os(\"PATH\") ni set_var/remove_var fuera del guard en todo src-tauri/ (grep sobre src/ y tests/), fuera de los propios PathGuard::set/unset/env/Drop",
+        "Regla de comentarios del repo: cero comentarios en el cuerpo del codigo; solo TODO con su ticket, y doc-comments (///) donde aporten",
+        "Baseline verde: cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings y cargo fmt --check (el ticket no toca src/, asi que el baseline de frontend no aplica salvo que el cambio acabe toquelo)",
+        "El defecto era intermitente en su forma original (KES-51: 3 de 4 corridas rojas): la prueba de cierre incluye al menos 5 corridas completas de cargo test en paralelo, todas verdes",
+        "Actualizacion del ADR si procede: docs/adr-014-lsp-client.md no debe quedar afirmando nada sobre el acceso al PATH que el codigo no haga (misma regla que el criterio 10 de KES-51)"
+      ]
     }
   ]
 }
