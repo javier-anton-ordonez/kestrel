@@ -145,24 +145,47 @@ pub(crate) fn config_path() -> PathBuf {
 ///
 /// `PATH` es global al proceso y el runner de cargo es paralelo, así que fijarlo
 /// en un test y leerlo en otro sin el mismo cerrojo hacía fallar la suite: los
-/// tests de [`crate::lsp::bridge`] fijaban un `PATH` falso bajo su propio mutex y
-/// `python::tests::python3()` leía el `PATH` real sin pasar por ninguna guardia
+/// tests de `crate::lsp::bridge` fijaban un `PATH` falso bajo su propio mutex y
+/// un lector de `python3` leía el `PATH` real sin pasar por ninguna guardia
 /// (KES-51, defecto de baseline intermitente). La regla es que **leer y fijar
 /// comparten este mutex**: un test que fija `PATH` impide que otro lo lea a
-/// medias. No hay cerrojo en el binario de producción — [`find_python3`] solo lo
-/// toma en las builds de test.
-pub static PATH_LOCK: Mutex<()> = Mutex::new(());
-
-/// Toma [`PATH_LOCK`], sobrevive a un cerrojo envenenado.
+/// medias.
 ///
-/// Un test que paniquea mientras sostiene el cerrojo lo envenena; recuperar el
-/// guard interior es aquí lo correcto, porque el dato protegido es el `PATH`
-/// —que [`PathGuard`] ya restauró al salir— y no una invariante que el panic
-/// pueda haber roto.
+/// El módulo no lleva `#[cfg(test)]` porque [`PathGuard`] —que vive en la lib de
+/// producción— toma su cerrojo; quien no compila bajo `cfg(test)` es el
+/// [`lock_path`] público de más abajo y, con él, el único intento de producción
+/// de tomarlo. Un binario de integración de `tests/` enlaza la lib **sin**
+/// `cfg(test)`, así que ahí ese `lock_path` no existe y el lector debe tomar la
+/// guardia que sí se exporta, [`PathGuard`] —cuyo `_serial` es este mismo mutex.
+pub(crate) mod path_serial {
+    use std::sync::Mutex;
+
+    pub static PATH_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Toma [`PATH_LOCK`], sobrevive a un cerrojo envenenado.
+    ///
+    /// Un test que paniquea mientras sostiene el cerrojo lo envenena; recuperar
+    /// el guard interior es aquí lo correcto, porque el dato protegido es el
+    /// `PATH` —que [`super::PathGuard`] ya restauró al salir— y no una
+    /// invariante que el panic pueda haber roto.
+    pub fn lock_path() -> std::sync::MutexGuard<'static, ()> {
+        PATH_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+pub use path_serial::PATH_LOCK;
+
+/// Toma el cerrojo del `PATH` del proceso; solo existe bajo `cargo test`.
+///
+/// Es la puerta que un test **interno** de la lib usa para leer el `PATH` bajo
+/// el mismo cerrojo que [`PathGuard`]. Un test de `tests/` no puede llamarla
+/// —en ese binario la lib no compila `cfg(test)`— y en su lugar sostiene un
+/// [`PathGuard`].
+#[cfg(test)]
 pub fn lock_path() -> std::sync::MutexGuard<'static, ()> {
-    PATH_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    path_serial::lock_path()
 }
 
 /// Fija el `PATH` del proceso y lo restaura al salir del ámbito.
@@ -172,22 +195,30 @@ pub fn lock_path() -> std::sync::MutexGuard<'static, ()> {
 /// directorio temporal para **todo el resto del proceso** en cuanto algo
 /// paniquea entre las dos líneas, y a partir de ahí cualquier test que resuelva
 /// `python3` falla en cascada. El `Drop` restaura el valor capturado también en
-/// el camino del panic, que es el que una restauración manual no cubre. El
-/// guard sostiene además [`PATH_LOCK`] mientras vive, de modo que fijar y leer
-/// quedan serializados; mantenerlo como valor del test (`let _guard = ...`) es
-/// lo que extiende esa exclusión a todo el cuerpo.
+/// el camino del panic, que es el que una restauración manual no cubre.
+///
+/// El guard sostiene el cerrojo del `PATH` mientras vive, de modo que fijar y
+/// leer quedan serializados. En un binario de integración es la herramienta
+/// **única**, porque ahí el `#[cfg(test)]` de [`lock_path`] no compila y
+/// [`find_python3`] no se serializa solo: su helper `python3()` resuelve el
+/// camino sosteniendo un `PathGuard`. En el binario de test de la lib, en
+/// cambio, [`find_python3`] ya toma ese cerrojo, así que un `PathGuard` a la vez
+/// se autobloquea —el `Mutex` no es reentrante—.
+///
+/// Vive en la lib, y no en `#[cfg(test)]`, precisamente porque `tests/*.rs` la
+/// necesita en un binario que no compila los tests de la lib.
 pub struct PathGuard {
     _serial: std::sync::MutexGuard<'static, ()>,
     saved: Option<std::ffi::OsString>,
 }
 
 impl PathGuard {
-    /// Fija `PATH` a `value` bajo [`PATH_LOCK`], capturando el valor anterior.
+    /// Fija `PATH` a `value` bajo el cerrojo, capturando el valor anterior.
     pub fn set(value: &std::ffi::OsStr) -> Self {
-        let serial = lock_path();
+        let serial = path_serial::lock_path();
         let saved = std::env::var_os("PATH");
-        // SAFETY: el guard sostiene PATH_LOCK desde aquí hasta su Drop, y todo
-        // lector del PATH en tests pasa por ese mismo cerrojo.
+        // SAFETY: el guard sostiene el cerrojo del PATH desde aquí hasta su
+        // Drop, y todo lector del PATH en tests pasa por ese mismo cerrojo.
         unsafe { std::env::set_var("PATH", value) };
         Self {
             _serial: serial,
@@ -195,15 +226,30 @@ impl PathGuard {
         }
     }
 
-    /// Quita `PATH` del entorno bajo [`PATH_LOCK`] (caso "python3 ausente").
+    /// Quita `PATH` del entorno bajo el cerrojo, lo que mide el caso "python3
+    /// ausente" con independencia del `PATH` real de la máquina.
     pub fn unset() -> Self {
-        let serial = lock_path();
+        let serial = path_serial::lock_path();
         let saved = std::env::var_os("PATH");
         // SAFETY: ver `set`.
         unsafe { std::env::remove_var("PATH") };
         Self {
             _serial: serial,
             saved,
+        }
+    }
+
+    /// Fija `PATH` al `value` de `var`, o lo quita cuando `var` no está, bajo el
+    /// cerrojo, capturando el valor anterior.
+    ///
+    /// El caso "sin `PATH`" no se puede cubrir con [`Self::set`] —una env var no
+    /// tiene un valor OsStr que diga "ausente"— y es el que mide el
+    /// `LspStatusState::NoServer` en un binario de integración, donde el `PATH`
+    /// real de la máquina podría contener un `pylsp` instalado.
+    pub fn env(var: &str) -> Self {
+        match std::env::var_os(var) {
+            Some(value) => Self::set(value.as_os_str()),
+            None => Self::unset(),
         }
     }
 }
@@ -221,10 +267,17 @@ impl Drop for PathGuard {
 
 /// Busca el ejecutable `python3` en el PATH actual.
 ///
-/// En builds de test toma [`PATH_LOCK`] para no leer el `PATH` a medias mientras
+/// En builds de test toma el cerrojo del `PATH` para no leerlo a medias mientras
 /// otro test lo fija; en el binario de producción no adquiere ningún cerrojo (el
 /// `#[cfg(test)]` no compila), así que la app lee el `PATH` real sin coste ni
 /// dependencia de tests.
+///
+/// Un binario de integración enlaza la lib sin `cfg(test)`, de modo que ahí esta
+/// función **no** se serializa sola: el llamador debe resolverla sosteniendo un
+/// [`PathGuard`] —el helper `python3()` de cada `tests/*.rs` lo devuelve junto al
+/// camino para que el orden no se pueda olvidar—. Bajo `cfg(test)`, en cambio,
+/// ya lo toma aquí: sostener un [`PathGuard`] alrededor de esta llamada es un
+/// autobloqueo, porque el `Mutex` no es reentrante.
 pub fn find_python3() -> Option<PathBuf> {
     #[cfg(test)]
     let _serial = lock_path();

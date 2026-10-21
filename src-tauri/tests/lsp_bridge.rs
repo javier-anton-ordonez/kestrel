@@ -18,6 +18,13 @@
 //! `KESTREL_CONFIG_DIR` es global al proceso, así que los tests del override lo
 //! fijan y lo restauran dentro de sí mismos y se serializan con un cerrojo; el
 //! del esquema no lo necesita.
+//!
+//! `PATH` es global igual, y este binario enlaza la lib **sin** `cfg(test)`, así
+//! que el lector de `python3` no se serializa por sí solo: el helper `python3()`
+//! devuelve el `PathGuard` que sostiene el cerrojo junto al camino, y ningún test
+//! resuelve el camino sin él. El test del estado que necesita un `PATH` falso
+//! —y el `NoServer` de su rama final— libera primero ese guard y luego fija el
+//! suyo: el cerrojo es un `Mutex` no reentrante y anidar dos es un autobloqueo.
 
 use std::{
     fs,
@@ -109,8 +116,26 @@ fn fixture() -> PathBuf {
         .join("fake_lsp_server.py")
 }
 
-fn python3() -> PathBuf {
-    kestrel_lib::python::find_python3().expect("python3 disponible en el entorno de test")
+/// El `python3` del PATH real de la máquina, resuelto **bajo** el cerrojo que
+/// serializa los lectores y los fijadores de `PATH`.
+///
+/// En este binario la lib no compila `cfg(test)`, así que
+/// [`kestrel_lib::python::find_python3`] no toma el cerrojo por su cuenta: quien
+/// lo llama tiene que sostener uno. Devuelve el guard junto al camino —en vez
+/// de tomarlo dentro y soltarlo al volver— para que no haya forma de llamar al
+/// lector con el cerrojo suelto: el llamador conserva el binding
+/// (`let (_path_guard, program) = python3();`) y el cerrojo sigue vivo mientras
+/// el test usa el camino.
+///
+/// El guard **no** se anida: `PATH_LOCK` es un `Mutex` no reentrante, así que
+/// un test que necesite su propio `PATH` falso libera este primero
+/// (`drop(_path_guard);`) y solo entonces fija el suyo con otro
+/// [`kestrel_lib::python::PathGuard`]. Anidar los dos es un autobloqueo.
+fn python3() -> (kestrel_lib::python::PathGuard, PathBuf) {
+    let guard = kestrel_lib::python::PathGuard::env("PATH");
+    let program =
+        kestrel_lib::python::find_python3().expect("python3 disponible en el entorno de test");
+    (guard, program)
 }
 
 /// El pid que el fixture escribe nada más arrancar.
@@ -240,7 +265,8 @@ fn the_bridge_runs_a_server_through_the_override_and_leaves_no_child() {
     let config = TempDir::new();
     let pidfile = dir.path().join("normal.pid");
     let reportfile = dir.path().join("normal.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -257,7 +283,6 @@ fn the_bridge_runs_a_server_through_the_override_and_leaves_no_child() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let events: Arc<Mutex<Vec<BridgeEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -369,7 +394,8 @@ fn a_connection_change_takes_the_server_and_its_descendant_with_it() {
     let config = TempDir::new();
     let pidfile = dir.path().join("descendant.pid");
     let reportfile = dir.path().join("descendant.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -386,7 +412,6 @@ fn a_connection_change_takes_the_server_and_its_descendant_with_it() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let bridge = LspBridge::silent();
@@ -424,7 +449,8 @@ fn stopping_every_session_takes_each_server_and_its_descendant_with_it() {
     let python_report = dir.path().join("descendant.report.json");
     let sql_pidfile = dir.path().join("orphan.pid");
     let sql_report = dir.path().join("orphan.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -450,7 +476,6 @@ fn stopping_every_session_takes_each_server_and_its_descendant_with_it() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let bridge = LspBridge::silent();
@@ -492,7 +517,8 @@ fn a_start_in_flight_is_not_started_again() {
     let config = TempDir::new();
     let pidfile = dir.path().join("single.pid");
     let reportfile = dir.path().join("single.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -509,7 +535,6 @@ fn a_start_in_flight_is_not_started_again() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let options = StartOptions {
@@ -565,7 +590,8 @@ fn a_failed_start_stays_reported_and_is_not_retried_behind_the_editor() {
     let config = TempDir::new();
     let pidfile = dir.path().join("die.pid");
     let reportfile = dir.path().join("die.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -582,7 +608,6 @@ fn a_failed_start_stays_reported_and_is_not_retried_behind_the_editor() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let bridge = LspBridge::silent();
@@ -665,7 +690,8 @@ fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
     let config = TempDir::new();
     let pidfile = dir.path().join("generation.pid");
     let reportfile = dir.path().join("generation.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -682,7 +708,6 @@ fn the_gone_of_an_old_session_does_not_paint_over_the_new_one() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let events: Arc<Mutex<Vec<BridgeEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -752,7 +777,8 @@ fn a_start_in_flight_that_comes_back_late_does_not_replace_the_newer_one() {
     let slow_pidfile = dir.path().join("old.pid");
     let new_pidfile = dir.path().join("new.pid");
     let reportfile = dir.path().join("generation.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_for = |pidfile: &Path, delay_ms: u32| {
         serde_json::json!({
             "version": 1,
@@ -775,7 +801,6 @@ fn a_start_in_flight_that_comes_back_late_does_not_replace_the_newer_one() {
         override_for(&slow_pidfile, 400).to_string(),
     )
     .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let bridge = Arc::new(LspBridge::silent());
@@ -830,9 +855,10 @@ fn a_start_in_flight_that_comes_back_late_does_not_replace_the_newer_one() {
 fn lsp_status_answers_over_a_real_state_and_starts_nothing() {
     let empty = TempDir::new();
     let path = TempDir::new();
-    let program = python3();
+    let (path_guard, program) = python3();
     let fake = path.path().join("pylsp");
     fs::copy(&program, &fake).expect("un pylsp de mentira en el PATH");
+    drop(path_guard);
     let _serial = serial_env();
     let _env = ConfigDirGuard::set(empty.path());
 
@@ -850,23 +876,27 @@ fn lsp_status_answers_over_a_real_state_and_starts_nothing() {
             status.server.as_deref(),
             Some(fake.display().to_string().as_str())
         );
+
+        let again =
+            kestrel_lib::lsp::bridge::lsp_status("SQL".to_string(), app.state::<LspBridge>())
+                .expect("el idioma se reconoce sin distinguir mayúsculas");
+        assert_ne!(
+            again.state,
+            LspStatusState::Running,
+            "lsp_status no arranca nada: {again:?}"
+        );
+
+        let unknown =
+            kestrel_lib::lsp::bridge::lsp_status("ruby".to_string(), app.state::<LspBridge>())
+                .expect_err("un idioma que Kestrel no conoce se rechaza");
+        assert!(unknown.contains("ruby"), "{unknown}");
     }
 
-    let again = kestrel_lib::lsp::bridge::lsp_status("SQL".to_string(), app.state::<LspBridge>())
-        .expect("el idioma se reconoce sin distinguir mayúsculas");
-    assert_ne!(
-        again.state,
-        LspStatusState::Running,
-        "lsp_status no arranca nada: {again:?}"
-    );
-
-    let unknown =
-        kestrel_lib::lsp::bridge::lsp_status("ruby".to_string(), app.state::<LspBridge>())
-            .expect_err("un idioma que Kestrel no conoce se rechaza");
-    assert!(unknown.contains("ruby"), "{unknown}");
-
-    let none = kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
-        .expect("lsp_status contesta aunque no haya servidor");
+    let none = {
+        let _path = kestrel_lib::python::PathGuard::unset();
+        kestrel_lib::lsp::bridge::lsp_status("python".to_string(), app.state::<LspBridge>())
+            .expect("lsp_status contesta aunque no haya servidor")
+    };
     assert_eq!(none.state, LspStatusState::NoServer, "{none:?}");
 }
 
@@ -876,7 +906,8 @@ fn lsp_status_says_running_once_the_session_is_up() {
     let config = TempDir::new();
     let pidfile = dir.path().join("status.pid");
     let reportfile = dir.path().join("status.report.json");
-    let program = python3();
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
     let override_file = serde_json::json!({
         "version": 1,
         "servers": {
@@ -893,7 +924,6 @@ fn lsp_status_says_running_once_the_session_is_up() {
     });
     fs::write(config.path().join("lsp.json"), override_file.to_string())
         .expect("el override se escribe");
-    let _serial = serial_env();
     let _config = ConfigDirGuard::set(config.path());
 
     let app = tauri::test::mock_builder()

@@ -923,6 +923,18 @@ mod tests {
             .expect("make it executable");
     }
 
+    /// El `python3` del entorno de test, resuelto bajo el cerrojo del `PATH`.
+    ///
+    /// Es el único camino a `crate::python::find_python3` de este fichero. Aquí
+    /// el cerrojo no se toma a mano: este es el binario de test de la lib, donde
+    /// [`crate::python::find_python3`] ya lo toma él mismo —su `#[cfg(test)]`—, y
+    /// volver a tomarlo con un [`crate::python::PathGuard`] sería un autobloqueo,
+    /// porque el `Mutex` no es reentrante. En `tests/*.rs`, en cambio, la lib se
+    /// enlaza sin `cfg(test)` y el helper sí devuelve el guard.
+    fn python3() -> std::path::PathBuf {
+        crate::python::find_python3().expect("python3 disponible en el entorno de test")
+    }
+
     #[test]
     fn the_language_names_the_frontend_sends_map_ignoring_case() {
         assert_eq!(language_from("python").unwrap(), Language::Python);
@@ -1156,7 +1168,7 @@ mod tests {
         let dir = TempDir::new("lsp-bridge-close-dead");
         let pidfile = dir.path().join("orphan.pid");
         let reportfile = dir.path().join("orphan.report.json");
-        let program = crate::python::find_python3().expect("python3 disponible");
+        let program = python3();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
             .join("fixtures")

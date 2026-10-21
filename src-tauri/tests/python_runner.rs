@@ -21,9 +21,15 @@ const SQLITE_CONN_ID: &str = "c1";
 /// Mutex global para tests que tocan el entorno del proceso (PATH).
 /// Los tests que usan `run_script` (auto-detección de python3 vía PATH) deben
 /// tomarlo para no pisarse entre sí; los de `run_script_with` no lo necesitan.
-/// El `PATH` en sí lo serializa `kestrel_lib::python::PathGuard`, cuyo cerrojo
-/// también toma `find_python3`; este mutex cierra el caso de dos mutadores de
-/// este fichero.
+/// El `PATH` en sí lo serializa `kestrel_lib::python::PathGuard`; este mutex
+/// cierra el caso de dos mutadores de este fichero.
+///
+/// Ojo: `find_python3()` en este binario **no** toma el cerrojo compartido por su
+/// cuenta —la lib se enlaza sin `cfg(test)`—, así que el helper `python3()` lo
+/// toma él mismo; sin él, `python3()` resolvería con el `PATH` falso que
+/// `missing_python3_is_handled_gracefully` deja puesto durante su cuerpo
+/// (defecto intermitente de KES-51, mismo mecanismo que el del binario
+/// `lsp_bridge`).
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 type Event = (Stream, String);
@@ -39,10 +45,18 @@ fn collector() -> (Collected, Arc<kestrel_lib::python::Emit>) {
     (events, emit)
 }
 
+/// El `python3` del `PATH` real, resuelto bajo los dos cerrojos que serializan
+/// el `PATH` de este binario: el mutex de fichero —
+/// que cierra el caso de los dos mutadores locales— y el compartido que
+/// [`kestrel_lib::python::PathGuard`] expone, que aquí hay que tomar a mano
+/// porque la lib se enlaza sin `cfg(test)` y [`find_python3`] no lo toma solo.
+/// Sin él, esta resolución leería el `PATH` falso que
+/// `missing_python3_is_handled_gracefully` deja puesto durante su cuerpo.
 fn python3() -> PathBuf {
-    // La resolución depende del PATH del proceso; toma el candado para no
-    // colisionar con `missing_python3_is_handled_gracefully` (que muta PATH).
-    let _guard = ENV_LOCK.lock().unwrap();
+    let _env = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _path = kestrel_lib::python::PathGuard::env("PATH");
     find_python3().expect("python3 disponible en el entorno de test")
 }
 

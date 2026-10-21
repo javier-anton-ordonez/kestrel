@@ -64,8 +64,19 @@ fn fixture() -> PathBuf {
         .join("fake_lsp_server.py")
 }
 
-fn python3() -> PathBuf {
-    kestrel_lib::python::find_python3().expect("python3 disponible en el entorno de test")
+/// El `python3` del `PATH` real, resuelto **bajo** el cerrojo compartido del
+/// `PATH` y devuelto con él.
+///
+/// Este binario enlaza la lib sin `cfg(test)`, así que
+/// [`kestrel_lib::python::find_python3`] no se serializa sola; el guard viaja
+/// junto al camino para que el llamador no pueda soltarlo antes de usarlo
+/// (KES-51: un lector del `PATH` fuera del cerrojo que usan los mutadores es
+/// rojo intermitente).
+fn python3() -> (kestrel_lib::python::PathGuard, PathBuf) {
+    let guard = kestrel_lib::python::PathGuard::env("PATH");
+    let program =
+        kestrel_lib::python::find_python3().expect("python3 disponible en el entorno de test");
+    (guard, program)
 }
 
 /// El lanzamiento del fixture en un modo, y los dos ficheros que deja.
@@ -78,7 +89,8 @@ fn launch(mode: &str, dir: &TempDir) -> (ServerLaunch, PathBuf, PathBuf) {
         pidfile.clone().into_os_string(),
         reportfile.clone().into_os_string(),
     ];
-    (ServerLaunch::new(python3(), args), pidfile, reportfile)
+    let (_path_guard, program) = python3();
+    (ServerLaunch::new(program, args), pidfile, reportfile)
 }
 
 fn options(startup: Duration) -> StartOptions {
