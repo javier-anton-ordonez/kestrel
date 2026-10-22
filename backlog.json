@@ -1095,6 +1095,30 @@
         "El defecto era intermitente en su forma original (KES-51: 3 de 4 corridas rojas): la prueba de cierre incluye al menos 5 corridas completas de cargo test en paralelo, todas verdes",
         "Actualizacion del ADR si procede: docs/adr-014-lsp-client.md no debe quedar afirmando nada sobre el acceso al PATH que el codigo no haga (misma regla que el criterio 10 de KES-51)"
       ]
+    },
+    {
+      "id": "KES-56",
+      "nombre": "El popup se abre al teclear el punto: los miembros de db. y kestrel. aparecen sin teclear una letra",
+      "descripcion": "Hallazgo del pm al revisar el editor Python con el usuario (2026-10-22): el completado tras el punto NO aparece en el instante en que se teclea el punto, que es justo lo que se pidió.\n\nLo que ya existe, en tres capas:\n- el modulo puro del frontend src/lib/pythonLanguage.ts: completionAt() ofrece los miembros de db. (DB_MEMBERS: query/execute/close) y de kestrel. (KEYSTREL_MEMBERS: los 7 simbolos publicos del helper) cuando el caret esta tras un punto, con su test (pythonLanguage.test.ts:115);\n- el backend src-tauri/src/lsp/kestrel_api.rs: completions(\"kestrel.\", None) y completions(\"db.\", engine) alimentan el campo own del LspReply (bridge.rs:442), con sus propios tests;\n- el servidor LSP, cuando lo hay, responde con los miembros que conoce.\n\nLo que rompe el caso pedido es UNA condicion del componente, src/lib/components/CodeEditor.svelte:169-178: la lista de ofertas solo se calcula si hay una palabra no vacia bajo el caret ((wordAt(text, caret)?.word ?? \"\") === \"\" ? [] : ...). wordAt (src/lib/editorLanguage.ts:63) devuelve null cuando el caracter anterior al caret no es de palabra, y el punto no lo es: al teclear el punto la lista se descarta ENTERA, aunque el backend ya haya respondido con la fuente propia y el servidor. Con una letra ya escrita (kestrel.co) si funciona, por eso el fallo se ve justo al poner el punto y no un segundo despues.\n\nEl arreglo que se pide es el de la condicion de apertura, no el de que se ofrece: la lista de lo que se ofrece tras el punto ya es correcta en las dos capas propias y no hay que reescribirlas.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Al teclear el punto, con el caret inmediatamente despues del ., el popup se abre y ofrece los miembros del receptor: tras kestrel. los 7 simbolos publicos del helper (config_path, connections, find_connection, connect, sqlite, mysql, redis) y tras db. los metodos que la conexion activa tiene de verdad (query, execute, close en SQLite y MySQL; query y close en Redis).",
+        "La apertura tras el punto no depende de que haya servidor LSP: sin servidor, la fuente propia de Kestrel basta para que el popup muestre lo mismo. Con servidor, la lista es la fusion ya acordada (orden servidor -> propio -> suelo, a igual etiqueta gana el servidor, tope POPUP_MAX = 8).",
+        "Las completaciones propias aparecen al instante, sin esperar al servidor: el popup tras el punto no depende del retardo del puente (LSP_DELAY) para enseñar la fuente propia.",
+        "Con un prefijo ya escrito (kestrel.co) el comportamiento no cambia: se ofrece solo lo que casa con el prefijo, en el mismo orden (mas corto primero) y la coincidencia exacta se descarta, como hasta ahora.",
+        "El popup NO se abre en cada espacio ni con un punto cuyo receptor no se conoce (foo.): con la lista vacia no se dibuja nada. El comentario que explica por que se exige una palabra debe actualizarse para decir la verdad de la nueva regla.",
+        "La condicion de apertura vive en un modulo puro con test, no dentro del .svelte: un test que falle contra el codigo actual (punto recién tecleado -> lista vacia) y pase con el arreglo, y otro que compruebe que un espacio o un punto sin receptor known no abren el popup.",
+        "Aceptar una completado tras el punto inserta el texto donde toca: kestrel. + connect deja kestrel.connect (el punto no se duplica ni se pierde) y el fantasma se dibuja tras el caret.",
+        "El popup sigue sin tapar la linea que se esta escribiendo y el fantasma va tras el caret (reglas ya fijadas).",
+        "Cero comentarios en cuerpos de funcion (solo TODO con su ticket); el doc-comment que explica el porque de la nueva regla vive donde toque.",
+        "Baseline de frontend verde: npm test, npm run build, npm run check:ts y npm run check. Si el arreglo toca Rust, tambien cargo build, cargo test, cargo clippy --all-targets --all-features -- -D warnings y cargo fmt --all --check, y en ese caso el cambio de contrato del backend (los seis comandos y el LspReply) queda escrito en la descripcion.",
+        "Sin cambios de contrato en el backend si el arreglo es solo de frontend: LspReply, los seis comandos LSP y la fusion de lspCompletion.ts quedan como estan.",
+        "Lo que solo se ve en la webview (el popup dibujado en pantalla en el instante del punto) se anota como punto manual en KES-48, que ya tiene 18 criterios; el resto queda cubierto por tests."
+      ]
     }
   ]
 }
