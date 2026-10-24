@@ -736,12 +736,30 @@ impl LspBridge {
     }
 }
 
+/// The process PATH as discovery wants it: the single accessor
+/// [`crate::python::path_env`], which takes the shared lock under `cargo test`
+/// (KES-51/KES-55) so no reader of the PATH can see one half set.
+///
+/// The conversion keeps the answer `std::env::var("PATH").unwrap_or_default()`
+/// gave before: a PATH that is absent or not valid UTF-8 is the empty string,
+/// which discovery reads as "nothing to look in".
+fn process_path() -> String {
+    crate::python::path_env()
+        .and_then(|path| path.into_string().ok())
+        .unwrap_or_default()
+}
+
 /// What to run for `language`: the user's override first, PATH discovery after it.
 ///
 /// The override wins when it names a server for the language. A file that is
 /// there but unusable is not silence — its complaint travels in `note` and is
 /// shown by the status line (§8) — and discovery still answers, so a broken
 /// override does not cost the user the server they do have.
+///
+/// The plan **reads** the environment and never writes it: the override file
+/// is read, the PATH is read through [`crate::python::path_env`], and no
+/// variable is touched. The only lock on that way is the shared PATH lock,
+/// which the PATH accessor takes under `cargo test` (KES-55).
 fn plan(language: Language) -> Plan {
     let mut note = None;
     match lsp_conf::read(&lsp_conf::override_path()) {
@@ -757,7 +775,7 @@ fn plan(language: Language) -> Plan {
         Ok(None) => {}
         Err(reason) => note = Some(reason),
     }
-    match discovery::discover(language, &std::env::var("PATH").unwrap_or_default()) {
+    match discovery::discover(language, &process_path()) {
         Some(command) => Plan {
             launch: Some(ServerLaunch::from(&command)),
             server: Some(command.program.display().to_string()),
@@ -888,6 +906,10 @@ mod tests {
     /// this for its whole body. `PATH` is no longer covered here: it moved to
     /// [`crate::python::PathGuard`], whose lock the module that *reads* `PATH`
     /// also takes, which is what the private mutex here could not do.
+    ///
+    /// It is private to this module on purpose: the production path
+    /// (`status()` → `plan()`) cannot take it, so a test that holds it and
+    /// waits for another thread can only be waiting for the PATH lock.
     static ENV: Mutex<()> = Mutex::new(());
 
     fn serial_env() -> std::sync::MutexGuard<'static, ()> {
@@ -1035,6 +1057,85 @@ mod tests {
             assert_eq!(status.reason, None);
         }
         assert!(bridge.slots.lock().expect("poisoned lock").is_empty());
+    }
+
+    /// KES-55: the PATH read by `plan()` goes through the same shared lock as
+    /// `crate::python::find_python3`, so the KES-51 invariant holds (every
+    /// reader of the process PATH waits for the one that sets it).
+    ///
+    /// There is no deterministic way to force the real interleaving — the
+    /// scheduler decides — so the test covers the property that is
+    /// deterministic: with the PATH lock held by this thread, `status()` of a
+    /// language with no session (which resolves its plan via discovery) cannot
+    /// finish while the lock is held. Before the fix the reader did
+    /// `std::env::var("PATH")` directly and returned at once; with the fix it
+    /// waits on the shared PATH lock.
+    ///
+    /// The production path (`status()` -> `plan()`) does not take the private
+    /// `ENV` mutex, so the only lock it can be blocked on is the PATH lock.
+    #[test]
+    fn a_status_that_needs_discovery_waits_for_the_path_lock() {
+        let config = TempDir::new("lsp-bridge-path-lock");
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
+
+        fn status_of_python_in_another_thread() -> std::sync::mpsc::Receiver<LspStatusState> {
+            let (tx, rx) = std::sync::mpsc::channel::<LspStatusState>();
+            std::thread::spawn(move || {
+                let _ = tx.send(LspBridge::silent().status(Language::Python).state);
+            });
+            rx
+        }
+
+        let held = crate::python::lock_path();
+        let rx = status_of_python_in_another_thread();
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "status() plan cannot read PATH while another holds the shared lock"
+        );
+        drop(held);
+        let state = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("once the PATH lock is released, status() plan resolves");
+        assert!(
+            matches!(state, LspStatusState::NoServer | LspStatusState::Stopped),
+            "without a session and no server on PATH, discovery answers nothing to start: {state:?}"
+        );
+    }
+
+    #[test]
+    fn process_path_treats_absent_or_non_utf8_path_as_empty() {
+        let config = TempDir::new("lsp-bridge-path-utf8");
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
+
+        {
+            let _path = crate::python::PathGuard::unset();
+            let bridge = LspBridge::silent();
+            for language in [Language::Python, Language::Sql] {
+                let status = bridge.status(language);
+                assert_eq!(status.state, LspStatusState::NoServer);
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let _path =
+                crate::python::PathGuard::set(std::ffi::OsStr::from_bytes(b"/tmp/kestrel-\xff"));
+            let bridge = LspBridge::silent();
+            for language in [Language::Python, Language::Sql] {
+                let status = bridge.status(language);
+                assert_eq!(status.state, LspStatusState::NoServer);
+            }
+        }
     }
 
     #[test]

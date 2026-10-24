@@ -177,6 +177,44 @@ pub(crate) mod path_serial {
 
 pub use path_serial::PATH_LOCK;
 
+/// El `PATH` que un hilo se ha instalado a sí mismo.
+///
+/// Un [`PathGuard`] instala el `PATH` falso del test **en el proceso** —para
+/// que lo vean también los hijos— y además lo anota en el hilo que lo
+/// instaló. La anotación es lo que deja que ese mismo hilo lea el `PATH` sin
+/// tomar el cerrojo que el propio guard sostiene: el cerrojo no es reentrante,
+/// así que un lector que lo tomara dentro del ámbito del guard se colgaría.
+/// Un hilo distinto del que instaló el guard no tiene anotación: lee el
+/// `PATH` del proceso tomándolo el cerrojo, y espera a que el guard se
+/// suelte — que es la invariante de KES-51.
+#[derive(Clone)]
+enum OwnPath {
+    /// El hilo no instaló ningún `PATH`: el lector lee el del proceso.
+    Inherit,
+    /// El hilo se instaló un `PATH`; `None` es "no hay `PATH`".
+    Installed(Option<std::ffi::OsString>),
+}
+
+thread_local! {
+    static OWN_PATH: std::cell::RefCell<OwnPath> =
+        const { std::cell::RefCell::new(OwnPath::Inherit) };
+}
+
+/// El `PATH` instalado por este hilo, si lo hay.
+fn own_path() -> OwnPath {
+    OWN_PATH.with(|cell| cell.borrow().clone())
+}
+
+/// Anota el `PATH` instalado por este hilo y devuelve el que había antes.
+fn install_own_path(path: Option<std::ffi::OsString>) -> OwnPath {
+    OWN_PATH.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), OwnPath::Installed(path)))
+}
+
+/// Devuelve al hilo la anotación que tenía antes de que el guard la tocara.
+fn restore_own_path(previous: OwnPath) {
+    OWN_PATH.with(|cell| *cell.borrow_mut() = previous);
+}
+
 /// Toma el cerrojo del `PATH` del proceso; solo existe bajo `cargo test`.
 ///
 /// Es la puerta que un test **interno** de la lib usa para leer el `PATH` bajo
@@ -205,24 +243,33 @@ pub fn lock_path() -> std::sync::MutexGuard<'static, ()> {
 /// cambio, [`find_python3`] ya toma ese cerrojo, así que un `PathGuard` a la vez
 /// se autobloquea —el `Mutex` no es reentrante—.
 ///
+/// Para que el hilo que instala el `PATH` falso pueda **leerlo** sin tomar el
+/// cerrojo que el propio guard sostiene, el guard anota el valor en ese hilo
+/// ([`OwnPath`]): ese hilo lee su propia anotación y ningún otro la ve. Un
+/// hilo ajeno no tiene anotación y lee el `PATH` del proceso tomándolo el
+/// cerrojo, con lo que espera a que el guard se suelte.
+///
 /// Vive en la lib, y no en `#[cfg(test)]`, precisamente porque `tests/*.rs` la
 /// necesita en un binario que no compila los tests de la lib.
 pub struct PathGuard {
     _serial: std::sync::MutexGuard<'static, ()>,
     saved: Option<std::ffi::OsString>,
+    own: OwnPath,
 }
 
 impl PathGuard {
     /// Fija `PATH` a `value` bajo el cerrojo, capturando el valor anterior.
     pub fn set(value: &std::ffi::OsStr) -> Self {
         let serial = path_serial::lock_path();
-        let saved = std::env::var_os("PATH");
+        let saved = read_path();
         // SAFETY: el guard sostiene el cerrojo del PATH desde aquí hasta su
         // Drop, y todo lector del PATH en tests pasa por ese mismo cerrojo.
         unsafe { std::env::set_var("PATH", value) };
+        let own = install_own_path(Some(value.to_os_string()));
         Self {
             _serial: serial,
             saved,
+            own,
         }
     }
 
@@ -230,12 +277,14 @@ impl PathGuard {
     /// ausente" con independencia del `PATH` real de la máquina.
     pub fn unset() -> Self {
         let serial = path_serial::lock_path();
-        let saved = std::env::var_os("PATH");
+        let saved = read_path();
         // SAFETY: ver `set`.
         unsafe { std::env::remove_var("PATH") };
+        let own = install_own_path(None);
         Self {
             _serial: serial,
             saved,
+            own,
         }
     }
 
@@ -262,26 +311,65 @@ impl Drop for PathGuard {
             Some(value) => unsafe { std::env::set_var("PATH", value) },
             None => unsafe { std::env::remove_var("PATH") },
         }
+        restore_own_path(std::mem::replace(&mut self.own, OwnPath::Inherit));
     }
 }
 
-/// Busca el ejecutable `python3` en el PATH actual.
+/// El `PATH` del proceso leído del ambiente: el **único** punto de la lib que
+/// lo lee.
 ///
-/// En builds de test toma el cerrojo del `PATH` para no leerlo a medias mientras
-/// otro test lo fija; en el binario de producción no adquiere ningún cerrojo (el
-/// `#[cfg(test)]` no compila), así que la app lee el `PATH` real sin coste ni
-/// dependencia de tests.
+/// Vive aparte de [`path_env`] porque lo leen tres cosas con Cerrojos
+/// distintos: el propio [`path_env`] —que además toma el cerrojo—, el guard,
+/// que lo lee para guardar el valor anterior, y el test de KES-51, que lo lee
+/// con el cerrojo ya tomado: un lector que tomara el cerrojo dentro de ese
+/// ámbito se colgaría, porque el `Mutex` no es reentrante.
+fn read_path() -> Option<std::ffi::OsString> {
+    std::env::var_os("PATH")
+}
+
+/// El `PATH` del proceso: **el único punto de lectura** de toda la lib.
 ///
-/// Un binario de integración enlaza la lib sin `cfg(test)`, de modo que ahí esta
-/// función **no** se serializa sola: el llamador debe resolverla sosteniendo un
-/// [`PathGuard`] —el helper `python3()` de cada `tests/*.rs` lo devuelve junto al
-/// camino para que el orden no se pueda olvidar—. Bajo `cfg(test)`, en cambio,
-/// ya lo toma aquí: sostener un [`PathGuard`] alrededor de esta llamada es un
-/// autobloqueo, porque el `Mutex` no es reentrante.
-pub fn find_python3() -> Option<PathBuf> {
+/// La invariante de KES-51 (y su cierre en KES-55) es que **todo** lector del
+/// `PATH` del proceso pasa por aquí: [`find_python3`] y el plan de
+/// `crate::lsp::bridge` no tocan el ambiente por su cuenta, así que no hay una
+/// segunda forma de leerlo que pudiera saltarse el cerrojo.
+///
+/// Hay dos maneras de responder, y ninguna se salta el cerrojo:
+///
+/// - Si el hilo se instaló un `PATH` con un [`PathGuard`], la respuesta es esa
+///   anotación ([`OwnPath`]). El hilo ya sostiene el cerrojo —el guard lo
+///   tomó— y el `Mutex` no es reentrante: volver a tomarlo dentro del ámbito
+///   del guard sería un autobloqueo.
+/// - Si no, la respuesta es el `PATH` del proceso. En el binario de test de la
+///   lib la lectura **toma el cerrojo**, con lo que un lector espera a que el
+///   guard que fijó el `PATH` se suelte y nunca lo ve a medias. En el binario
+///   de producción el `#[cfg(test)]` no compila y la lectura no adquiere
+///   cerrojo alguno: la app lee su `PATH` real sin coste ni dependencia de
+///   tests.
+///
+/// Un binario de integración enlaza la lib sin `cfg(test)`, así que ahí la
+/// lectura del `PATH` del proceso **no** se serializa sola: el llamador debe
+/// resolverla sosteniendo un [`PathGuard`] —el helper `python3()` de cada
+/// `tests/*.rs` lo devuelve junto al camino para que el orden no se pueda
+/// olvidar—. Queda fuera de la serialización, por tanto, un lector de otro
+/// hilo que lea el `PATH` del proceso sin anotación propia mientras otro
+/// hilo sostiene un guard. En los tres binarios de integración afectados
+/// (`lsp_bridge`, `lsp_client`, `python_runner`) ninguna aserción depende de
+/// esa lectura: las que dependen del `PATH` las hace el propio hilo que
+/// instala el guard, y las demás no lo miran. El hueco, por tanto, no puede
+/// voltear ninguna.
+pub fn path_env() -> Option<std::ffi::OsString> {
+    if let OwnPath::Installed(path) = own_path() {
+        return path;
+    }
     #[cfg(test)]
     let _serial = lock_path();
-    find_python3_from(std::env::var_os("PATH")?.as_ref())
+    read_path()
+}
+
+/// Busca el ejecutable `python3` en el `PATH` actual, leído por [`path_env`].
+pub fn find_python3() -> Option<PathBuf> {
+    find_python3_from(path_env()?.as_ref())
 }
 
 /// Busca `python3` en un PATH dado (inyectable para tests).
@@ -634,20 +722,22 @@ mod tests {
     /// El valor fijado se comprueba leyendo el `PATH` **dentro** del ámbito del
     /// guard, pero sin volver a tomar el cerrojo: el guard lo sostiene él mismo
     /// mientras vive y el `Mutex` no es reentrante, así que un `lock_path()`
-    /// anidado sería un autobloqueo. Esa lectura la serializa el propio guard.
+    /// anidado sería un autobloqueo. Esa lectura la serializa el propio guard,
+    /// y pasa por [`read_path`], el único punto del módulo que lee el `PATH` del
+    /// ambiente.
     #[test]
     fn path_guard_restores_on_panic_and_shares_the_reader_lock() {
         let temp = crate::test_env::TempDir::new("path-guard-panic");
         let before = {
             let held = lock_path();
-            let before = std::env::var_os("PATH");
+            let before = read_path();
             drop(held);
             before
         };
         let result = std::panic::catch_unwind(|| {
             let _path = PathGuard::set(temp.path().as_os_str());
             assert_eq!(
-                std::env::var_os("PATH").as_deref(),
+                read_path().as_deref(),
                 Some(temp.path().as_os_str()),
                 "el guard fija el PATH del test mientras vive"
             );
@@ -657,7 +747,7 @@ mod tests {
         {
             let held = lock_path();
             assert_eq!(
-                std::env::var_os("PATH"),
+                read_path(),
                 before,
                 "el PATH vuelve al valor que el test capturó antes de fijarlo, aunque el cuerpo paniquee"
             );

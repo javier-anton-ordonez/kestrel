@@ -97,6 +97,10 @@ Discovery is per language, in a documented order, over the PATH:
 - `discover(language, path)` takes the PATH as a parameter: the caller reads the
   process PATH, and the tests run against a directory they built, not against
   whatever the machine has installed.
+- The caller reads that PATH through the one accessor (`python::path_env`),
+  never with `std::env::var` on its own. Under test the accessor waits on the
+  shared PATH lock, so a `status()` that has to discover cannot read a PATH a
+  test is midway through setting; the production binary takes no lock there.
 - Nothing found is `None` — the answer §8 reports.
 
 The SQL server is optional in v1: when it is absent, SQL still completes from
