@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { lineColumnAt, replaceRange, tokenAt, wordAt, type Token } from "./editorLanguage.ts";
+import {
+  completionSpan,
+  lineColumnAt,
+  opensCompletionAt,
+  replaceRange,
+  tokenAt,
+  wordAt,
+  type Token,
+} from "./editorLanguage.ts";
 
 const QUOTED: Token[] = [
   { kind: "identifier", text: "name", start: 0 },
@@ -53,4 +61,29 @@ test("lines and columns count from one, as engines and the gutter do", () => {
   assert.deepEqual(lineColumnAt("a\nbb\nccc", 0), { line: 1, column: 1 });
   assert.deepEqual(lineColumnAt("a\nbb\nccc", 3), { line: 2, column: 2 });
   assert.deepEqual(lineColumnAt("a\nbb\nccc", 7), { line: 3, column: 3 });
+});
+
+test("a box may open at the end of a word and right after a dot, and nowhere else", () => {
+  assert.equal(opensCompletionAt("kestrel.co", 10), true, "a word is being written");
+  assert.equal(opensCompletionAt("kestrel.", 8), true, "the dot is the moment itself");
+  assert.equal(opensCompletionAt("select * from users.", 20), true);
+  assert.equal(opensCompletionAt("select ", 7), false, "a space must not open a box");
+  assert.equal(opensCompletionAt("select * ", 9), false);
+  assert.equal(opensCompletionAt("", 0), false, "an empty buffer has nothing to offer");
+  assert.equal(opensCompletionAt("users.i", 7), true);
+});
+
+test("the span a completion takes ends at the caret, receiver included", () => {
+  assert.deepEqual(completionSpan("us", 2, "user"), { start: 0, end: 2 });
+  assert.deepEqual(completionSpan("kestrel.", 8, "connect"), { start: 8, end: 8 });
+  assert.deepEqual(completionSpan("kestrel.co", 10, "connect"), { start: 8, end: 10 });
+  assert.deepEqual(completionSpan("select * from users.", 20, "users.id"), {
+    start: 14,
+    end: 20,
+  });
+  assert.deepEqual(completionSpan("select * from users.i", 21, "users.id"), {
+    start: 14,
+    end: 21,
+  });
+  assert.equal(completionSpan("select ", 7, "select"), null, "no word, no dot: nothing to take");
 });

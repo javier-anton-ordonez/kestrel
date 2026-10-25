@@ -68,6 +68,47 @@ export function wordAt(text: string, caret: number): { word: string; start: numb
 }
 
 /**
+ * Whether a completion box may open at the caret: at the end of a word, or
+ * right after a dot.
+ *
+ * The dot is not a word character, so the caret sitting on one has no word
+ * under it — and that is exactly the moment Python answers with the members of
+ * `db` or `kestrel` and SQL with the columns of a table. Anywhere else, with
+ * neither a word nor a dot, there is nothing to complete: offering every
+ * keyword at a space would be a box nobody reads.
+ */
+export function opensCompletionAt(text: string, caret: number): boolean {
+  if (wordAt(text, caret) !== null) return true;
+  return caret > 0 && text[caret - 1] === ".";
+}
+
+/**
+ * The range a completion's label writes over: the word under the caret, and
+ * also the receiver before a dot when the caret sits on one — accepting
+ * `users.id` on `users.` must rewrite the receiver the label names, not write
+ * it a second time.
+ *
+ * `null` when the caret is not at a completion at all.
+ */
+export function completionSpan(
+  text: string,
+  caret: number,
+  label: string,
+): { start: number; end: number } | null {
+  const word = wordAt(text, caret);
+  if (word === null && !opensCompletionAt(text, caret)) return null;
+  let start = word?.start ?? caret;
+  const dot = label.indexOf(".");
+  if (dot > 0) {
+    const receiver = label.slice(0, dot);
+    const before = text.slice(0, start);
+    if (before.endsWith(`${receiver}.`)) start -= receiver.length + 1;
+    else if (before.endsWith(receiver)) start -= receiver.length;
+  }
+  return { start, end: caret };
+}
+
+/**
  * Whether a token closes itself, as opposed to running because the text ran
  * out.
  *

@@ -70,6 +70,28 @@ test("a suggestion is taken at the word's start, whatever the caret did inside i
   assert.equal(completionEdit("select ", 7, "select"), null);
 });
 
+test("a caret on a dot takes the label whole instead of doing nothing", () => {
+  assert.deepEqual(completionEdit("kestrel.", 8, "connect"), {
+    text: "kestrel.connect",
+    caret: 15,
+  });
+  assert.deepEqual(completionEdit("select * from users.", 20, "users.id"), {
+    text: "select * from users.id",
+    caret: 22,
+  });
+  assert.deepEqual(completionEdit("select * from users.i", 21, "users.id"), {
+    text: "select * from users.id",
+    caret: 22,
+  });
+});
+
+test("the ghost after a dot shows only what is not written yet", () => {
+  assert.equal(ghostText("kestrel.", 8, "connect"), "connect");
+  assert.equal(ghostText("select * from users.", 20, "users.id"), "id");
+  assert.equal(ghostText("select * from users.i", 21, "users.id"), "d");
+  assert.equal(ghostText("select ", 7, "select"), null);
+});
+
 test("the ghost is spliced at the end of the word the caret closes", () => {
   assert.deepEqual(layerPieces(TOKENS, 9, "er"), [
     { key: "token:0", kind: "keyword", text: "select" },

@@ -45,7 +45,7 @@
   import { lspClose, lspCompletion, lspOpen, lspStop, type LspStatus } from "../api";
   import {
     lineColumnAt,
-    wordAt,
+    opensCompletionAt,
     type Completion,
     type EditorLanguage,
   } from "../editorLanguage";
@@ -160,14 +160,16 @@
   );
 
   /**
-   * The popup asks for completions only while a word is being written in insert
-   * mode. With nothing under the caret the answer would be every keyword and
-   * every name of the connection, which is a list nobody reads and a popup that
-   * opens on every space; what belongs inside a literal is the language's call,
-   * not the component's.
+   * The popup asks for completions while a word is being written in insert mode
+   * and the instant the caret sits on a dot — which is when Python answers with
+   * the members of `db` or `kestrel` and SQL with the columns of a table, and
+   * the caret has no word under it there. With neither a word nor a dot, on a
+   * space, the answer would be every keyword and every name of the connection,
+   * a list nobody reads and a box that opens on every keystroke; what belongs
+   * inside a literal is the language's call, not the component's.
    */
   const offers = $derived<Completion[]>(
-    !inserting(vim) || (wordAt(text, caret)?.word ?? "") === ""
+    !inserting(vim) || !opensCompletionAt(text, caret)
       ? []
       : mergeCompletions(
           lspServer,
