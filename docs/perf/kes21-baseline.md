@@ -87,7 +87,7 @@ TBD - requires live containers (per ADR-002 §4). Not available in current envir
   3. Line ~178: calls `introspect_primary_key()`
   4. Line ~179-185: calls `introspect_indexes()`
 - Similar pattern in MySQL. Also schema introspection does separate PRAGMA/information_schema queries per object.
-- **Potential optimization:** Cache schema metadata, combine introspection queries, or reuse information.
+- **Potential optimization:** Cache schema metadata, combine introspection queries, or reuse information. (SQLite schema introspection: unified PRAGMA table_info + per-connection cache added in this branch)
 
 ### 3. Opening new database connections for every request
 - **Impact:** Connection setup overhead, especially for remote DBs (MySQL) and repeated operations

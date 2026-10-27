@@ -30,10 +30,10 @@ TMPDIR=../target/tmp cargo run --example bench_kes21
 ## Resultados baseline (SQLite, 1M filas)
 | Medición | Resultado | Notas |
 |---|---|---|
-| connect[0-2] | ~39-70µs | Muy rápido |
-| schema[0-2] | ~596-628µs | 1 tabla, 6 columnas. PRAGMA-based |
-| first_page[0-2] (sin orden) | ~5.23-5.96ms | 1000 filas, COUNT(*) + SELECT * + LIMIT/OFFSET |
-| first_page_sorted_idx[0-2] (email, idx) | ~5.48-5.65ms | Con índice en columna ordenada |
+| connect[0-2] | ~35-59µs | Muy rápido |
+| schema[0-2] | ~509-525µs | 1 tabla, 6 columnas. PRAGMA-based (una pasada + caché por conexión) |
+| first_page[0-2] (sin orden) | ~5.79-7.14ms | 1000 filas, COUNT(*) + SELECT * + LIMIT/OFFSET (usa columnas/PK cacheados) |
+| first_page_sorted_idx[0-2] (email, idx) | ~5.24-6.15ms | Con índice en columna ordenada |
 
 ## Notas
 - El grid ya limita a 1000 filas y usa spawn_blocking
