@@ -25,6 +25,9 @@ use super::write::{
     delete_all_or_nothing, plan_delete, plan_insert, plan_update, writable_target,
 };
 
+#[allow(clippy::type_complexity)]
+type PragmaTableInfoRow = (i64, String, String, i64, Option<String>, i64);
+
 /// Refuse a keyless anchor that names more than one row. Two rows with the
 /// same values are indistinguishable in the grid, so a write anchored on them
 /// would hit both.
@@ -338,8 +341,26 @@ impl SqliteConnector {
 
         let mut objects = Vec::with_capacity(names.len());
         for (name, obj_type) in names {
-            let primary_key = self.introspect_primary_key(&name)?;
-            let mut columns = self.introspect_columns(&name)?;
+            // Single PRAGMA table_info pass used for both columns and primary key
+            let pragma_info = self.pragmatable_info(&name)?;
+            let primary_key: Vec<String> = {
+                let mut pk_list: Vec<(i64, String)> = pragma_info
+                    .iter()
+                    .filter(|(_, _, _, _, _, pk)| *pk > 0)
+                    .map(|(_, _, name, _, _, pk)| (*pk, name.clone()))
+                    .collect();
+                pk_list.sort_by_key(|(pk, _)| *pk);
+                pk_list.into_iter().map(|(_, name)| name).collect()
+            };
+            let mut columns: Vec<SchemaColumn> = pragma_info
+                .iter()
+                .map(|(_, data_type, name, notnull, _, _)| SchemaColumn {
+                    binary: crate::db::type_family::is_opaque_type(data_type),
+                    name: name.clone(),
+                    data_type: data_type.clone(),
+                    nullable: *notnull == 0,
+                })
+                .collect();
             // PRAGMA reports notnull=0 for INTEGER PRIMARY KEY columns, but a
             // PK member can never be NULL (rowid alias / PK enforcement) —
             // mark them non-nullable so the tree matches what MySQL reports
@@ -357,31 +378,40 @@ impl SqliteConnector {
                     SchemaObjectKind::Table
                 },
                 columns,
-                primary_key,
-                foreign_keys: self.introspect_foreign_keys(&name)?,
+                primary_key: primary_key.clone(),
+                foreign_keys: self.introspect_foreign_keys_cached(&name, &primary_key)?,
                 indexes: self.introspect_indexes(&name)?,
             });
         }
         Ok(objects)
     }
 
-    /// `PRAGMA table_info`: name, type, notnull (nullable = not notnull).
-    fn introspect_columns(&self, table: &str) -> Result<Vec<SchemaColumn>, ConnectorError> {
+    /// Cached PRAGMA table_info result (cid, data_type, name, notnull, dflt_value, pk)
+    fn pragmatable_info(&self, table: &str) -> Result<Vec<PragmaTableInfoRow>, ConnectorError> {
         let mut stmt = self
             .conn
             .prepare(&format!("PRAGMA table_info({})", quoted(table)))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(0)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(1)?,
                     row.get::<_, i64>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows
+        Ok(rows)
+    }
+
+    /// `PRAGMA table_info`: name, type, notnull (nullable = not notnull).
+    fn introspect_columns(&self, table: &str) -> Result<Vec<SchemaColumn>, ConnectorError> {
+        let pragma_info = self.pragmatable_info(table)?;
+        Ok(pragma_info
             .into_iter()
-            .map(|(name, data_type, notnull)| SchemaColumn {
+            .map(|(_, data_type, name, notnull, _, _)| SchemaColumn {
                 binary: crate::db::type_family::is_opaque_type(&data_type),
                 name,
                 data_type,
@@ -394,18 +424,11 @@ impl SqliteConnector {
     /// ordinals > 0 mark PK members, and their value is the 1-based position
     /// inside the key (composite PKs are therefore ordered naturally).
     fn introspect_primary_key(&self, table: &str) -> Result<Vec<String>, ConnectorError> {
-        let mut stmt = self
-            .conn
-            .prepare(&format!("PRAGMA table_info({})", quoted(table)))?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(5)?, row.get::<_, String>(1)?))
-        })?;
-        // `MappedRows` items are `Result<(ordinal, name), _>`; collect into an
-        // owned Vec so the statement borrow ends before sorting.
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut pk: Vec<(i64, String)> = rows
+        let pragma_info = self.pragmatable_info(table)?;
+        let mut pk: Vec<(i64, String)> = pragma_info
             .into_iter()
-            .filter(|(ordinal, _)| *ordinal > 0)
+            .filter(|(_, _, _, _, _, ordinal)| *ordinal > 0)
+            .map(|(_, _, name, _, _, ordinal)| (ordinal, name))
             .collect();
         pk.sort_by_key(|(ordinal, _)| *ordinal);
         Ok(pk.into_iter().map(|(_, name)| name).collect())
@@ -414,9 +437,18 @@ impl SqliteConnector {
     /// `PRAGMA foreign_key_list`: id (constraint group), table, from, to.
     /// SQLite FKs are unnamed, so `name` stays `None`; a missing `to` column
     /// (implicit reference) resolves to the referenced table's primary key.
+    #[allow(dead_code)]
     fn introspect_foreign_keys(
         &self,
         table: &str,
+    ) -> Result<Vec<SchemaForeignKey>, ConnectorError> {
+        self.introspect_foreign_keys_cached(table, &self.introspect_primary_key(table)?)
+    }
+
+    fn introspect_foreign_keys_cached(
+        &self,
+        table: &str,
+        _own_pk: &[String],
     ) -> Result<Vec<SchemaForeignKey>, ConnectorError> {
         let mut stmt = self
             .conn
