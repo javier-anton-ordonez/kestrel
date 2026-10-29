@@ -14,6 +14,9 @@
 //! `query_drop` — the text protocol — while every write stays a prepared
 //! statement.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use mysql::consts::CapabilityFlags;
 use mysql::params;
 use mysql::prelude::*;
@@ -31,6 +34,12 @@ use super::write::{
     BindValue, DeleteRowsRequest, InsertRowRequest, UpdateRowRequest, WritePlan, WriteTarget,
     delete_all_or_nothing, plan_delete, plan_insert, plan_update, writable_target,
 };
+
+#[derive(Clone)]
+struct TableMeta {
+    primary_key: Vec<String>,
+    columns: Vec<SchemaColumn>,
+}
 
 /// Refuse a keyless anchor that names more than one row.
 ///
@@ -59,6 +68,7 @@ fn require_unique_row(conn: &mut Conn, plan: &WritePlan) -> Result<(), Connector
 pub struct MySqlConnector {
     conn: Conn,
     database: String,
+    table_meta: RefCell<HashMap<String, TableMeta>>,
 }
 
 impl MySqlConnector {
@@ -124,6 +134,7 @@ impl MySqlConnector {
         Ok(Self {
             conn,
             database: database.to_string(),
+            table_meta: RefCell::new(HashMap::new()),
         })
     }
 }
@@ -232,7 +243,7 @@ impl Connector for MySqlConnector {
         let filter = table_filter_clause(
             dialect,
             &request.filters,
-            &self.introspect_columns(&request.table)?,
+            &self.cached_columns(&request.table)?,
         )?;
 
         let count_query = format!("SELECT COUNT(*) FROM {table}{}", filter.where_clause);
@@ -256,7 +267,7 @@ impl Connector for MySqlConnector {
         let columns = self
             .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), &[])?
             .columns;
-        let primary_key = self.introspect_primary_key(&request.table)?;
+        let primary_key = self.cached_primary_key(&request.table)?;
         let unique_keys: Vec<Vec<String>> = self
             .introspect_indexes(&request.table)?
             .into_iter()
@@ -284,6 +295,7 @@ impl Connector for MySqlConnector {
     /// is bound as a parameter (it comes from the saved connection, so it is
     /// never interpolated into SQL).
     fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
+        self.table_meta.borrow_mut().clear();
         let objects = self.introspect_objects()?;
         Ok(SchemaTree {
             database: self.database.clone(),
@@ -341,12 +353,41 @@ impl Connector for MySqlConnector {
 }
 
 impl MySqlConnector {
+    fn load_table_meta(&mut self, table: &str) -> Result<TableMeta, ConnectorError> {
+        let columns = self.introspect_columns(table)?;
+        let primary_key = self.introspect_primary_key(table)?;
+        Ok(TableMeta {
+            primary_key,
+            columns,
+        })
+    }
+
+    fn cached_primary_key(&mut self, table: &str) -> Result<Vec<String>, ConnectorError> {
+        if let Some(meta) = self.table_meta.borrow().get(table) {
+            return Ok(meta.primary_key.clone());
+        }
+        let meta = self.load_table_meta(table)?;
+        let pk = meta.primary_key.clone();
+        self.table_meta.borrow_mut().insert(table.to_string(), meta);
+        Ok(pk)
+    }
+
+    fn cached_columns(&mut self, table: &str) -> Result<Vec<SchemaColumn>, ConnectorError> {
+        if let Some(meta) = self.table_meta.borrow().get(table) {
+            return Ok(meta.columns.clone());
+        }
+        let meta = self.load_table_meta(table)?;
+        let cols = meta.columns.clone();
+        self.table_meta.borrow_mut().insert(table.to_string(), meta);
+        Ok(cols)
+    }
+
     /// Resolve what a write may target. A view is refused before any statement is
     /// built, so the caller never gets an engine error for a read-only object.
     fn writable_target(&mut self, table: &str) -> Result<WriteTarget, ConnectorError> {
         let kind = self.object_kind(table)?;
-        let columns = self.introspect_columns(table)?;
-        let primary_key = self.introspect_primary_key(table)?;
+        let columns = self.cached_columns(table)?;
+        let primary_key = self.cached_primary_key(table)?;
         writable_target(table, kind, columns, primary_key)
     }
 
@@ -386,6 +427,15 @@ impl MySqlConnector {
 
         let mut objects = Vec::with_capacity(names.len());
         for (name, table_type) in names {
+            let columns = self.introspect_columns(&name)?;
+            let primary_key = self.introspect_primary_key(&name)?;
+            self.table_meta.borrow_mut().insert(
+                name.clone(),
+                TableMeta {
+                    primary_key: primary_key.clone(),
+                    columns: columns.clone(),
+                },
+            );
             objects.push(SchemaObject {
                 name: name.clone(),
                 kind: if table_type.eq_ignore_ascii_case("VIEW") {
@@ -393,8 +443,8 @@ impl MySqlConnector {
                 } else {
                     SchemaObjectKind::Table
                 },
-                columns: self.introspect_columns(&name)?,
-                primary_key: self.introspect_primary_key(&name)?,
+                columns,
+                primary_key: primary_key.clone(),
                 foreign_keys: self.introspect_foreign_keys(&name)?,
                 indexes: self.introspect_indexes(&name)?,
             });
