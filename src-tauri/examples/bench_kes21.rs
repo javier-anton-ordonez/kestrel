@@ -4,7 +4,7 @@ use kestrel_lib::db::{TablePageRequest, connect};
 use std::time::Instant;
 
 fn main() {
-    let path = "/tmp/bench_1m_test.db";
+    let path = "/home/javier/Documentos/bench_1m.db";
     println!("=== KES-21 BENCHMARK (SQLite 1M rows) ===");
     println!("DB: {}", path);
 

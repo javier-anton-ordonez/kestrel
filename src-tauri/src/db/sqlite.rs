@@ -8,8 +8,6 @@
 //! held until the commit, so another writer cannot interleave between the
 //! uniqueness check and the delete it guards.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
@@ -56,18 +54,10 @@ fn require_unique_row(conn: &Connection, plan: &WritePlan) -> Result<(), Connect
     Ok(())
 }
 
-/// Cached table metadata to avoid repeated PRAGMA scans inside one connection.
-#[derive(Clone)]
-struct TableMeta {
-    primary_key: Vec<String>,
-    columns: Vec<SchemaColumn>,
-}
-
 /// A live connection to a SQLite database file (or `:memory:`).
 pub struct SqliteConnector {
     conn: Connection,
     path: PathBuf,
-    table_meta: RefCell<HashMap<String, TableMeta>>,
 }
 
 impl SqliteConnector {
@@ -82,7 +72,6 @@ impl SqliteConnector {
         Ok(Self {
             conn,
             path: path.to_path_buf(),
-            table_meta: RefCell::new(HashMap::new()),
         })
     }
 }
@@ -159,8 +148,11 @@ impl Connector for SqliteConnector {
         let (limit, requested_offset) = validate_table_page_request(request)?;
         let dialect = SqlDialect::Sqlite;
         let table = dialect.quote(&request.table);
-        let filter_columns = self.cached_columns(&request.table)?;
-        let filter = table_filter_clause(dialect, &request.filters, &filter_columns)?;
+        let filter = table_filter_clause(
+            dialect,
+            &request.filters,
+            &self.introspect_columns(&request.table)?,
+        )?;
 
         let count_query = format!("SELECT COUNT(*) FROM {table}{}", filter.where_clause);
         let count = self.conn.query_row(
@@ -186,7 +178,7 @@ impl Connector for SqliteConnector {
         let columns = self
             .execute_page_query(&format!("SELECT * FROM {table} LIMIT 0"), &[])?
             .columns;
-        let primary_key = self.cached_primary_key(&request.table)?;
+        let primary_key = self.introspect_primary_key(&request.table)?;
         let unique_keys: Vec<Vec<String>> = self
             .introspect_indexes(&request.table)?
             .into_iter()
@@ -213,9 +205,8 @@ impl Connector for SqliteConnector {
     /// Schema tree via PRAGMA introspection — see `docs/adr-004-schema-introspection.md` §SQLite.
     /// `sqlite_master` yields tables AND views (ordered); each object is then
     /// introspected with `table_info` (columns + PK), `foreign_key_list` and
-    /// `index_list`/`index_info`. Cached metadata is invalidated on schema().
+    /// `index_list`/`index_info`.
     fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
-        self.table_meta.borrow_mut().clear();
         let objects = self.introspect_objects()?;
         Ok(SchemaTree {
             database: self.path.display().to_string(),
@@ -267,63 +258,12 @@ impl Connector for SqliteConnector {
 }
 
 impl SqliteConnector {
-    fn load_table_meta(&self, table: &str) -> Result<TableMeta, ConnectorError> {
-        let pragma_info = self.pragmatable_info(table)?;
-        let primary_key: Vec<String> = {
-            let mut pk_list: Vec<(i64, String)> = pragma_info
-                .iter()
-                .filter(|(_, _, _, _, _, pk)| *pk > 0)
-                .map(|(_, _, name, _, _, pk)| (*pk, name.clone()))
-                .collect();
-            pk_list.sort_by_key(|(pk, _)| *pk);
-            pk_list.into_iter().map(|(_, name)| name).collect()
-        };
-        let mut columns: Vec<SchemaColumn> = pragma_info
-            .into_iter()
-            .map(|(_, data_type, name, notnull, _, _)| SchemaColumn {
-                binary: crate::db::type_family::is_opaque_type(&data_type),
-                name,
-                data_type,
-                nullable: notnull == 0,
-            })
-            .collect();
-        for column in &mut columns {
-            if primary_key.contains(&column.name) {
-                column.nullable = false;
-            }
-        }
-        Ok(TableMeta {
-            primary_key,
-            columns,
-        })
-    }
-
-    fn cached_primary_key(&self, table: &str) -> Result<Vec<String>, ConnectorError> {
-        if let Some(meta) = self.table_meta.borrow().get(table) {
-            return Ok(meta.primary_key.clone());
-        }
-        let meta = self.load_table_meta(table)?;
-        let pk = meta.primary_key.clone();
-        self.table_meta.borrow_mut().insert(table.to_string(), meta);
-        Ok(pk)
-    }
-
-    fn cached_columns(&self, table: &str) -> Result<Vec<SchemaColumn>, ConnectorError> {
-        if let Some(meta) = self.table_meta.borrow().get(table) {
-            return Ok(meta.columns.clone());
-        }
-        let meta = self.load_table_meta(table)?;
-        let cols = meta.columns.clone();
-        self.table_meta.borrow_mut().insert(table.to_string(), meta);
-        Ok(cols)
-    }
-
     /// Resolve what a write may target. A view never gets this far: the caller is
     /// refused before any statement is built.
     fn writable_target(&self, table: &str) -> Result<WriteTarget, ConnectorError> {
         let kind = self.object_kind(table)?;
-        let columns = self.cached_columns(table)?;
-        let primary_key = self.cached_primary_key(table)?;
+        let columns = self.introspect_columns(table)?;
+        let primary_key = self.introspect_primary_key(table)?;
         writable_target(table, kind, columns, primary_key)
     }
 
@@ -430,13 +370,6 @@ impl SqliteConnector {
                     column.nullable = false;
                 }
             }
-            self.table_meta.borrow_mut().insert(
-                name.clone(),
-                TableMeta {
-                    primary_key: primary_key.clone(),
-                    columns: columns.clone(),
-                },
-            );
             objects.push(SchemaObject {
                 name: name.clone(),
                 kind: if obj_type == "view" {
@@ -743,7 +676,6 @@ mod tests {
         let mut connector = SqliteConnector {
             conn,
             path: ":memory:".into(),
-            table_meta: RefCell::new(HashMap::new()),
         };
 
         let tree = connector.schema().expect("introspect");
@@ -840,7 +772,6 @@ mod tests {
         let mut connector = SqliteConnector {
             conn,
             path: ":memory:".into(),
-            table_meta: RefCell::new(HashMap::new()),
         };
 
         let tree = connector.schema().expect("introspect");
