@@ -746,6 +746,7 @@ mod tests {
         let mut connector = SqliteConnector {
             conn,
             path: ":memory:".into(),
+            table_meta: RefCell::new(HashMap::new()),
         };
 
         let tree = connector.schema().expect("introspect");
@@ -842,6 +843,7 @@ mod tests {
         let mut connector = SqliteConnector {
             conn,
             path: ":memory:".into(),
+            table_meta: RefCell::new(HashMap::new()),
         };
 
         let tree = connector.schema().expect("introspect");
