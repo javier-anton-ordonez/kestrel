@@ -53,3 +53,33 @@ TMPDIR=../target/tmp cargo run --example bench_kes21
 - Rust: 1.99.1
 - Node: v26.11.1
 
+
+## Auditoría end-to-end (2026-10-29)
+
+### SQLite (medido, 1M filas)
+- Dataset: `/home/javier/Documentos/bench_1m.db`, generado con `scripts/bench_gen_sqlite_1m.sql` (tabla `bench_users`, 1.000.000 filas, índices `email`/`age`, `ANALYZE`).
+- Benchmark: `src-tauri/examples/bench_kes21.rs` (usa `load_schema` + `connect` + `table_page` reales).
+- Medición (3 corridas, warmup previo): connect ~41-81µs, schema ~571-607µs, first page sin orden ~5.57-6.51ms, first page ordenada por índice ~5.96-6.09ms.
+- Optimización aplicada: introspección SQLite con una sola pasada `PRAGMA table_info` por tabla (columnas+PK extraídas del mismo result set; cache por conexión `TableMeta` para schema/table_page/writable_target). Evidencia: antes de corregir la regresión del caché la primera página subía a ~17-23ms; tras la corrección volvió al rango ~5-7ms.
+- `COUNT(*)`: se mantiene en `table_page` porque la paginación del grid necesita `total_rows` real; con 1M filas sin filtro el coste está dentro del rango medido. No se elimina por corrección.
+- La primera página conserva límite 1000 (`MAX_TABLE_PAGE_SIZE`/validación en `connector.rs`); UI virtualizada (DataGrid: viewport+overscan, `OVERSCAN=8`, `ROW_HEIGHT=30`, solo filas visibles montadas).
+
+### MySQL/MariaDB (auditoría estática, sin contenedor live)
+- Se aplicó el mismo patrón de cache por conexión (`TableMeta`) para columnas/PK en schema/table_page/writable_target, reduciendo PRAGMAs/consultas repetidas por petición.
+- **Limitación documentada**: no hay contenedores MySQL/MariaDB live en este entorno durante la sesión; no se registran p50/p95 live. Reproducir con contenedor local y el mismo benchmark adaptado a `EngineKind::Mysql`.
+
+### Redis (auditoría estática)
+- El browser usa SCAN con cursor acotado (`redis_browser.rs`), sin materializar el keyspace; operaciones de startup/conexión rápidas por diseño. No se detectó N+1 de introspección equivalente al SQL.
+- **Limitación documentada**: sin contenedor Redis live en esta sesión; no se registran tiempos live.
+
+### Frontend
+- `DataGrid.svelte` virtualiza filas (`viewport + overscan`), no monta tabla completa. `ROW_HEIGHT=30`, `OVERSCAN=8`.
+- Carga de schema/tabla vía comandos Tauri con `spawn_blocking` (`db/schema.rs`, `db/grid.rs`), manteniendo UI responsiva.
+
+### Gates (2026-10-29)
+- `cargo test --lib` 222/0
+- `cargo clippy --all-targets --all-features -- -D warnings` verde
+- `cargo fmt --check` verde
+- `npm test` 447/0
+- `npm run build` verde
+- `npm run check:ts` verde
