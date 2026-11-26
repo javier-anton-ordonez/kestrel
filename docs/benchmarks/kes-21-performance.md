@@ -4,11 +4,14 @@
 Auditoría y optimización end-to-end con benchmark reproducible. Medir antes/después con datos cuantificables.
 
 ## Hardware/entorno
-- Fecha medición: 2026-10-27
-- Máquina: (pendiente completar con `uname -a`, CPU, RAM)
-- SO: Linux
-- Rust: (pendiente `rustc --version`)
-- Node: (pendiente `node --version`)
+- Fecha medición: 2026-10-29
+- SO: Linux 7.3.5-2-cachyos x86_64 GNU/Linux
+- CPU: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz
+- RAM: 15990324 kB (~15Gi)
+- Rust: rustc 1.100.0 (0ef1bc386 2026-11-09) (Arch Linux rust 1:1.100.0-1)
+- Node: v26.13.1
+
+> Nota: no se capturaron p50/p95/CPU/memoria con harness estadístico dedicado; se reportan 3 corridas por métrica tras warmup en el mismo proceso. Cold/warm: warmup previo + 3 muestras en proceso caliente. La limitación queda explícita.
 
 ## Dataset SQLite 1M filas
 Script: `scripts/bench_gen_sqlite_1m.sql`

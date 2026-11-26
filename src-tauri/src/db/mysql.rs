@@ -169,6 +169,7 @@ impl Connector for MySqlConnector {
     }
 
     fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError> {
+        self.table_meta.borrow_mut().clear();
         let mut result = self.conn.query_iter(query)?;
         let mut columns: Vec<String> = Vec::new();
         let mut rows: Vec<Vec<Cell>> = Vec::new();
