@@ -1120,6 +1120,96 @@
         "Sin cambios de contrato en el backend si el arreglo es solo de frontend: LspReply, los seis comandos LSP y la fusion de lspCompletion.ts quedan como estan.",
         "Lo que solo se ve en la webview (el popup dibujado en pantalla en el instante del punto) se anota como punto manual en KES-48, que ya tiene 18 criterios; el resto queda cubierto por tests."
       ]
+    },
+    {
+      "id": "KES-57",
+      "nombre": "Las cabeceras de columna del grid de resultados se apilan en la primera celda",
+      "descripcion": "Reporte del usuario 2026-11-27 (imagen): al ejecutar un SELECT que lista filas y columnas, la fila de cabecera muestra el # y luego id/name/email apilados verticalmente en UNA sola celda, mientras las filas de datos reparten bien sus columnas.\n\nDiagnostico del pm: src/lib/components/QueryResults.svelte — .results__columns (linea 282) es display:grid con flex:1 pero NO lleva grid-template-columns, mientras las filas de datos si usan repeat(columns.length, minmax(0,1fr)) (linea 168); sin template, las N etiquetas caen a columnas implicitas y se apilan.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "La fila de cabecera reparte una pista por columna con el mismo template que las filas de datos (gutter + repeat(N, minmax(0,1fr))), de modo que cada etiqueta queda sobre su columna",
+        "El estado sin resultados y la cabecera con 0 columnas siguen como ahora",
+        "Test que falle sin la correccion (N columnas -> N pistas en la cabecera)",
+        "Verificacion visual en la webview real con un SELECT de 3 o mas columnas, con las cabeceras alineadas",
+        "Baseline frontend completa verde (npm test, npm run build, npm run check:ts, npm run check)",
+        "Cero comentarios en cuerpo de funcion"
+      ]
+    },
+    {
+      "id": "KES-58",
+      "nombre": "El explorador del workspace SQL lista ficheros .py",
+      "descripcion": "Reporte del usuario 2026-11-27 (imagen): en el editor SQL, Saved queries muestra name.py junto a name.sql; no deberia pasar.\n\nDiagnostico del pm: src/lib/components/workspaces/QueryWorkspace.svelte:118 monta <QueryExplorer> SIN el prop extension=\"sql\", y filterByExtension(nodes, undefined) devuelve todos los nodos (src/lib/queryTree.ts:103). PythonWorkspace.svelte:139 si pasa extension=\"py\", por eso Python no muestra .sql. El filtro y sus tests ya existen (queryTree.test.ts:196-217); falta pasarlo en la pagina SQL.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El explorador SQL lista solo ficheros .sql y oculta carpetas sin ningun .sql; el de Python sigue listando solo .py",
+        "New query / New folder en el workspace SQL siguen creando .sql por defecto",
+        "Test de regresion que cubra la pagina SQL con la extension pasada (donde la arquitectura lo permita)",
+        "Verificacion en la webview real: name.py no aparece en el explorador SQL y si en el de Python",
+        "Baseline frontend completa verde (npm test, npm run build, npm run check:ts, npm run check)",
+        "Cero comentarios en cuerpo de funcion"
+      ]
+    },
+    {
+      "id": "KES-59",
+      "nombre": "Shift+Tab no retrocede a la columna anterior en el editor de celdas",
+      "descripcion": "Reporte del usuario 2026-11-27: en el visor de tablas, doble click abre el editor de la celda, Tab avanza a la siguiente columna, pero Shift+Tab no va a la anterior y deberia.\n\nDiagnostico inicial del pm (el cableado existe, falta el repro): DataGrid.svelte:810 draftKeydown -> tabWalksDraft (preventDefault + event.shiftKey ? previous : next) -> nextDraftColumn (src/lib/rowEditing.ts:480-493), con test puro verde rowEditing.test.ts:299 'Shift+Tab walks back and stops at the first column'; el input re-monta por columna y el efecto de foco esta en DataGrid.svelte:430-441. La falla esta por tanto en el componente, en el foco o en un borde (p. ej. walkableColumnIndexes saltandose columnas no editables): reproducir en la app y hallar la causa raiz antes de tocar nada.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Reproduccion documentada (tabla, columnas, pasos exactos) y causa raiz identificada antes del arreglo",
+        "Shift+Tab en el editor de celdas retrocede a la columna editable anterior, espejo exacto de Tab; en la primera columna editable no se mueve",
+        "Tab sigue avanzando igual y las flechas/Home/End del grid no cambian",
+        "Test de regresion en la capa donde vivia el fallo",
+        "Baseline frontend completa verde (npm test, npm run build, npm run check:ts, npm run check)",
+        "Cero comentarios en cuerpo de funcion"
+      ]
+    },
+    {
+      "id": "KES-60",
+      "nombre": "README: receta completa de compilar y ejecutar (y por que cargo run da error de localhost)",
+      "descripcion": "Reporte del usuario 2026-11-27 (imagen): con cargo build/cargo run el binario abre con 'Could not connect to localhost: Connection refused'; la unica forma de ejecutarlo que le funciona hoy es npm run tauri dev. Pide en el README como compilar y ejecutar el programa completo.\n\nDiagnostico del pm: el binario de desarrollo (debug) sirve el devUrl http://localhost:1420 (src-tauri/tauri.conf.json) y sin el servidor Vite no hay nada ahi; el frontend embebido va en el release (feature custom-protocol de src-tauri/Cargo.toml:59, creada en e3ee053; el changelog de Tauri 2 dice que la feature ya no hace falta y se ignora — verificar que sirve de verdad en este repo). README.md ya tiene un blockquote dev vs prod, pero el usuario no lo ve claro.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "README con seccion Build and run que lleve primero los dos caminos reales: desarrollo (npm install + npm run tauri dev) y programa completo (npm run tauri build: donde queda el binario y los bundles)",
+        "La alternativa de cargo directa se documenta con el paso previo que haga falta (npm run build / release) y el flag exacto, y explica por que cargo run en debug da 'Could not connect to localhost'",
+        "Cada comando que el README afirma se ejecuta y se verifica; nada afirmado sin probar",
+        "El claim de custom-protocol se verifica contra la version de Tauri instalada y se corrige si esta obsoleto",
+        "Baseline completa verde en la rama (cargo fmt/clippy/test si toca codigo; si es solo docs, fmt --check)",
+        "Cero comentarios en cuerpo de funcion"
+      ]
+    },
+    {
+      "id": "KES-61",
+      "nombre": "Auditoria de iconos y tipografias en toda la UI",
+      "descripcion": "Peticion del usuario 2026-11-27: revisar todos los iconos y las tipografias de la aplicacion. Convivencia prevista (a inventariar): iconos inline SVG por componente, emojis usados como marcadores (p. ej. el signo de nueva fila en DataGrid) y una escala de tipografia ya tokenizada (los tests de tokens cubren tamano y peso). Entregable: inventario, normalizacion de lo mecanico y lista de decisiones subjetivas para el usuario.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Inventario en docs/ de iconos (componente y origen: SVG inline / emoji / otro) y de tipografia por superficie (token usado o valor suelto)",
+        "Normalizacion de las inconsistencias mecanicas (valores fuera de token, mezcla de iconos) con la escala existente; nada de tokens nuevos fuera de la escala",
+        "Los tests de tokens existentes siguen verdes",
+        "Decisiones subjetivas (cambiar iconos o estilos por gusto) listadas para el usuario sin bloquear el resto",
+        "Baseline frontend completa verde (npm test, npm run build, npm run check:ts, npm run check)",
+        "Cero comentarios en cuerpo de funcion"
+      ]
     }
   ]
 }
