@@ -10,6 +10,9 @@ import assert from "node:assert/strict";
 import { loadComponent, mountComponent, setInvoke } from "../testing/componentHarness.ts";
 import type { MountedComponent } from "../testing/componentHarness.ts";
 import type { Completion, EditorLanguage, Token } from "../editorLanguage.ts";
+import { pythonLanguage } from "../pythonLanguage.ts";
+import { sqlLanguage } from "../sqlLanguage.ts";
+import type { SchemaTree } from "../types.ts";
 import {
   EDITOR_LINE_HEIGHT,
   POPUP_GAP,
@@ -20,7 +23,7 @@ import {
 interface EditorProps {
   text: string;
   language: EditorLanguage;
-  schema: null;
+  schema: SchemaTree | null;
   running: boolean;
   label: string;
   hint: string;
@@ -69,12 +72,13 @@ function render(
   language: EditorLanguage = SELECT,
   seen?: string[],
   lsp?: { language: string; uri: string } | null,
+  schema: SchemaTree | null = null,
 ): Editor {
   let editor: Editor | null = null;
   const props: EditorProps = {
     text,
     language,
-    schema: null,
+    schema,
     running: false,
     label: "SQL script",
     hint: "hint",
@@ -350,6 +354,79 @@ test("the popup offers completions while inserting and stays closed in normal mo
   assert.ok(popup(editor), "the popup opens on a word under the caret");
   press(editor, "Escape");
   assert.equal(popup(editor), null);
+  editor.unmount();
+});
+
+test("the box opens the instant the caret sits on a dot, and nowhere else", () => {
+  const helper = render("kestrel.", pythonLanguage);
+  placeCaret(helper, 8);
+  assert.ok(popup(helper), "the box opens at the dot with no server to ask");
+  assert.deepEqual(offerLabels(helper), [
+    "mysql",
+    "redis",
+    "sqlite",
+    "connect",
+    "config_path",
+    "connections",
+    "find_connection",
+  ]);
+  helper.unmount();
+
+  const handle = render("db.", pythonLanguage);
+  placeCaret(handle, 3);
+  assert.ok(popup(handle), "the box opens at the dot with no server to ask");
+  assert.deepEqual(offerLabels(handle), ["close", "query", "execute"]);
+  handle.unmount();
+
+  const unknown = render("foo.", pythonLanguage);
+  placeCaret(unknown, 4);
+  assert.equal(popup(unknown), null, "an unknown receiver has nothing to offer");
+  unknown.unmount();
+
+  const space = render("select ", pythonLanguage);
+  placeCaret(space, 7);
+  assert.equal(popup(space), null, "a space must not open the box");
+  space.unmount();
+});
+
+test("the box at a SQL dot offers that table's columns", () => {
+  const schema: SchemaTree = {
+    database: "shop",
+    objects: [
+      {
+        name: "orders",
+        kind: "table",
+        columns: [
+          { name: "id", dataType: "INTEGER", nullable: false, binary: false },
+          { name: "customer", dataType: "TEXT", nullable: true, binary: false },
+        ],
+        primaryKey: ["id"],
+        foreignKeys: [],
+        indexes: [],
+      },
+    ],
+  };
+  const editor = render("SELECT orders.", sqlLanguage, undefined, undefined, schema);
+  placeCaret(editor, 14);
+  assert.ok(popup(editor), "the box opens at the dot of a table");
+  assert.deepEqual(offerLabels(editor), ["orders.id", "orders.customer"]);
+  editor.unmount();
+});
+
+test("the box at the dot is drawn before the bridge answers, not after LSP_DELAY", () => {
+  const running = { state: "running", server: "pylsp" };
+  installBridge((command: string) => {
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") return { status: running, own: [], server: [] };
+    return null;
+  });
+  const editor = render("kestrel.", pythonLanguage, undefined, {
+    language: "python",
+    uri: "file:///a.py",
+  });
+  placeCaret(editor, 8);
+  assert.ok(popup(editor), "no timer has fired yet and the box is already there");
+  assert.ok(offerLabels(editor).includes("connect"));
   editor.unmount();
 });
 
