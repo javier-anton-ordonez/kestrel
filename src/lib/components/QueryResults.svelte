@@ -3,6 +3,11 @@
   the same window arithmetic the data grid uses (`../gridBody`), because a
   `SELECT` with no `LIMIT` can return as many rows as the table has.
 
+  The header lives inside the scroll viewport, sticky over the rows, so both
+  share one content box — scrollbar included — and the same gutter + column
+  template; kept outside the scroll, its labels would sit a scrollbar-width off
+  their columns.
+
   Nothing here edits: the results of a query are what the engine answered, and
   editing them would mean editing a result set that no table backs.
 -->
@@ -137,23 +142,27 @@
     <p class="results__empty">The statement at line {set.line} returned no rows.</p>
   {:else}
     <div class="results__grid" role="grid" aria-rowcount={rows.length} aria-colcount={columns.length + 1}>
-      <div class="results__header" style:grid-template-columns={`${GUTTER_WIDTH}px 1fr`}>
-        <div class="results__corner" role="columnheader" aria-colindex={1}>#</div>
-        <div class="results__columns" role="row">
-          {#each columns as name, index (index)}
-            <div class="results__column" role="columnheader" aria-colindex={index + 2}>
-              {name}
-            </div>
-          {/each}
-        </div>
-      </div>
-
       <div
         class="results__scroll"
         bind:this={viewport}
         bind:clientHeight={viewportHeight}
         onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}
       >
+        <div class="results__header" style:grid-template-columns={`${GUTTER_WIDTH}px 1fr`}>
+          <div class="results__corner" role="columnheader" aria-colindex={1}>#</div>
+          <div
+            class="results__columns"
+            role="row"
+            style:grid-template-columns={`repeat(${columns.length}, minmax(0, 1fr))`}
+          >
+            {#each columns as name, index (index)}
+              <div class="results__column" role="columnheader" aria-colindex={index + 2}>
+                {name}
+              </div>
+            {/each}
+          </div>
+        </div>
+
         <div class="results__body" style:height={`${bodyHeight}px`}>
           {#each rows as row, index (index)}
             {#if index >= bodyPlan.first && index < bodyPlan.last}
@@ -264,15 +273,16 @@
   }
 
   .results__header {
-    display: flex;
-    flex: none;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: grid;
     height: 34px;
     border-bottom: 1px solid var(--border-strong);
     background: var(--bg-sidebar);
   }
 
   .results__corner {
-    flex: none;
     padding: 8px 10px;
     color: var(--text-muted);
     font-size: var(--font-size-body);
@@ -281,7 +291,6 @@
 
   .results__columns {
     display: grid;
-    flex: 1;
     min-width: 0;
   }
 
@@ -312,7 +321,7 @@
     position: absolute;
     top: 0;
     left: 0;
-    display: flex;
+    display: grid;
     width: 100%;
     height: 30px;
     border-bottom: 1px solid var(--divider);
@@ -322,7 +331,6 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    flex: none;
     padding: 0 10px;
     color: var(--text-muted);
     font-family: var(--font-code);
@@ -331,7 +339,6 @@
 
   .results__cells {
     display: grid;
-    flex: 1;
     min-width: 0;
   }
 
