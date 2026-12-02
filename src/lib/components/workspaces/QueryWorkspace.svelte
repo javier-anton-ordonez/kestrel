@@ -115,7 +115,7 @@
 </script>
 
 <section class="workspace" aria-label={`${entry.label} · ${connection.name}`}>
-  <QueryExplorer {connection} onOpen={opened} />
+  <QueryExplorer {connection} onOpen={opened} extension="sql" />
   <div class="editor-pane">
     {#if open === null}
       <div class="editor-empty">
