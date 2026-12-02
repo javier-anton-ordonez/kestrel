@@ -1125,12 +1125,12 @@
     {
       "id": "KES-57",
       "nombre": "Las cabeceras de columna del grid de resultados se apilan en la primera celda",
-      "descripcion": "Reporte del usuario 2026-11-27 (imagen): al ejecutar un SELECT que lista filas y columnas, la fila de cabecera muestra el # y luego id/name/email apilados verticalmente en UNA sola celda, mientras las filas de datos reparten bien sus columnas.\n\nDiagnostico del pm: src/lib/components/QueryResults.svelte — .results__columns (linea 282) es display:grid con flex:1 pero NO lleva grid-template-columns, mientras las filas de datos si usan repeat(columns.length, minmax(0,1fr)) (linea 168); sin template, las N etiquetas caen a columnas implicitas y se apilan.",
-      "estado": "Todo",
+      "descripcion": "Reporte del usuario 2026-11-27 (imagen): al ejecutar un SELECT que lista filas y columnas, la fila de cabecera muestra el # y luego id/name/email apilados verticalmente en UNA sola celda, mientras las filas de datos reparten bien sus columnas.\n\nDiagnostico del pm: src/lib/components/QueryResults.svelte — .results__columns (linea 282) es display:grid con flex:1 pero NO lleva grid-template-columns, mientras las filas de datos si usan repeat(columns.length, minmax(0,1fr)) (linea 168); sin template, las N etiquetas caen a columnas implicitas y se apilan.\n\nArreglo (2026-12-02, rama fix/kes-57-result-grid-headers, commit 5121c1e): en src/lib/components/QueryResults.svelte, .results__columns recibe el mismo inline grid-template-columns repeat(N, minmax(0,1fr)) que .results__cells; .results__header y .results__row pasan de flex a grid para que la plantilla gutter + 1fr que ya declaraban inline se aplique de verdad (el flex de sizing de los cuatro hijos se elimina por inerte); y la cabecera se mueve dentro de .results__scroll como sticky, al patron de DataGrid, para que cabecera y filas compartan caja de contenido incluido el scrollbar de 10px. Test nuevo src/lib/components/QueryResults.test.ts (5 tests): N columnas -> N pistas con la plantilla identica a la de las celdas FALLABA sin el arreglo; cubre ademas la cabecera dentro del scroll y los estados sin resultados / 0 columnas. Gates frontend, cada uno en su cgroup: npm test 459/459 (subio de 454), npm run check:ts, npm run check (0 errores, 0 avisos) y npm run build, todos verdes; sin cambios en src-tauri, cargo no aplica. Pendiente: la verificacion visual manual en la webview real con un SELECT de 3+ columnas (criterio 4), que esta sesion sin display no puede ejecutar.",
+      "estado": "Review",
       "prioridad": "P1",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-12-02",
+      "fecha_fin": "2026-12-02",
+      "commit": "5121c1e",
       "criterios_aceptacion": [
         "La fila de cabecera reparte una pista por columna con el mismo template que las filas de datos (gutter + repeat(N, minmax(0,1fr))), de modo que cada etiqueta queda sobre su columna",
         "El estado sin resultados y la cabecera con 0 columnas siguen como ahora",
