@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { loadComponent, mountComponent, setInvoke } from "../testing/componentHarness.ts";
 import type { MountedComponent } from "../testing/componentHarness.ts";
 import type { Completion, EditorLanguage, Token } from "../editorLanguage.ts";
-import { pythonLanguage } from "../pythonLanguage.ts";
+import { pythonLanguage, pythonLanguageFor } from "../pythonLanguage.ts";
 import { sqlLanguage } from "../sqlLanguage.ts";
 import type { SchemaTree } from "../types.ts";
 import {
@@ -387,6 +387,14 @@ test("the box opens the instant the caret sits on a dot, and nowhere else", () =
   placeCaret(space, 7);
   assert.equal(popup(space), null, "a space must not open the box");
   space.unmount();
+});
+
+test("the box at a Redis db. never offers execute", () => {
+  const editor = render("db.", pythonLanguageFor("redis"));
+  placeCaret(editor, 3);
+  assert.ok(popup(editor), "the box opens at the dot with no server to ask");
+  assert.deepEqual(offerLabels(editor), ["close", "query"]);
+  editor.unmount();
 });
 
 test("the box at a SQL dot offers that table's columns", () => {

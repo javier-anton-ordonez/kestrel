@@ -11,7 +11,7 @@
  */
 import type { Completion, EditorLanguage, Token } from "./editorLanguage.ts";
 import { isWordChar, tokenAt, wordAt } from "./editorLanguage.ts";
-import type { SchemaTree } from "./types.ts";
+import type { EngineKind, SchemaTree } from "./types.ts";
 
 const PYTHON_KEYWORDS = [
   "False", "None", "True", "and", "as", "assert", "async", "await", "break",
@@ -52,6 +52,18 @@ export const KEYSTREL_MEMBERS = [
 
 /** The methods every `db` handle exposes in `kestrel.py` (`query`/`execute`/`close`). */
 export const DB_MEMBERS = ["query", "execute", "close"] as const;
+
+/**
+ * What a Redis handle exposes instead: commands, not SQL plus parameters, so
+ * there is no `execute` to offer — the same split `kestrel_api.rs` answers
+ * with on the backend side.
+ */
+export const REDIS_DB_MEMBERS = ["query", "close"] as const;
+
+/** The `db` members of a connection's engine; no engine known → the SQL set. */
+export function dbMembersFor(engine: EngineKind | null | undefined): readonly string[] {
+  return engine === "redis" ? REDIS_DB_MEMBERS : DB_MEMBERS;
+}
 
 const KEYWORDS = new Set<string>(PYTHON_KEYWORDS);
 const COLOURED = new Set<string>([...PYTHON_BUILTINS, ...CONTEXT_GLOBALS]);
@@ -182,6 +194,16 @@ const RECEIVER = /(?:^|[^\w$.])([\p{L}\p{N}_$]+)$/u;
  * keywords, the builtins and — after a dot — the members of `db` or `kestrel`.
  */
 export function completionAt(text: string, caret: number, schema: SchemaTree | null): Completion[] {
+  return completionAtFor(null, text, caret, schema);
+}
+
+/** `completionAt` of the language of a connection's engine. */
+export function completionAtFor(
+  engine: EngineKind | null | undefined,
+  text: string,
+  caret: number,
+  schema: SchemaTree | null,
+): Completion[] {
   const token = tokenAt(tokenize(text), caret);
   if (token?.kind === "comment") return [];
 
@@ -203,7 +225,7 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
     const receiver = RECEIVER.exec(text.slice(0, start - 1))?.[1] ?? "";
     if (receiver === "db") {
       return fit(
-        DB_MEMBERS.map((name) => ({ label: name, kind: "member" as const, detail: "db" })),
+        dbMembersFor(engine).map((name) => ({ label: name, kind: "member" as const, detail: "db" })),
         prefix,
       );
     }
@@ -227,3 +249,8 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
 }
 
 export const pythonLanguage: EditorLanguage = { tokenize, completionAt };
+
+/** The Python language for a connection's engine: `db.` offers what its handle has. */
+export function pythonLanguageFor(engine: EngineKind | null | undefined): EditorLanguage {
+  return { tokenize, completionAt: (text, caret, schema) => completionAtFor(engine, text, caret, schema) };
+}

@@ -8,6 +8,7 @@ import {
   DB_MEMBERS,
   KEYSTREL_MEMBERS,
   CONTEXT_GLOBALS,
+  pythonLanguageFor,
 } from "./pythonLanguage.ts";
 import type { SchemaTree } from "./types.ts";
 
@@ -110,6 +111,31 @@ test("nothing is offered inside a comment", () => {
 test("after db. the handle's methods are offered", () => {
   const labels = completionAt("db.q", atEnd("db.q"), SCHEMA).map((offer) => offer.label);
   assert.deepEqual(labels, ["query"]);
+});
+
+test("on a Redis connection db. offers only what a Redis handle has", () => {
+  const labels = pythonLanguageFor("redis")
+    .completionAt("db.", atEnd("db."), SCHEMA)
+    .map((offer) => offer.label);
+  assert.deepEqual(labels, ["close", "query"], "a Redis handle has no execute");
+});
+
+test("on the SQL engines db. keeps query, execute and close", () => {
+  for (const engine of ["sqlite", "mysql", "mariadb"] as const) {
+    const labels = pythonLanguageFor(engine)
+      .completionAt("db.", atEnd("db."), SCHEMA)
+      .map((offer) => offer.label);
+    assert.deepEqual(labels, ["close", "query", "execute"], `engine: ${engine}`);
+  }
+});
+
+test("the redis handle's public methods are exactly what db. offers on redis", () => {
+  const body = /class _Redis[\s\S]*?(?=\ndef redis\()/.exec(HELPER);
+  assert.ok(body !== null, "kestrel.py must define class _Redis");
+  const publicMethods = [...body[0].matchAll(/^\s+def (\w+)\(/gm)]
+    .map((match) => match[1])
+    .filter((name) => !name.startsWith("_"));
+  assert.deepEqual([...publicMethods].sort(), ["close", "query"]);
 });
 
 test("after kestrel. the helper's API is offered, shortest first", () => {
