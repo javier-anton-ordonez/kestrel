@@ -7,7 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use kestrel_lib::db::{Cell, ConnectionConfig, ConnectorError, connect};
+use kestrel_lib::db::{
+    Cell, ColumnFilter, ConnectionConfig, ConnectorError, FilterOperator, TablePageRequest, connect,
+};
 
 /// A throwaway SQLite file under the system temp dir.
 fn temp_db_path(tag: &str) -> PathBuf {
@@ -191,4 +193,56 @@ fn memory_database_and_connector_is_send_across_threads() {
     });
     let rows = handle.join().expect("thread joined");
     assert_eq!(rows, vec![vec![Cell::Integer(7)]]);
+}
+
+#[test]
+fn ddl_through_execute_invalidates_the_cached_table_meta() {
+    let path = temp_db_path("meta-invalidation");
+    let mut connector = connect(ConnectionConfig::Sqlite { path: path.clone() }).expect("connect");
+
+    connector
+        .execute("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL)")
+        .expect("create");
+    let tree = connector.schema().expect("warm the table meta cache");
+    assert_eq!(tree.objects.len(), 1);
+
+    let before = connector
+        .table_page(&TablePageRequest {
+            table: "items".to_string(),
+            offset: 0,
+            limit: 1000,
+            sort: None,
+            filters: vec![],
+        })
+        .expect("first page before the ddl");
+    assert_eq!(
+        before.columns,
+        vec!["id".to_string(), "label".to_string()],
+        "the warmed cache serves the pre-ddl shape"
+    );
+
+    connector
+        .execute("ALTER TABLE items ADD COLUMN extra TEXT")
+        .expect("ddl through execute");
+
+    let after = connector
+        .table_page(&TablePageRequest {
+            table: "items".to_string(),
+            offset: 0,
+            limit: 1000,
+            sort: None,
+            filters: vec![ColumnFilter {
+                column: "extra".to_string(),
+                operator: FilterOperator::IsNull,
+                value: None,
+            }],
+        })
+        .expect("a filter on the column the ddl just added must be accepted");
+    assert_eq!(
+        after.columns,
+        vec!["id".to_string(), "label".to_string(), "extra".to_string()],
+        "the page reports the post-ddl shape"
+    );
+
+    cleanup(&path);
 }
