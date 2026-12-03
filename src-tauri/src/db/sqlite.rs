@@ -404,7 +404,6 @@ impl SqliteConnector {
 
         let mut objects = Vec::with_capacity(names.len());
         for (name, obj_type) in names {
-            // Single PRAGMA table_info pass used for both columns and primary key
             let pragma_info = self.pragmatable_info(&name)?;
             let primary_key: Vec<String> = {
                 let mut pk_list: Vec<(i64, String)> = pragma_info
