@@ -55,8 +55,18 @@ const SAVED: QueryNode[] = [
   query("nightly.py", "scripts/nightly.py", "py"),
 ];
 
-setInvoke(async (command) => {
-  if (command === "list_queries") return structuredClone(SAVED);
+let saved: QueryNode[] = structuredClone(SAVED);
+
+setInvoke(async (command, args) => {
+  if (command === "list_queries") return structuredClone(saved);
+  if (command === "create_query_node") {
+    const parent = args.parent as string;
+    const name = args.name as string;
+    const path = parent === "" ? name : `${parent}/${name}`;
+    const node = args.kind === "folder" ? folder(name, path) : query(name, path);
+    saved.push(node);
+    return node;
+  }
   return null;
 });
 
@@ -99,5 +109,25 @@ test("New query in the SQL workspace still defaults to .sql", async () => {
   const input = mounted.query<HTMLInputElement>(".draft-input");
   assert.ok(input, "the draft form opens");
   assert.equal(input.placeholder, "name.sql");
+  mounted.unmount();
+});
+
+test("New folder lands in the SQL explorer as a visible row", async () => {
+  saved = structuredClone(SAVED);
+  const mounted = await renderWorkspace();
+  const button = mounted.query<HTMLButtonElement>('button[title="New folder"]');
+  assert.ok(button, "the SQL page offers New folder");
+  button.click();
+  mounted.flush();
+  const input = mounted.query<HTMLInputElement>(".draft-input");
+  assert.ok(input, "the draft form opens");
+  input.value = "archive";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  mounted.flush();
+  const form = mounted.query<HTMLFormElement>("form.draft");
+  assert.ok(form, "the draft form is rendered");
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await settle(mounted);
+  assert.deepEqual(rowNames(mounted), ["archive", "reports", "top.sql"]);
   mounted.unmount();
 });
