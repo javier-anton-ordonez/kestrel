@@ -807,7 +807,20 @@
       void sendDraft();
       return;
     }
-    if (event.key === "Tab") tabWalksDraft(event);
+    if (isTabKey(event)) tabWalksDraft(event);
+  }
+
+  /**
+   * Whether a keydown is the Tab key, under both faces the engine gives it.
+   *
+   * Unshifted it arrives as `key === "Tab"`. Shifted, XKB maps the key to ISO
+   * Left Tab and WebKitGTK reports the DOM key as `"Unidentified"` (the engine
+   * does not translate that keysym at all), so reading `key` alone makes
+   * Shift+Tab walk nowhere and lets the browser pull the focus out of the
+   * editor. The physical `code` is `"Tab"` in both cases.
+   */
+  function isTabKey(event: KeyboardEvent): boolean {
+    return event.key === "Tab" || event.code === "Tab";
   }
 
   /** Tab walks this row, so the browser must not walk it out of the input. */

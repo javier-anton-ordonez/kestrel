@@ -267,3 +267,50 @@ test("a write that cannot be built keeps the editor and says nothing was saved",
   assert.match(grid.target.textContent ?? "", /Nothing was saved/);
   grid.unmount();
 });
+
+test("Shift+Tab walks the cell editor back, an exact mirror of Tab", async () => {
+  const grid = await renderGrid();
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  const opened = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(opened, "the cell editor opens on the double-clicked column");
+  assert.equal(opened.getAttribute("aria-label"), "Edit name");
+
+  fireKey(opened, "Unidentified", { shiftKey: true, code: "Tab" });
+  await settle(grid);
+  const stepped = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(stepped, "the editor stays open while the walk runs");
+  assert.equal(
+    stepped.getAttribute("aria-label"),
+    "Edit id",
+    "WebKitGTK delivers Shift+Tab as ISO Left Tab: key Unidentified, code Tab",
+  );
+
+  fireKey(stepped, "Unidentified", { shiftKey: true, code: "Tab" });
+  await settle(grid);
+  const atFirst = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.equal(
+    atFirst?.getAttribute("aria-label"),
+    "Edit id",
+    "at the first editable column Shift+Tab does not move",
+  );
+
+  fireKey(atFirst as HTMLInputElement, "Tab");
+  await settle(grid);
+  const forward = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.equal(
+    forward?.getAttribute("aria-label"),
+    "Edit name",
+    "Tab still walks forward as it always did",
+  );
+
+  fireKey(forward as HTMLInputElement, "Tab", { shiftKey: true, code: "Tab" });
+  await settle(grid);
+  const shiftedTabFace = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.equal(
+    shiftedTabFace?.getAttribute("aria-label"),
+    "Edit id",
+    "the other face of Shift+Tab, key Tab with shift, walks back too",
+  );
+  grid.unmount();
+});
