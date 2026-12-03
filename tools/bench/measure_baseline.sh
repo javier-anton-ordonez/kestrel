@@ -1,12 +1,14 @@
 #!/bin/bash
-# KES-21 baseline measurement script
-# Records hardware, engine info, and measures connection/schema/first page times
-
+# KES-21 baseline report: environment, dataset and bench_kes21 percentiles.
 set -e
 
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-/tmp/kestrel_bench_results}"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 REPORT="$OUTPUT_DIR/kes21_baseline_$TIMESTAMP.md"
+RUNS="${RUNS:-30}"
+WARMUP="${WARMUP:-1}"
+SQLITE_DB="${SQLITE_DB:-$REPO_ROOT/target/bench_1m.sqlite}"
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -26,27 +28,34 @@ echo "- Node: $(node --version 2>&1 || echo 'N/A')" >> "$REPORT"
 echo "- SQLite (system): $(sqlite3 --version 2>&1 | head -1 || echo 'N/A')" >> "$REPORT"
 echo "" >> "$REPORT"
 
+if [ ! -f "$SQLITE_DB" ]; then
+    echo "Generating $SQLITE_DB with 1M rows..."
+    sqlite3 "$SQLITE_DB" < "$REPO_ROOT/scripts/bench_gen_sqlite_1m.sql"
+fi
+
 echo "## Test Database" >> "$REPORT"
-DB="${SQLITE_DB:-/tmp/kestrel_bench_1m.sqlite}"
-if [ -f "$DB" ]; then
-    echo "- File: $DB" >> "$REPORT"
-    echo "- Size: $(du -h "$DB" | cut -f1)" >> "$REPORT"
-    echo "- Rows: $(sqlite3 "$DB" "SELECT COUNT(*) FROM bench_items;" 2>&1 || echo 'N/A')" >> "$REPORT"
+echo "- File: $SQLITE_DB" >> "$REPORT"
+echo "- Size: $(du -h "$SQLITE_DB" | cut -f1)" >> "$REPORT"
+if [ "$(sqlite3 "$SQLITE_DB" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='bench_users';" 2>/dev/null)" = "1" ]; then
+    echo "- Rows: $(sqlite3 "$SQLITE_DB" "SELECT COUNT(*) FROM bench_users;")" >> "$REPORT"
     echo "- Indexes:" >> "$REPORT"
-    sqlite3 "$DB" ".indexes bench_items" | sed 's/^/  - /' >> "$REPORT"
+    sqlite3 "$SQLITE_DB" ".indexes bench_users" | sed 's/^/  - /' >> "$REPORT"
 else
-    echo "- File: $DB (NOT FOUND - run gen_sqlite_1m.sh first)" >> "$REPORT"
+    echo "ERROR: $SQLITE_DB has no bench_users table." >&2
+    echo "Generate it with: sqlite3 $SQLITE_DB < scripts/bench_gen_sqlite_1m.sql" >&2
+    exit 1
 fi
 echo "" >> "$REPORT"
 
-echo "## Measurement Notes" >> "$REPORT"
-echo "Measurements to be recorded manually or via instrumentation:" >> "$REPORT"
-echo "- Time to connection (open connector)" >> "$REPORT"
-echo "- Time to schema/introspection" >> "$REPORT" 
-echo "- Time to first page visible (get_table_page for first page)" >> "$REPORT"
-echo "- p50/p95 across multiple runs" >> "$REPORT"
-echo "- CPU/Memory during load" >> "$REPORT"
+echo "## Benchmark (bench_kes21: $RUNS runs per scenario, $WARMUP warm-up round(s))" >> "$REPORT"
+echo "Percentiles: nearest-rank over ascending samples (index ceil(q*n)-1)." >> "$REPORT"
+echo "CPU%: process CPU time of the scenario loop divided by its wall time." >> "$REPORT"
 echo "" >> "$REPORT"
+
+(cd "$REPO_ROOT" && TMPDIR="$REPO_ROOT/target/tmp" cargo run --example bench_kes21 -- --runs "$RUNS" --warmup "$WARMUP" --db "$SQLITE_DB") >> "$REPORT" 2>&1
+
+echo "" >> "$REPORT"
+echo "Method, both phases and historical context: docs/benchmarks/kes-21-performance.md" >> "$REPORT"
 
 echo "Report written to: $REPORT"
 cat "$REPORT"

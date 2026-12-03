@@ -1,5 +1,13 @@
 # KES-21 Performance Baseline and Audit
 
+> **Historical record from a different machine.** Measured 2026-10-26 on an
+> AMD Ryzen 7 5800X (32 GiB, kernel 6.16.8-arch1-1, rustc 1.90) against the
+> `bench_items` dataset — neither the machine nor the dataset of the canonical
+> KES-21 run (2026-12-03, `bench_users`, p50/p95/CPU/RSS), which lives in
+> `docs/benchmarks/kes-21-performance.md`. Kept as the record of the
+> pre-optimization audit; its numbers are not comparable with that canonical
+> table and do not belong to it.
+
 ## Environment
 - Date: 2026-10-26T10:59:00+02:00
 - OS: Linux 6.16.8-arch1-1 x86_64
