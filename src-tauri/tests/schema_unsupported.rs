@@ -3,11 +3,11 @@
 //! exercise.
 //!
 //! `Connector::schema()` has a **default** implementation that fails with a
-//! clear "not supported" message; engines without a schema (Redis) keep it and
-//! the KES-11 UI matches `UNSUPPORTED_MSG_PREFIX` to offer its placeholder
-//! instead of surfacing a generic error. A live Redis is not required: a
-//! minimal fake connector inherits the default and we pin the contract shape
-//! (prefix + engine name in the message).
+//! clear "not supported" message; engines without a schema (Redis) keep it.
+//! The contract this test pins is that shape: the message carries
+//! `UNSUPPORTED_MSG_PREFIX` and the engine name, so callers can distinguish
+//! "no SQL schema" from a real failure. A live Redis is not required: a
+//! minimal fake connector inherits the default.
 
 use kestrel_lib::db::{
     Connector, ConnectorError, ConnectorMetadata, QueryResult,

@@ -10,11 +10,12 @@
  * thing on the line that moves: what follows the caret on that line travels right
  * by the ghost's width while the suggestion is showing.
  *
- * The rule that takes it away is the same rule that puts it there: the suggestion
- * has to keep the word under the caret as its prefix. A letter that breaks the
- * match drops the ghost without the component asking anyone.
+ * The rule that takes it away is the same rule that puts it there: the
+ * suggestion has to keep what is written up to the span it completes — the word
+ * under the caret, or the receiver before a dot. A letter that breaks the match
+ * drops the ghost without the component asking anyone.
  */
-import { replaceRange, wordAt, type Token } from "./editorLanguage.ts";
+import { completionSpan, replaceRange, type Token } from "./editorLanguage.ts";
 
 /** The kind the highlight layer paints the ghost with. */
 export const GHOST_KIND = "ghost";
@@ -35,17 +36,19 @@ interface Edit {
 }
 
 /**
- * The rest of `label` once the word under the caret is set aside, or `null` when
- * there is nothing to suggest.
+ * The rest of `label` once what the completion span already covers is set
+ * aside, or `null` when there is nothing to suggest.
  *
- * A suggestion that no longer starts with the word being typed is not a
- * suggestion any more, and one already typed out in full would draw nothing.
+ * A suggestion that no longer starts with what is written under the span is not
+ * a suggestion any more, and one already typed out in full would draw nothing.
  */
 export function ghostText(text: string, caret: number, label: string | null): string | null {
-  const word = wordAt(text, caret);
-  if (label === null || word === null) return null;
-  if (!label.toLowerCase().startsWith(word.word.toLowerCase())) return null;
-  const rest = label.slice(word.word.length);
+  if (label === null) return null;
+  const span = completionSpan(text, caret, label);
+  if (span === null) return null;
+  const written = text.slice(span.start, caret);
+  if (!label.toLowerCase().startsWith(written.toLowerCase())) return null;
+  const rest = label.slice(written.length);
   return rest === "" ? null : rest;
 }
 
@@ -58,11 +61,14 @@ export function acceptsGhost(key: { key: string; shift: boolean }, ghost: string
   return ghost !== null && key.key === "Tab" && !key.shift;
 }
 
-/** What taking a suggestion writes: the word under the caret, in its place. */
+/** What taking a suggestion writes: the label in place of the span it completes. */
 export function completionEdit(text: string, caret: number, label: string): Edit | null {
-  const word = wordAt(text, caret);
-  if (word === null) return null;
-  return { text: replaceRange(text, word.start, caret, label), caret: word.start + label.length };
+  const span = completionSpan(text, caret, label);
+  if (span === null) return null;
+  return {
+    text: replaceRange(text, span.start, span.end, label),
+    caret: span.start + label.length,
+  };
 }
 
 /**

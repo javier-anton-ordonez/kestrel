@@ -397,7 +397,7 @@ pub trait Connector: Send {
     /// Return one bounded, sorted and filtered SQL table/view page.
     ///
     /// SQL connectors override this method. Redis inherits a clear unsupported
-    /// error because its data browser is a different domain (KES-11).
+    /// error because it has no SQL schema or table grid.
     fn table_page(&mut self, _request: &TablePageRequest) -> Result<TablePage, ConnectorError> {
         Err(ConnectorError::Other(format!(
             "table browsing is not supported for the {} engine",
@@ -409,8 +409,8 @@ pub trait Connector: Send {
     ///
     /// SQL engines return the full tree (tables/views → columns, PK, FKs,
     /// indexes). Engines without a schema (Redis) keep this default, which
-    /// fails with a clear "not supported" message the UI maps to a friendly
-    /// placeholder (the Redis browser is KES-11).
+    /// fails with a clear "not supported" message. That is not an error in the
+    /// engine: Redis has no SQL schema to introspect.
     fn schema(&mut self) -> Result<SchemaTree, ConnectorError> {
         Err(unsupported_schema(self.engine_name()))
     }

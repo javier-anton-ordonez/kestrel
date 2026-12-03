@@ -220,3 +220,39 @@ test("a folder with no file of that extension anywhere below it is pruned", () =
   );
   assert.deepEqual(kept, []);
 });
+
+test("an empty folder stays visible in both explorers", () => {
+  const empty = [folder("archive")];
+  assert.deepEqual(filterByExtension(empty, "sql"), empty);
+  assert.deepEqual(filterByExtension(empty, "py"), empty);
+  const mixed = [
+    folder("reports"),
+    folder("reports/notes", "reports/notes"),
+    query("daily.sql", "reports/daily.sql"),
+    query("nightly.py", "reports/nightly.py", "py"),
+  ];
+  assert.deepEqual(
+    filterByExtension(mixed, "sql").map((node) => node.path),
+    ["reports", "reports/notes", "reports/daily.sql"],
+    "an empty subfolder stays reachable next to the files that remain",
+  );
+});
+
+test("a folder holding only the other extension hides in every explorer", () => {
+  const onlyPy = [folder("scripts"), query("run.py", "scripts/run.py", "py")];
+  assert.deepEqual(filterByExtension(onlyPy, "sql"), []);
+  const onlySql = [folder("reports"), query("daily.sql", "reports/daily.sql")];
+  assert.deepEqual(filterByExtension(onlySql, "py"), []);
+});
+
+test("an empty subfolder follows its parent: reachable with a kept one, hidden with a hidden one", () => {
+  const underHidden = [
+    folder("scripts"),
+    folder("scripts/empty", "scripts/empty"),
+    query("run.py", "scripts/run.py", "py"),
+  ];
+  assert.deepEqual(filterByExtension(underHidden, "sql"), []);
+  const nested = [folder("outer"), folder("outer/inner", "outer/inner")];
+  assert.deepEqual(filterByExtension(nested, "sql"), nested);
+  assert.deepEqual(filterByExtension(nested, "py"), nested);
+});

@@ -91,26 +91,38 @@ export function buildTree(
  * Keep only the files of one extension, plus the folders that still hold one.
  *
  * One store serves both the SQL and the Python workspace, and the panel asks for
- * its own kind. The folders are decided by their contents: one that holds only
- * the other kind would render as an empty row, and an empty row reads as a bug.
- * With no extension the list is passed through — the SQL panel must not pay for
- * a filter it never asked for.
+ * its own kind. A folder is dropped only when some folder on the way down to it
+ * (itself included) holds files below it and not a single one of that kind: that
+ * is the folder of the other workspace, with no row a user could open. A folder
+ * holding no file at all never triggers that, so on its own it stays visible in
+ * both explorers — an empty folder is where the next file goes, and hiding it
+ * would turn New folder into a row nobody can see or use. The decision follows
+ * the path downwards, which is also what stops an empty subfolder of a dropped
+ * folder from surfacing on its own with a parent the tree no longer has. With no
+ * extension the list is passed through — the SQL panel must not pay for a filter
+ * it never asked for.
  */
 export function filterByExtension(
   nodes: readonly QueryNode[],
   extension?: "sql" | "py",
 ): QueryNode[] {
   if (extension === undefined) return [...nodes];
-  const folders = new Set<string>();
+  const holders = new Set<string>();
+  const matches = new Set<string>();
   for (const node of nodes) {
-    if (node.kind !== "query" || node.extension !== extension) continue;
+    if (node.kind !== "query") continue;
     for (let parent = parentOf(node.path); parent !== ""; parent = parentOf(parent)) {
-      folders.add(parent);
+      holders.add(parent);
+      if (node.extension === extension) matches.add(parent);
     }
   }
-  return nodes.filter((node) =>
-    node.kind === "folder" ? folders.has(node.path) : node.extension === extension,
-  );
+  return nodes.filter((node) => {
+    if (node.kind === "query") return node.extension === extension;
+    for (let path = node.path; path !== ""; path = parentOf(path)) {
+      if (holders.has(path) && !matches.has(path)) return false;
+    }
+    return true;
+  });
 }
 
 /** The longest prefix of `parent` that is in `known`, or `null` if there is none. */
