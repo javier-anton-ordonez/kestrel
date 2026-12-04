@@ -144,9 +144,9 @@
       "id": "KES-8",
       "nombre": "Historial de queries",
       "descripcion": "Historial por conexion de las queries ejecutadas, re-ejecutable con un clic, persistente entre sesiones.\n\nDIAGNOSTICO PM 2026-12-04: el gancho ya existe y es un solo sitio — src/lib/components/workspaces/QueryWorkspace.svelte:98 llama a runQuery (src/lib/api.ts:166) que invoca el comando run_query (src-tauri/src/db/query.rs:347); RedisWorkspace.svelte:256 pasa por el mismo comando, de modo que un unico punto de registro cubre ambos workspaces. La persistencia tiene patron probado: config.rs con connections.json y la lista recents de KES-45 (docs/adr-010-recents-store.md), con su dir de override para tests y escritura atomica (write-temp+rename). Lo nuevo es un store de historial, no un formato inventado.\n\nALCANCE PM: solo el camino de ejecucion del editor (run_query). Los scripts Python guardados y las queries guardadas con saveQuery ya tienen su propio almacenamiento (queries.rs) y no entran aqui. Cada entrada guarda: texto de la query, id de conexion, instante, y si termino con error o no (el QueryRun ya trae failure). Tope por conexion para que no crezca sin limite. Re-ejecutar = la entrada se dispara con run_query con su texto y los resultados aparecen en la misma rejilla de siempre; si traia error se ve el error igual que en la ejecucion normal.\n\nUI propuesta (el developar puede detallarla): un panel/lista del historial de la conexion activa en el workspace SQL, cada entrada con su fecha y un boton de re-ejecutar; nada de editor de historial, borrado individual opcional solo si es trivial.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P2",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-04",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
