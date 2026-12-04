@@ -18,30 +18,70 @@
 Requirements: Rust + Node/npm, plus Tauri's system dependencies on Linux
 (`webkit2gtk-4.1`, `gtk+-3.0`, `libayatana-appindicator`, `librsvg-2.0`, `patchelf`).
 
+There are two real ways to run the app. Pick one; they are not interchangeable.
+
+### 1. Development — `npm run tauri dev`
+
 ```sh
-npm install                 # frontend
-cargo build                 # compile (Rust workspace; app in src-tauri/)
-cargo run                   # run (Rust app)
-cargo test                  # tests
+npm install          # once: frontend dependencies
+npm run tauri dev    # starts Vite on localhost:1420 and opens the window
+```
+
+Hot reload: edit `src/` and the window updates. Vite **must** be running —
+that is what serves the frontend to the debug binary.
+
+### 2. The full program — `npm run tauri build`
+
+```sh
+npm run tauri build
+```
+
+This runs `npm run build` (Vite), compiles the Rust workspace in `release`
+with the frontend **embedded in the binary**, and bundles installers. On
+Linux the outputs are (verified on 2026-12-04, Tauri 2.12.2):
+
+| What | Path |
+|---|---|
+| The app itself | `target/release/kestrel` |
+| Debian package | `target/release/bundle/deb/Kestrel_0.1.0_amd64.deb` |
+| RPM package | `target/release/bundle/rpm/Kestrel-0.1.0-1.x86_64.rpm` |
+| AppImage | `target/release/bundle/appimage/` — the bundler step failed here (`linuxdeploy`); the binary above works regardless |
+
+Run the program directly: `target/release/kestrel`. It needs no server, no
+Vite and no internet.
+
+**Why plain `cargo run` fails with "Could not connect to localhost: Connection refused":**
+`cargo run` builds the **debug** binary, and in debug mode Tauri loads the
+frontend from the dev URL (`devUrl: http://localhost:1420` in
+`src-tauri/tauri.conf.json`) — nothing is listening there unless Vite is
+running, so the window shows that connection error. It is expected behaviour,
+not a broken build. The equivalent direct-cargo recipe for the full program is:
+
+```sh
+npm run build                                   # build the frontend into dist/ first
+cargo build --release --features custom-protocol # then compile with the frontend embedded
+target/release/kestrel
+```
+
+The `custom-protocol` feature is what makes the release binary embed `dist/`
+instead of reaching for the dev URL (Tauri 2.12.2: `tauri/build.rs` sets
+`cfg(dev) = !custom-protocol`, and in dev `tauri-codegen` embeds an empty
+asset map). `npm run tauri build` enables it automatically; a manual
+`cargo build --release` without it produces a binary that still expects
+Vite.
+
+### Baseline (every task must keep these green)
+
+```sh
+cargo build
+cargo test
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 npm test                    # frontend unit tests (pure modules, node --test)
 npm run build               # build frontend (vite)
 npm run check:ts            # tsc --noEmit
 npm run check               # svelte-check
-npm run tauri dev           # Tauri window in dev mode (vite + app)
 ```
-
-> **Development vs. production:** `npm run tauri dev` starts Vite on
-> `http://localhost:1420` and opens the window; that `localhost` is **dev only**
-> and runs on your machine. The final app is an **offline monolith**:
-> `npm run tauri build` (or `cargo build --release --features custom-protocol`)
-> embeds the frontend into the binary, served via the local `tauri://` protocol
-> with no server and no internet.
->
-> If you open the window *in dev mode* without the Vite server (e.g. running the
-> debug binary directly), you will see a connection error to `localhost:1420` —
-> that is the expected Tauri dev behaviour. Use `npm run tauri dev` instead.
 
 > The Rust package lives in `src-tauri/` (crate `kestrel`) and the Svelte
 > frontend at the repo root (`src/`, Vite). The root `Cargo.toml` is the
