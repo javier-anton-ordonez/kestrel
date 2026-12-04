@@ -33,6 +33,7 @@ that is what serves the frontend to the debug binary.
 ### 2. The full program — `npm run tauri build`
 
 ```sh
+npm install          # once: the tauri CLI lives in node_modules
 npm run tauri build
 ```
 
@@ -45,10 +46,10 @@ Linux the outputs are (verified on 2026-12-04, Tauri 2.12.2):
 | The app itself | `target/release/kestrel` |
 | Debian package | `target/release/bundle/deb/Kestrel_0.1.0_amd64.deb` |
 | RPM package | `target/release/bundle/rpm/Kestrel-0.1.0-1.x86_64.rpm` |
-| AppImage | `target/release/bundle/appimage/` — the bundler step failed here (`linuxdeploy`); the binary above works regardless |
+| AppImage | `target/release/bundle/appimage/` — the bundler step failed here (`linuxdeploy`); only a leftover `Kestrel.AppDir` remains, no `.AppImage` was produced. The binary above works regardless |
 
-Run the program directly: `target/release/kestrel`. It needs no server, no
-Vite and no internet.
+Run the program directly: `target/release/kestrel`. It needs no frontend
+server, no Vite and no internet.
 
 **Why plain `cargo run` fails with "Could not connect to localhost: Connection refused":**
 `cargo run` builds the **debug** binary, and in debug mode Tauri loads the
