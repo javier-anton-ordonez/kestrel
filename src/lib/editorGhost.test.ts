@@ -48,12 +48,22 @@ test("a letter that breaks the prefix takes the ghost away", () => {
   assert.equal(ghostText("ux", 2, "user"), null);
 });
 
-test("only Tab takes the ghost, and never with Shift", () => {
-  assert.equal(acceptsGhost({ key: "Tab", shift: false }, "er"), true);
-  assert.equal(acceptsGhost({ key: "Tab", shift: true }, "er"), false);
-  assert.equal(acceptsGhost({ key: "Tab", shift: false }, null), false);
-  assert.equal(acceptsGhost({ key: "Enter", shift: false }, "er"), false);
-  assert.equal(acceptsGhost({ key: "Escape", shift: false }, "er"), false);
+test("only Tab takes the ghost, on either face of the key, and never with Shift", () => {
+  assert.equal(acceptsGhost({ key: "Tab", code: "Tab", shift: false }, "er"), true);
+  assert.equal(acceptsGhost({ key: "Tab", code: "Tab", shift: true }, "er"), false);
+  assert.equal(acceptsGhost({ key: "Tab", code: "Tab", shift: false }, null), false);
+  assert.equal(acceptsGhost({ key: "Enter", code: "Enter", shift: false }, "er"), false);
+  assert.equal(acceptsGhost({ key: "Escape", code: "Escape", shift: false }, "er"), false);
+  assert.equal(
+    acceptsGhost({ key: "Unidentified", code: "Tab", shift: false }, "er"),
+    true,
+    "WebKitGTK's Unidentified face of plain Tab still takes the ghost",
+  );
+  assert.equal(
+    acceptsGhost({ key: "Unidentified", code: "Tab", shift: true }, "er"),
+    false,
+    "the Unidentified face of Shift+Tab is still the way out of an indent",
+  );
 });
 
 test("taking a suggestion replaces the word under the caret, caret after the label", () => {

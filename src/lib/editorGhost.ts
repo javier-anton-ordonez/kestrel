@@ -16,6 +16,7 @@
  * drops the ghost without the component asking anyone.
  */
 import { completionSpan, replaceRange, type Token } from "./editorLanguage.ts";
+import { isTabKey } from "./tabKey.ts";
 
 /** The kind the highlight layer paints the ghost with. */
 export const GHOST_KIND = "ghost";
@@ -53,12 +54,15 @@ export function ghostText(text: string, caret: number, label: string | null): st
 }
 
 /**
- * Whether the keystroke takes the ghost. Tab does, and only Tab, and only while
- * a ghost is visible: Shift+Tab is the way back out of an indent `applyTab`
- * wrote and is never a second way into a suggestion.
+ * Whether the keystroke takes the ghost. Tab does, under either face of the
+ * key, and only unshifted: Shift+Tab is the way back out of an indent
+ * `applyTab` wrote and is never a second way into a suggestion.
  */
-export function acceptsGhost(key: { key: string; shift: boolean }, ghost: string | null): boolean {
-  return ghost !== null && key.key === "Tab" && !key.shift;
+export function acceptsGhost(
+  key: { key: string; code: string; shift: boolean },
+  ghost: string | null,
+): boolean {
+  return ghost !== null && isTabKey(key) && !key.shift;
 }
 
 /** What taking a suggestion writes: the label in place of the span it completes. */

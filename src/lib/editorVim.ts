@@ -21,6 +21,7 @@
  */
 import { isWordChar, lineStarts, wordAt } from "./editorLanguage.ts";
 import { applyTab } from "./editorTab.ts";
+import { isTabKey } from "./tabKey.ts";
 
 export type VimMode = "normal" | "insert";
 export type VimOperator = "d" | "y" | "c";
@@ -30,6 +31,8 @@ export type VimFocus = "next" | "previous";
 /** The keyboard event, reduced to what the core reads off it. */
 export interface VimKey {
   key: string;
+  /** The physical key, which `isTabKey` reads when `key` says `Unidentified`. */
+  code: string;
   ctrl: boolean;
   meta: boolean;
   shift: boolean;
@@ -358,7 +361,7 @@ function insertKeydown(state: VimState, buffer: VimBuffer, key: VimKey): VimOutc
   if (key.key === "Escape" || (key.ctrl && key.key === "[")) {
     return edited(leaveInsert(open, buffer), buffer.text, backOne(buffer));
   }
-  if (key.key === "Tab") {
+  if (isTabKey(key)) {
     const tab = applyTab(buffer.text, buffer.start, buffer.end, key.shift);
     return { state: open, handled: true, text: tab.text, start: tab.start, end: tab.end, focus: null };
   }
@@ -449,7 +452,7 @@ function normalKeydown(state: VimState, buffer: VimBuffer, key: VimKey): VimOutc
   if (key.key === "Escape" || (key.ctrl && key.key === "[")) {
     return outcome(resolved(state), buffer, true);
   }
-  if (key.key === "Tab") {
+  if (isTabKey(key)) {
     return outcome(resolved(state), buffer, true, key.shift ? "previous" : "next");
   }
   if (key.ctrl || key.meta) return controlKeydown(state, buffer, key);

@@ -551,7 +551,7 @@
       onRun(event.shiftKey ? lineColumnAt(text, caret).line : null);
       return;
     }
-    if (acceptsGhost({ key: event.key, shift: event.shiftKey }, ghost)) {
+    if (acceptsGhost({ key: event.key, code: event.code, shift: event.shiftKey }, ghost)) {
       event.preventDefault();
       accepted();
       return;
@@ -559,6 +559,7 @@
     if (offers.length > 0 && popupKeydown(event)) return;
     const answer = vimKeydown(vim, buffer(), {
       key: event.key,
+      code: event.code,
       ctrl: event.ctrlKey,
       meta: event.metaKey,
       shift: event.shiftKey,

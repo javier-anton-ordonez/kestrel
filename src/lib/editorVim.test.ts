@@ -11,7 +11,7 @@ import {
 } from "./editorVim.ts";
 
 function key(name: string, extra: Partial<VimKey> = {}): VimKey {
-  return { key: name, ctrl: false, meta: false, shift: false, alt: false, ...extra };
+  return { key: name, code: "", ctrl: false, meta: false, shift: false, alt: false, ...extra };
 }
 
 interface Cursor {
@@ -292,6 +292,16 @@ test("Tab in insert mode indents the selection through applyTab", () => {
   const out = step(selected, "Tab");
   assert.equal(out.text, "\ta\n\tb");
   assert.equal(out.caret, 1);
+});
+
+test("the Unidentified face of Shift+Tab outdents and steps back like Tab does", () => {
+  const faithful = key("Unidentified", { code: "Tab", shift: true });
+  assert.deepEqual(insert("\tab", 2, [faithful]), { text: "ab", caret: 1, handled: true });
+  const back = play(normal("abc", 1), [faithful]);
+  assert.equal(back.text, "abc");
+  assert.equal(back.focus, "previous");
+  const forward = play(normal("abc", 1), [key("Unidentified", { code: "Tab" })]);
+  assert.equal(forward.focus, "next");
 });
 
 test("insert mode writes the pair of every opener and leaves the caret inside", () => {

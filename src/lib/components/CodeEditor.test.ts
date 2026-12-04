@@ -114,10 +114,11 @@ function domWindow(editor: Editor): DomWindow {
   return inputOf(editor).ownerDocument.defaultView as unknown as DomWindow;
 }
 
-function press(editor: Editor, key: string, shift = false): boolean {
+function press(editor: Editor, key: string, shift = false, code = ""): boolean {
   const input = inputOf(editor);
   const event = new (domWindow(editor).KeyboardEvent)("keydown", {
     key,
+    code,
     shiftKey: shift,
     bubbles: true,
     cancelable: true,
@@ -480,6 +481,20 @@ test("Shift+Tab is never a way into a suggestion: it outdents as it always did",
   assert.equal(ghost(editor), "ect");
   assert.equal(press(editor, "Tab", true), true);
   assert.equal(inputOf(editor).value, "sel");
+  editor.unmount();
+});
+
+test("the engine's face of Shift+Tab is taken and outdents, an exact mirror of Tab", () => {
+  const editor = render("\tsel", SELECT);
+  placeCaret(editor, 4);
+  assert.equal(ghost(editor), "ect");
+  assert.equal(
+    press(editor, "Unidentified", true, "Tab"),
+    true,
+    "the keydown is taken so WebKitGTK cannot pull the focus out of the textarea",
+  );
+  assert.equal(inputOf(editor).value, "sel");
+  assert.equal(ghost(editor), "ect", "the ghost is not taken, Shift+Tab is the way out of an indent");
   editor.unmount();
 });
 
