@@ -1247,6 +1247,25 @@
         "Verificacion humana con teclado real en la webview (el harness no inyecta teclas del SO)",
         "Cero comentarios en cuerpo de funcion"
       ]
+    },
+    {
+      "id": "KES-64",
+      "nombre": "draftKeydown sin guarda isComposing: Enter/Escape/Tab actuan a mitad de composicion IME",
+      "descripcion": "Hallazgo preexistente confirmado por el tester y el reviewer de KES-63 (no introducido por ese ticket): src/lib/components/DataGrid.svelte draftKeydown (linea ~800) no comprueba event.isComposing, y grep isComposing en src/lib da 0 hits. Durante una composicion IME (p. ej. escribir acentos o CJK con el editor del sistema), la tecla Enter/Escape/Tab que el usuario teclea para completar la composicion dispararia sendDraft/abandonDraft/tabWalksDraft a mitad de composicion: se guardaria o descartaria un borrador cuyo texto aun esta incompleto, o el foco se moveria mientras el IME espera. La guarda estandar es event.isComposing || event.keyCode === 229 -> devolver sin actuar. Verificar primero en la webview con un IME real si el patron del navegador (WebKitGTK) llega con isComposing en el keydown; si WebKitGTK no lo pone, la guarda alternativa es comprobar que el compositionstart/compositionend envuelve el evento (documentacion o repro en capa motor, como en KES-59/KES-63).",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Repro documentado ANTES de tocar codigo: con un IME activo (o simulado a nivel de eventos: dispatch con isComposing=true y keyCode 229), se ve draftKeydown actuar (sendDraft/abandonDraft/tabWalksDraft) en lugar de ignorar la tecla; con la guarda, el evento se ignora y el borrador queda intacto",
+        "El editor de celdas ignora Enter/Escape/Tab mientras event.isComposing es true (o durante compositionstart/compositionend, segun el patron que se confirme en WebKitGTK), y los procesa igual que antes en cuanto la composicion termina",
+        "Las teclas de navegacion del grid fuera de composicion (flechas, Enter para abrir editor, Tab/Shift+Tab de KES-59/KES-63) no cambian de comportamiento: los tests de DataGrid existentes siguen verdes",
+        "Test de regresion en rojo primero contra el codigo actual (el evento con isComposing=true ahora se procesa), verde con la guarda",
+        "Gates frontend completos y verdes: npm test, npm run build, npm run check:ts, npm run check, cada uno en su propio cgroup capado",
+        "Verificacion con teclado/IME real en la webview: criterio humano PENDING en el ticket hasta que el usuario lo confirme",
+        "Cero comentarios en cuerpo de funcion; sin banners de ticket en el codigo"
+      ]
     }
   ]
 }
