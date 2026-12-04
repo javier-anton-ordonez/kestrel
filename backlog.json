@@ -1184,7 +1184,7 @@
       "prioridad": "P2",
       "fecha_inicio": "2026-12-03",
       "fecha_fin": "2026-12-04",
-      "commit": null,
+      "commit": "25afe96",
       "criterios_aceptacion": [
         "README con seccion Build and run que lleve primero los dos caminos reales: desarrollo (npm install + npm run tauri dev) y programa completo (npm run tauri build: donde queda el binario y los bundles)",
         "La alternativa de cargo directa se documenta con el paso previo que haga falta (npm run build / release) y el flag exacto, y explica por que cargo run en debug da 'Could not connect to localhost'",
