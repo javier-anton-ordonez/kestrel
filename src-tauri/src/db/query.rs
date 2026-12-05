@@ -14,10 +14,12 @@
 //! is the message the user needs, not one about our scanner.
 
 use serde::{Deserialize, Serialize};
+use tauri::State;
 
 use crate::config::{ConnectionEntry, friendly_error};
 use crate::db::connect as db_connect;
 use crate::db::connector::{Connector, ConnectorError, QueryResult, TableCell};
+use crate::history::HistoryStore;
 
 /// A statement carved out of a script, with the place it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,15 +346,33 @@ pub fn run_query_script(
 }
 
 /// Run a script (or the one statement on a line) and return every set it produced.
+///
+/// Every answer of this command is recorded in the history store, success or
+/// failure — the single funnel both the SQL editor and the Redis CLI run
+/// through, so one hook covers them. A history write that fails is logged and
+/// never costs the caller its result.
 #[tauri::command]
 pub async fn run_query(
+    history: State<'_, HistoryStore>,
     config: ConnectionEntry,
     sql: String,
     only_line: Option<usize>,
 ) -> Result<QueryRun, String> {
-    tauri::async_runtime::spawn_blocking(move || run_query_script(&config, &sql, only_line))
-        .await
-        .map_err(|err| format!("query task failed: {err}"))?
+    let connection_id = config.id.clone();
+    let recorded = sql.clone();
+    let answer = match tauri::async_runtime::spawn_blocking(move || {
+        run_query_script(&config, &sql, only_line)
+    })
+    .await
+    {
+        Ok(answer) => answer,
+        Err(join_err) => Err(format!("query task failed: {join_err}")),
+    };
+    let ok = matches!(&answer, Ok(run) if run.failure.is_none());
+    if let Err(err) = history.record(&connection_id, &recorded, ok) {
+        eprintln!("[kestrel] history not recorded: {err}");
+    }
+    answer
 }
 
 /// A connector running a script statement by statement, stopping at the first error.

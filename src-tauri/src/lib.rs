@@ -1,6 +1,7 @@
 mod child;
 pub mod config;
 pub mod db;
+pub mod history;
 pub mod import_export;
 pub mod lsp;
 pub mod python;
@@ -16,6 +17,8 @@ use tauri::{Emitter, Manager};
 ///   KES-3) is created from the resolved config dir and managed as app state.
 /// - `queries::QueryStore` (saved queries as real files per connection, CONTRACT
 ///   in KES-9) lives under the same config dir.
+/// - `history::HistoryStore` (per-connection query history, KES-8) lives under
+///   the same config dir as `history.json`.
 /// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
 ///   managed as app state.
 /// - `lsp::bridge::LspBridge` (LSP client bridge, CONTRACT in KES-51 /
@@ -26,7 +29,8 @@ use tauri::{Emitter, Manager};
 ///   (see `config.rs`), `get_schema` (see `db::schema`),
 ///   `get_table_page` (see `db::grid`), `insert_row`, `update_row`,
 ///   `delete_rows` (see `db::write`), the seven `queries::*` commands (see
-///   `queries.rs`), `scan_keys`, `inspect_key`, `edit_key` (see
+///   `queries.rs`), `list_history`, `delete_history_entry` (see `history.rs`),
+///   `scan_keys`, `inspect_key`, `edit_key` (see
 ///   `db::redis_browser`),
 ///   `python::run_python_script`, `python::stop_python` (see `python.rs`),
 ///   the six `lsp::bridge::lsp_*` commands (see `lsp::bridge`) and
@@ -46,6 +50,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(config::ConfigStore::new(config::kestrel_config_dir()));
+            app.manage(history::HistoryStore::new(config::kestrel_config_dir()));
             let handle = app.handle().clone();
             let sink: lsp::bridge::EventSink = std::sync::Arc::new(move |event| {
                 let _ = handle.emit(event.name(), event.payload());
@@ -69,6 +74,8 @@ pub fn run() {
             db::write::update_row,
             db::write::delete_rows,
             db::query::run_query,
+            history::list_history,
+            history::delete_history_entry,
             db::redis_browser::scan_keys,
             db::redis_browser::inspect_key,
             db::redis_browser::edit_key,
