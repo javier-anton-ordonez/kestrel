@@ -122,7 +122,7 @@ export interface MountedComponent<P extends object> {
   /** Flush Svelte's pending effects so the DOM matches the state. */
   flush(): void;
   query<E extends Element = Element>(selector: string): E | null;
-  queryAll(selector: string): Element[];
+  queryAll<E extends Element = Element>(selector: string): E[];
   text(): string;
 }
 
@@ -150,7 +150,9 @@ export function mountComponent<P extends object>(
     },
     flush: flushSync,
     query: (selector) => target.querySelector(selector),
-    queryAll: (selector) => [...target.querySelectorAll(selector)],
+    queryAll<E extends Element = Element>(selector: string): E[] {
+      return [...target.querySelectorAll(selector)] as E[];
+    },
     text: () => target.textContent ?? "",
   };
 }

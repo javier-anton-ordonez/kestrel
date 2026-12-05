@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadComponent, mountComponent, setInvoke } from "../testing/componentHarness.ts";
 import type { MountedComponent } from "../testing/componentHarness.ts";
-import type { ConnectionEntry, QueryNode } from "../types.ts";
+import type { ConnectionEntry, HistoryEntry, QueryNode } from "../types.ts";
 
 const connection: ConnectionEntry = {
   id: "conn-1",
@@ -57,8 +57,74 @@ const SAVED: QueryNode[] = [
 
 let saved: QueryNode[] = structuredClone(SAVED);
 
+const HISTORY: HistoryEntry[] = [
+  {
+    id: "h2",
+    connectionId: "conn-1",
+    sql: "SELECT * FROM missing",
+    ranAtMs: new Date(2026, 11, 4, 14, 6).getTime(),
+    ok: false,
+  },
+  {
+    id: "h1",
+    connectionId: "conn-1",
+    sql: "SELECT id,\n  name FROM people",
+    ranAtMs: new Date(2026, 11, 4, 14, 5).getTime(),
+    ok: true,
+  },
+  {
+    id: "other",
+    connectionId: "conn-2",
+    sql: "SELECT 1",
+    ranAtMs: new Date(2026, 11, 4, 12, 0).getTime(),
+    ok: true,
+  },
+];
+
+let historyEntries: HistoryEntry[] = [];
+const runCalls: { sql: string; onlyLine: number | null }[] = [];
+
 setInvoke(async (command, args) => {
   if (command === "list_queries") return structuredClone(saved);
+  if (command === "list_history") {
+    const connectionId = args.connectionId as string;
+    return structuredClone(historyEntries.filter((entry) => entry.connectionId === connectionId));
+  }
+  if (command === "run_query") {
+    const sql = args.sql as string;
+    runCalls.push({ sql, onlyLine: (args.onlyLine as number | null) ?? null });
+    const ok = !sql.includes("missing");
+    const newest = historyEntries.find((entry) => entry.connectionId === connection.id);
+    if (newest !== undefined && newest.sql === sql) {
+      historyEntries = historyEntries.map((entry) =>
+        entry.id === newest.id ? { ...entry, ranAtMs: Date.now(), ok } : entry,
+      );
+    } else {
+      historyEntries = [
+        { id: `run-${runCalls.length}`, connectionId: connection.id, sql, ranAtMs: Date.now(), ok },
+        ...historyEntries,
+      ];
+    }
+    return ok
+      ? {
+          sets: [
+            {
+              columns: ["one"],
+              rows: [[{ type: "text", value: "1" }]],
+              affected_rows: 0,
+              line: 1,
+              column: 1,
+            },
+          ],
+          failure: null,
+        }
+      : { sets: [], failure: { message: "no such table: missing", line: 1, column: 8 } };
+  }
+  if (command === "delete_history_entry") {
+    const entryId = args.entryId as string;
+    historyEntries = historyEntries.filter((entry) => entry.id !== entryId);
+    return null;
+  }
   if (command === "create_query_node") {
     const parent = args.parent as string;
     const name = args.name as string;
@@ -129,5 +195,75 @@ test("New folder lands in the SQL explorer as a visible row", async () => {
   form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   await settle(mounted);
   assert.deepEqual(rowNames(mounted), ["archive", "reports", "top.sql"]);
+  mounted.unmount();
+});
+
+test("the history panel lists the active connection's runs with a date and a run button", async () => {
+  historyEntries = structuredClone(HISTORY);
+  const mounted = await renderWorkspace();
+
+  const items = mounted.queryAll(".history-item");
+  assert.equal(items.length, 2, "only the active connection's runs are listed");
+  assert.ok(!mounted.text().includes("SELECT 1"), "another connection's run stays out");
+  assert.match(mounted.text(), /SELECT id, name FROM people/, "the preview is one line");
+  const when = mounted.query<HTMLElement>(".history-when");
+  assert.ok(when, "each entry carries its date");
+  assert.match(when.textContent ?? "", /\d{2}:\d{2}/);
+  assert.ok(mounted.query(".history-failed"), "a run that failed is marked as such");
+
+  const runButtons = mounted.queryAll<HTMLButtonElement>(".history-run");
+  assert.equal(runButtons.length, 2, "each entry has its re-run button");
+  assert.equal(runButtons[0].getAttribute("aria-label"), "Run again");
+  mounted.unmount();
+});
+
+test("a history entry re-runs its own text through run_query and its failure shows like a normal run", async () => {
+  historyEntries = structuredClone(HISTORY);
+  runCalls.length = 0;
+  const mounted = await renderWorkspace();
+
+  const runButtons = mounted.queryAll<HTMLButtonElement>(".history-run");
+  runButtons[0].click();
+  await settle(mounted);
+
+  assert.equal(runCalls.length, 1, "one click, one run");
+  assert.equal(runCalls[0].sql, "SELECT * FROM missing");
+  assert.equal(runCalls[0].onlyLine, null, "a re-run runs the whole stored text");
+  const banner = mounted.query<HTMLElement>(".editor-error");
+  assert.ok(banner, "the failure reaches the pane");
+  assert.match(banner.textContent ?? "", /no such table: missing/);
+  mounted.unmount();
+});
+
+test("a re-run's rows land in the same grid and the panel refreshes without a remount", async () => {
+  historyEntries = structuredClone(HISTORY);
+  runCalls.length = 0;
+  const mounted = await renderWorkspace();
+  assert.equal(mounted.queryAll(".history-item").length, 2);
+  assert.equal(mounted.query(".results"), null, "nothing ran yet");
+
+  mounted.queryAll<HTMLButtonElement>(".history-run")[1].click();
+  await settle(mounted);
+
+  assert.equal(runCalls[0].sql, "SELECT id,\n  name FROM people");
+  assert.ok(mounted.query(".results__cells"), "the rows reach the grid a normal run uses");
+  assert.equal(
+    mounted.queryAll(".history-item").length,
+    3,
+    "the fresh run joins the panel while the workspace stays mounted",
+  );
+  mounted.unmount();
+});
+
+test("a history entry leaves the panel when it is removed", async () => {
+  historyEntries = structuredClone(HISTORY);
+  const mounted = await renderWorkspace();
+  assert.equal(mounted.queryAll(".history-item").length, 2);
+
+  mounted.queryAll<HTMLButtonElement>(".history-remove")[0].click();
+  await settle(mounted);
+
+  assert.equal(mounted.queryAll(".history-item").length, 1, "the entry is gone");
+  assert.ok(!mounted.text().includes("SELECT * FROM missing"), "and its text with it");
   mounted.unmount();
 });
