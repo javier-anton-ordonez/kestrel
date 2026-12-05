@@ -10,6 +10,7 @@ import type {
   ExportResult,
   FileFormat,
   GridExportRequest,
+  HistoryEntry,
   ImportPreview,
   ImportRequest,
   ImportSummary,
@@ -169,6 +170,17 @@ export function runQuery(
   onlyLine: number | null,
 ): Promise<QueryRun> {
   return invoke("run_query", { config, sql, onlyLine });
+}
+
+/** The recorded runs of one connection, newest first. The backend records every
+ *  `run_query` answer, so the list only needs re-reading after a run. */
+export function listHistory(connectionId: string): Promise<HistoryEntry[]> {
+  return invoke("list_history", { connectionId });
+}
+
+/** Remove one history entry by id (idempotent). */
+export function deleteHistoryEntry(entryId: string): Promise<void> {
+  return invoke("delete_history_entry", { entryId });
 }
 
 /** Run a Python script with the active connection already mounted. The script

@@ -295,6 +295,16 @@ export interface QueryRun {
   failure: QueryFailure | null;
 }
 
+/** One recorded execution of `run_query`, newest first — mirror of
+ *  src-tauri/src/history.rs (serde camelCase). Keep both sides in sync. */
+export interface HistoryEntry {
+  id: string;
+  connectionId: string;
+  sql: string;
+  ranAtMs: number;
+  ok: boolean;
+}
+
 /** Redis browser types — mirror src-tauri/src/db/redis_browser.rs (serde camelCase). Keep
  * both sides in sync when the contract evolves. */
 export interface RedisScanRequest {
