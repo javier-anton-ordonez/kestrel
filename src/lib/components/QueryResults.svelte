@@ -10,6 +10,12 @@
 
   Nothing here edits: the results of a query are what the engine answered, and
   editing them would mean editing a result set that no table backs.
+
+  The body is a grid the keyboard walks the way the data grid walks it
+  (`../gridFocus`): one tab stop, arrows one cell at a time, Tab/Shift+Tab one
+  column and out of the grid only from the first or last column. A cell the
+  arrows reach can sit outside the virtual window, so a move scrolls first and
+  focuses after, once the window has mounted the row.
 -->
 <script lang="ts">
   import { exportGrid } from "../api";
@@ -21,6 +27,17 @@
   } from "../importExport";
   import NoticeBanner from "./NoticeBanner.svelte";
   import { planBody } from "../gridBody";
+  import {
+    focusStepFor,
+    focusSurvives,
+    moveFocus,
+    scrollToRevealRow,
+    tabColumn,
+    tabStop,
+    type FocusBounds,
+    type GridFocus,
+  } from "../gridFocus";
+  import { isTabKey } from "../tabKey";
   import { cellText } from "../rowEditing";
   import type { FileFormat, QuerySet } from "../types";
 
@@ -47,6 +64,8 @@
   let viewport: HTMLDivElement | undefined = $state();
   let exporting = $state(false);
   let notice = $state<TransferNotice | null>(null);
+  let focus = $state<GridFocus>(null);
+  let focusPending = $state(false);
 
   const set = $derived(sets[active] ?? null);
   const rows = $derived(set?.rows ?? []);
@@ -64,6 +83,72 @@
   );
   const bodyHeight = $derived(bodyPlan.count * ROW_HEIGHT);
   const columns = $derived(set?.columns ?? []);
+  const focusBounds = $derived<FocusBounds>({
+    rowCount: rows.length,
+    columnCount: columns.length,
+    pageSize: Math.max(1, Math.floor(Math.max(0, viewportHeight - HEADER_HEIGHT) / ROW_HEIGHT)),
+  });
+  const focusStop = $derived(tabStop(focus, focusBounds, bodyPlan));
+
+  $effect(() => {
+    const kept = focusSurvives(focus, focusBounds);
+    if (kept === null) return;
+    if (kept.rowIndex === focus?.rowIndex && kept.columnIndex === focus.columnIndex) return;
+    focus = kept;
+  });
+
+  $effect(() => {
+    const cell = focusStop;
+    const plan = bodyPlan;
+    const box = viewport;
+    if (!focusPending || cell === null || box === null) return;
+    if (cell.rowIndex < plan.first || cell.rowIndex >= plan.last) return;
+    const node = box.querySelector<HTMLElement>(`[data-cell="${cell.rowIndex}:${cell.columnIndex}"]`);
+    if (node === null) return;
+    focusPending = false;
+    node.focus();
+  });
+
+  function revealRow(rowIndex: number) {
+    if (viewport === null) return;
+    const next = scrollToRevealRow(rowIndex, {
+      scrollTop,
+      headerHeight: HEADER_HEIGHT,
+      rowHeight: ROW_HEIGHT,
+      viewportHeight,
+    });
+    if (next !== scrollTop) viewport.scrollTop = next;
+  }
+
+  function focusCell(cell: GridFocus) {
+    focus = cell;
+    focusPending = true;
+    if (cell !== null) revealRow(cell.rowIndex);
+  }
+
+  function cellKeydown(event: KeyboardEvent, rowIndex: number, columnIndex: number) {
+    if (isTabKey(event)) {
+      const step = tabColumn({ rowIndex, columnIndex }, focusBounds, event.shiftKey);
+      if (step === null || step === "exit") return;
+      event.preventDefault();
+      focusCell(step);
+      return;
+    }
+    const step = focusStepFor(event);
+    if (step === null) return;
+    event.preventDefault();
+    focusCell(moveFocus({ rowIndex, columnIndex }, step, focusBounds));
+  }
+
+  function cellClicked(rowIndex: number, columnIndex: number) {
+    focus = { rowIndex, columnIndex };
+  }
+
+  function cellTabIndex(rowIndex: number, columnIndex: number): 0 | -1 {
+    const cell = focusStop;
+    if (cell === null || cell.rowIndex !== rowIndex || cell.columnIndex !== columnIndex) return -1;
+    return 0;
+  }
 
   async function runExport(format: FileFormat) {
     if (exporting || set === null || set.columns.length === 0) return;
@@ -176,7 +261,17 @@
                 <div class="results__number" role="rowheader">{index + 1}</div>
                 <div class="results__cells" style:grid-template-columns={`repeat(${columns.length}, minmax(0, 1fr))`}>
                   {#each row as cell, cellIndex (cellIndex)}
-                    <div class="results__cell" class:is-null={cell.type === "null"} title={cellText(cell)} role="gridcell" aria-colindex={cellIndex + 2}>
+                    <div
+                      class="results__cell"
+                      class:is-null={cell.type === "null"}
+                      title={cellText(cell)}
+                      role="gridcell"
+                      aria-colindex={cellIndex + 2}
+                      tabindex={cellTabIndex(index, cellIndex)}
+                      data-cell={`${index}:${cellIndex}`}
+                      onclick={() => cellClicked(index, cellIndex)}
+                      onkeydown={(event) => cellKeydown(event, index, cellIndex)}
+                    >
                       {cellText(cell)}
                     </div>
                   {/each}
@@ -351,6 +446,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .results__cell:focus-visible {
+    background: var(--surface-hover);
+    outline: 1px solid rgba(40, 104, 246, 0.45);
+    outline-offset: -1px;
   }
 
   .results__cell.is-null {
