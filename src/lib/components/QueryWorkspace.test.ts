@@ -64,6 +64,7 @@ const HISTORY: HistoryEntry[] = [
     sql: "SELECT * FROM missing",
     ranAtMs: new Date(2026, 11, 4, 14, 6).getTime(),
     ok: false,
+    runs: 1,
   },
   {
     id: "h1",
@@ -71,6 +72,7 @@ const HISTORY: HistoryEntry[] = [
     sql: "SELECT id,\n  name FROM people",
     ranAtMs: new Date(2026, 11, 4, 14, 5).getTime(),
     ok: true,
+    runs: 1,
   },
   {
     id: "other",
@@ -78,6 +80,7 @@ const HISTORY: HistoryEntry[] = [
     sql: "SELECT 1",
     ranAtMs: new Date(2026, 11, 4, 12, 0).getTime(),
     ok: true,
+    runs: 1,
   },
 ];
 
@@ -94,14 +97,18 @@ setInvoke(async (command, args) => {
     const sql = args.sql as string;
     runCalls.push({ sql, onlyLine: (args.onlyLine as number | null) ?? null });
     const ok = !sql.includes("missing");
-    const newest = historyEntries.find((entry) => entry.connectionId === connection.id);
-    if (newest !== undefined && newest.sql === sql) {
-      historyEntries = historyEntries.map((entry) =>
-        entry.id === newest.id ? { ...entry, ranAtMs: Date.now(), ok } : entry,
-      );
+    const index = historyEntries.findIndex(
+      (entry) => entry.connectionId === connection.id && entry.sql === sql,
+    );
+    if (index >= 0) {
+      const [existing] = historyEntries.splice(index, 1);
+      historyEntries = [
+        { ...existing, ranAtMs: Date.now(), ok, runs: existing.runs + 1 },
+        ...historyEntries,
+      ];
     } else {
       historyEntries = [
-        { id: `run-${runCalls.length}`, connectionId: connection.id, sql, ranAtMs: Date.now(), ok },
+        { id: `run-${runCalls.length}`, connectionId: connection.id, sql, ranAtMs: Date.now(), ok, runs: 1 },
         ...historyEntries,
       ];
     }
@@ -247,11 +254,10 @@ test("a re-run's rows land in the same grid and the panel refreshes without a re
 
   assert.equal(runCalls[0].sql, "SELECT id,\n  name FROM people");
   assert.ok(mounted.query(".results__cells"), "the rows reach the grid a normal run uses");
-  assert.equal(
-    mounted.queryAll(".history-item").length,
-    3,
-    "the fresh run joins the panel while the workspace stays mounted",
-  );
+  const items = mounted.queryAll(".history-item");
+  assert.equal(items.length, 2, "the re-run collapses onto its own entry, not a new row");
+  assert.match(items[0].textContent ?? "", /SELECT id, name FROM people/, "the survivor moved to the top");
+  assert.equal(mounted.query<HTMLElement>(".history-runs")?.textContent, "×2", "its count went up");
   mounted.unmount();
 });
 
@@ -267,3 +273,82 @@ test("a history entry leaves the panel when it is removed", async () => {
   assert.ok(!mounted.text().includes("SELECT * FROM missing"), "and its text with it");
   mounted.unmount();
 });
+
+test("the panel shows a ×N badge only on entries executed more than once", async () => {
+  historyEntries = [
+    {
+      id: "h3",
+      connectionId: "conn-1",
+      sql: "SELECT 3",
+      ranAtMs: new Date(2026, 11, 4, 14, 7).getTime(),
+      ok: true,
+      runs: 4,
+    },
+    {
+      id: "h1",
+      connectionId: "conn-1",
+      sql: "SELECT 1",
+      ranAtMs: new Date(2026, 11, 4, 14, 5).getTime(),
+      ok: true,
+      runs: 1,
+    },
+  ];
+  const mounted = await renderWorkspace();
+
+  const badges = mounted.queryAll<HTMLElement>(".history-runs");
+  assert.equal(badges.length, 1, "only the counted entry carries a badge");
+  assert.equal(badges[0].textContent, "×4");
+  assert.match(itemsText(mounted, 0), /×4/, "the badge sits in its row next to the date");
+  assert.ok(!itemsText(mounted, 1).includes("×"), "a single execution shows no counter");
+  mounted.unmount();
+});
+
+test("Run again bumps the count of a counted entry without duplicating its row", async () => {
+  historyEntries = [
+    {
+      id: "h1",
+      connectionId: "conn-1",
+      sql: "SELECT 1",
+      ranAtMs: new Date(2026, 11, 4, 14, 5).getTime(),
+      ok: true,
+      runs: 2,
+    },
+  ];
+  runCalls.length = 0;
+  const mounted = await renderWorkspace();
+  assert.equal(mounted.query<HTMLElement>(".history-runs")?.textContent, "×2");
+
+  mounted.queryAll<HTMLButtonElement>(".history-run")[0].click();
+  await settle(mounted);
+
+  assert.equal(runCalls.length, 1, "one click, one run");
+  assert.equal(mounted.queryAll(".history-item").length, 1, "the counted entry is not duplicated");
+  assert.equal(mounted.query<HTMLElement>(".history-runs")?.textContent, "×3");
+  mounted.unmount();
+});
+
+test("removing a counted entry takes its whole row out", async () => {
+  historyEntries = [
+    {
+      id: "h1",
+      connectionId: "conn-1",
+      sql: "SELECT 1",
+      ranAtMs: new Date(2026, 11, 4, 14, 5).getTime(),
+      ok: true,
+      runs: 7,
+    },
+  ];
+  const mounted = await renderWorkspace();
+  assert.equal(mounted.queryAll(".history-item").length, 1);
+
+  mounted.queryAll<HTMLButtonElement>(".history-remove")[0].click();
+  await settle(mounted);
+
+  assert.equal(mounted.queryAll(".history-item").length, 0, "the counted entry is gone");
+  assert.ok(!mounted.text().includes("×7"));
+  mounted.unmount();
+});
+
+function itemsText(mounted: MountedComponent<WorkspaceProps>, index: number): string {
+  return mounted.queryAll(".history-item")[index]?.textContent ?? "";
+}

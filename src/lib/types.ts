@@ -296,13 +296,17 @@ export interface QueryRun {
 }
 
 /** One recorded execution of `run_query`, newest first — mirror of
- *  src-tauri/src/history.rs (serde camelCase). Keep both sides in sync. */
+ *  src-tauri/src/history.rs (serde camelCase). Keep both sides in sync.
+ *  `runs` is the total executions of that statement on that connection,
+ *  this one included; the backend always sends it, defaulting old files
+ *  to 1. */
 export interface HistoryEntry {
   id: string;
   connectionId: string;
   sql: string;
   ranAtMs: number;
   ok: boolean;
+  runs: number;
 }
 
 /** Redis browser types — mirror src-tauri/src/db/redis_browser.rs (serde camelCase). Keep

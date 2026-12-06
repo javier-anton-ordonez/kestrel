@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { historyPreview, historyWhen } from "./queryHistory.ts";
+import { historyPreview, historyRunsBadge, historyWhen } from "./queryHistory.ts";
 
 test("the preview collapses a script to a single line", () => {
   assert.equal(
@@ -26,4 +26,10 @@ test("the date reads as today, yesterday or a date of its own", () => {
   assert.equal(historyWhen(new Date(2026, 11, 3, 23, 59).getTime(), now), "Yesterday 23:59");
   assert.equal(historyWhen(new Date(2026, 10, 30, 9, 7).getTime(), now), "30 Nov 09:07");
   assert.equal(historyWhen(new Date(2025, 0, 2, 8, 9).getTime(), now), "2 Jan 2025 08:09");
+});
+
+test("the repeat badge stays hidden for a single execution and counts from the second on", () => {
+  assert.equal(historyRunsBadge(1), null, "one run shows no badge");
+  assert.equal(historyRunsBadge(2), "×2");
+  assert.equal(historyRunsBadge(12), "×12");
 });

@@ -1,8 +1,9 @@
 /** Presentation of the query-history entries of the SQL workspace (KES-8):
  *  what the panel puts on each row. The store already answers per connection
- *  and newest first, so what is left here is the two things a renderer cannot
- *  decide on its own — how much of the script fits on one line, and how the
- *  instant reads — and both are pure, so they are tested without a webview. */
+ *  and newest first, so what is left here is the things a renderer cannot
+ *  decide on its own — how much of the script fits on one line, how the
+ *  instant reads, and how an execution count shows — and all of them are
+ *  pure, so they are tested without a webview. */
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -31,6 +32,14 @@ export function historyWhen(ranAtMs: number, now: number): string {
   return at.getFullYear() === today.getFullYear()
     ? `${date} ${time}`
     : `${date} ${at.getFullYear()} ${time}`;
+}
+
+/** The repeat badge the row carries next to the instant: null while the
+ *  statement ran once — the row shows no counter — and `×N` from the second
+ *  execution on, N being the total of executions. */
+export function historyRunsBadge(runs: number): string | null {
+  if (runs <= 1) return null;
+  return `×${runs}`;
 }
 
 function pad(value: number): string {

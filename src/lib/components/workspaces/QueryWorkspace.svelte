@@ -27,7 +27,7 @@
     runQuery,
     saveQuery,
   } from "../../api";
-  import { historyPreview, historyWhen } from "../../queryHistory";
+  import { historyPreview, historyRunsBadge, historyWhen } from "../../queryHistory";
   import { sqlLanguage } from "../../sqlLanguage";
   import type { HistoryEntry, QueryRun, SchemaTree } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
@@ -251,9 +251,13 @@
     {:else}
       <ul class="history-list">
         {#each history as item (item.id)}
+          {@const runsBadge = historyRunsBadge(item.runs)}
           <li class="history-item" class:is-failed={!item.ok}>
             <div class="history-line">
               <span class="history-when">{historyWhen(item.ranAtMs, Date.now())}</span>
+              {#if runsBadge !== null}
+                <span class="history-runs">{runsBadge}</span>
+              {/if}
               {#if !item.ok}
                 <span class="history-failed">Failed</span>
               {/if}
@@ -442,6 +446,15 @@
     flex: 1;
     color: var(--text-muted);
     font-size: var(--font-size-small);
+  }
+
+  .history-runs {
+    padding: 0 5px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: var(--font-size-small);
+    font-weight: var(--font-weight-strong);
   }
 
   .history-failed {
