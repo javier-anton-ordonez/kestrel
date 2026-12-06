@@ -7,7 +7,7 @@
 //! ```text
 //! <kestrel_config_dir()>/history.json
 //! {"version":1,"entries":[{"id":"<uuid>","connectionId":"<uuid>",
-//!   "sql":"<text>","ranAtMs":1764864000000,"ok":true}]}
+//!   "sql":"<text>","ranAtMs":1764864000000,"ok":true,"runs":1}]}
 //! ```
 //!
 //! Rules, and why they hold:
@@ -15,11 +15,12 @@
 //! - **Entries are newest first and capped per connection**
 //!   ([`MAX_ENTRIES_PER_CONNECTION`]): the panel lists them by hand, and a
 //!   bounded file is what keeps a rewrite after every run cheap.
-//! - **Consecutive identical runs collapse**: if the newest entry of the same
-//!   connection holds the exact same text, it is updated in place (fresh
-//!   instant, latest outcome) instead of duplicated — the rule is per
-//!   connection's own list, which is what the panel shows, so a run of another
-//!   connection in between does not protect a duplicate from collapsing.
+//! - **A repeated statement collapses onto its earlier entry**: any entry of
+//!   the same connection holding the exact same text is updated in place
+//!   (fresh instant, latest outcome, `runs` + 1) and moved to the front of
+//!   the list, keeping its id — so the panel shows one row per statement with
+//!   a count of its executions, whatever ran in between. The list is per
+//!   connection, so another connection's runs never take part in a collapse.
 //! - **Recording is best-effort**: a history write that fails is logged and the
 //!   run's result is still returned. The results are what the user asked for;
 //!   bookkeeping must never cost them.
@@ -50,7 +51,9 @@ const MAX_ENTRIES_PER_CONNECTION: usize = 100;
 
 /// One recorded execution: what ran, on which connection, when, and whether it
 /// ended in an error. `ok` is false both for a failing statement and for a run
-/// that never reached the engine (connection refused).
+/// that never reached the engine (connection refused). `runs` is the total
+/// number of executions of this statement on this connection, this one
+/// included; a file written before the field existed reads as one run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
@@ -59,6 +62,13 @@ pub struct HistoryEntry {
     pub sql: String,
     pub ran_at_ms: u64,
     pub ok: bool,
+    #[serde(default = "one_run")]
+    pub runs: u32,
+}
+
+/// The count an entry read from a file written before `runs` existed.
+fn one_run() -> u32 {
+    1
 }
 
 /// The file shape: `{"version":1,"entries":[…]}`, newest first.
@@ -107,33 +117,41 @@ impl HistoryStore {
 
     /// Record one executed run under its connection, newest first.
     ///
-    /// A run whose text is blank is not an execution and is ignored. When the
-    /// connection's newest entry holds the exact same text, that entry is
-    /// updated in place — fresh instant, latest outcome — instead of adding a
-    /// duplicate next to it. The connection's list then keeps at most
+    /// A run whose text is blank is not an execution and is ignored. When any
+    /// entry of the same connection holds the exact same text, that entry is
+    /// updated in place — fresh instant, latest outcome, `runs` + 1 — and
+    /// moved to the front of the list, keeping its id; otherwise a new entry
+    /// with `runs` 1 leads the list. The connection's list then keeps at most
     /// [`MAX_ENTRIES_PER_CONNECTION`] runs, the oldest falling off.
     pub fn record(&self, connection_id: &str, sql: &str, ok: bool) -> Result<(), String> {
         if sql.trim().is_empty() {
             return Ok(());
         }
         let mut file = self.load_file()?;
-        let entry = HistoryEntry {
-            id: Uuid::new_v4().to_string(),
-            connection_id: connection_id.to_string(),
-            sql: sql.to_string(),
-            ran_at_ms: now_ms(),
-            ok,
-        };
-        match file
+        let ran_at_ms = now_ms();
+        let duplicate = file
             .entries
-            .iter_mut()
-            .find(|existing| existing.connection_id == connection_id)
-        {
-            Some(newest) if newest.sql == entry.sql => {
-                newest.ran_at_ms = entry.ran_at_ms;
-                newest.ok = entry.ok;
+            .iter()
+            .position(|existing| existing.connection_id == connection_id && existing.sql == sql);
+        match duplicate {
+            Some(index) => {
+                let mut entry = file.entries.remove(index);
+                entry.ran_at_ms = ran_at_ms;
+                entry.ok = ok;
+                entry.runs += 1;
+                file.entries.insert(0, entry);
             }
-            _ => file.entries.insert(0, entry),
+            None => file.entries.insert(
+                0,
+                HistoryEntry {
+                    id: Uuid::new_v4().to_string(),
+                    connection_id: connection_id.to_string(),
+                    sql: sql.to_string(),
+                    ran_at_ms,
+                    ok,
+                    runs: 1,
+                },
+            ),
         }
         let mut kept = 0usize;
         file.entries.retain(|entry| {
@@ -273,9 +291,11 @@ mod tests {
         assert!(!failed.ok);
         assert!(failed.ran_at_ms > 0, "the instant is recorded");
         assert!(!failed.id.is_empty(), "each entry has an id");
+        assert_eq!(failed.runs, 1, "a first execution counts one run");
 
         assert_eq!(listed[1].sql, "SELECT 1");
         assert!(listed[1].ok);
+        assert_eq!(listed[1].runs, 1);
     }
 
     /// The list is per connection and newest first.
@@ -327,30 +347,138 @@ mod tests {
         assert_eq!(store.list("conn-b").expect("list b").len(), 1);
     }
 
-    /// The same text twice in a row is one entry with the latest outcome; a
-    /// different run in between breaks the pair.
+    /// The same text anywhere in the connection's history collapses onto that
+    /// entry: the old row disappears, the survivor moves to the top keeping
+    /// its id, the rest of the list keeps its order, and the count is the
+    /// total of executions including this one.
     #[test]
-    fn the_same_text_run_twice_in_a_row_stays_one_entry() {
+    fn the_same_text_collapses_in_any_position_and_moves_to_the_top() {
         let (store, _dir) = store_for("history-dedup");
         store.record("conn-a", "SELECT 1", true).expect("first");
         let first = store.list("conn-a").expect("list");
-        let (id, at) = (first[0].id.clone(), first[0].ran_at_ms);
-
-        store.record("conn-a", "SELECT 1", false).expect("again");
-        let listed = store.list("conn-a").expect("list");
-        assert_eq!(listed.len(), 1, "identical runs in a row collapse");
-        assert_eq!(listed[0].id, id, "the entry is updated, not duplicated");
-        assert!(!listed[0].ok, "the latest outcome wins");
-        assert!(listed[0].ran_at_ms >= at, "the instant moves forward");
+        let original_id = first[0].id.clone();
+        let first_at = first[0].ran_at_ms;
 
         store.record("conn-a", "SELECT 2", true).expect("different");
         store
-            .record("conn-a", "SELECT 1", true)
+            .record("conn-a", "SELECT 1", false)
             .expect("first again");
+
         let listed = store.list("conn-a").expect("list");
-        assert_eq!(listed.len(), 3, "a different run in between keeps both");
+        assert_eq!(listed.len(), 2, "the duplicate collapses wherever it sits");
         let texts: Vec<&str> = listed.iter().map(|entry| entry.sql.as_str()).collect();
-        assert_eq!(texts, vec!["SELECT 1", "SELECT 2", "SELECT 1"]);
+        assert_eq!(texts, vec!["SELECT 1", "SELECT 2"]);
+        assert_eq!(listed[0].id, original_id, "the survivor keeps its id");
+        assert_eq!(listed[0].runs, 2, "the count totals every execution");
+        assert!(!listed[0].ok, "the latest outcome wins");
+        assert!(listed[0].ran_at_ms >= first_at, "the instant moves forward");
+        assert_eq!(listed[1].runs, 1, "the other entry is untouched");
+    }
+
+    /// Every execution of the same statement adds to its count, the newest
+    /// outcome included.
+    #[test]
+    fn the_runs_count_accumulates_every_execution() {
+        let (store, _dir) = store_for("history-count");
+        store.record("conn-a", "SELECT 1", true).expect("first");
+        store.record("conn-a", "SELECT 1", true).expect("second");
+        store.record("conn-a", "SELECT 1", false).expect("third");
+
+        let listed = store.list("conn-a").expect("list");
+        assert_eq!(listed.len(), 1, "three executions are one row");
+        assert_eq!(listed[0].runs, 3, "the count totals every execution");
+        assert!(!listed[0].ok, "the latest outcome wins");
+    }
+
+    /// A file written before the field existed reads as one run per entry,
+    /// the next execution of that statement counts two, and the file version
+    /// stays 1.
+    #[test]
+    fn an_old_file_without_runs_reads_as_one_and_the_next_run_counts_two() {
+        let (store, _dir) = store_for("history-old-file");
+        std::fs::write(
+            store.history_file(),
+            r#"{"version":1,"entries":[{"id":"old","connectionId":"conn-a","sql":"SELECT 1","ranAtMs":1700000000000,"ok":true}]}"#,
+        )
+        .expect("seed file");
+
+        let listed = store.list("conn-a").expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].runs, 1, "a file without runs reads as one run");
+
+        store.record("conn-a", "SELECT 1", true).expect("record");
+        let after = store.list("conn-a").expect("list");
+        assert_eq!(after.len(), 1, "the old entry collapses, not duplicates");
+        assert_eq!(after[0].runs, 2, "the next execution increments the count");
+
+        let raw = std::fs::read_to_string(store.history_file()).expect("read back");
+        let file: serde_json::Value = serde_json::from_str(&raw).expect("json");
+        assert_eq!(file["version"], 1, "the file version stays 1");
+    }
+
+    /// The cap runs after the collapse: a collision never grows the list, and
+    /// a new run past the top still drops the oldest row.
+    #[test]
+    fn the_cap_still_applies_after_a_collision_collapses() {
+        let (store, _dir) = store_for("history-cap-dedup");
+        for index in 0..MAX_ENTRIES_PER_CONNECTION {
+            store
+                .record("conn-a", &format!("SELECT {index}"), true)
+                .expect("record");
+        }
+        store
+            .record("conn-a", "SELECT 0", true)
+            .expect("collapse the oldest");
+
+        let collapsed = store.list("conn-a").expect("list");
+        assert_eq!(
+            collapsed.len(),
+            MAX_ENTRIES_PER_CONNECTION,
+            "the collapse does not grow the list"
+        );
+        assert_eq!(collapsed[0].sql, "SELECT 0");
+        assert_eq!(collapsed[0].runs, 2);
+
+        store
+            .record("conn-a", "SELECT new", true)
+            .expect("overflow");
+        let capped = store.list("conn-a").expect("list");
+        assert_eq!(
+            capped.len(),
+            MAX_ENTRIES_PER_CONNECTION,
+            "the cap applies after the collapse"
+        );
+        assert_eq!(capped[0].sql, "SELECT new");
+        assert_eq!(
+            capped[1].sql, "SELECT 0",
+            "the collapsed entry survived near the top"
+        );
+        assert!(
+            capped.iter().all(|entry| entry.sql != "SELECT 1"),
+            "the oldest row fell off the cap"
+        );
+    }
+
+    /// Two connections running the same text keep their own counts and their
+    /// own outcomes; a run on one never collapses or bumps the other's entry.
+    #[test]
+    fn each_connection_counts_its_own_executions_separately() {
+        let (store, _dir) = store_for("history-per-conn");
+        store.record("conn-a", "SELECT 1", true).expect("a first");
+        store.record("conn-b", "SELECT 1", true).expect("b first");
+        store.record("conn-a", "SELECT 1", true).expect("a second");
+        store.record("conn-b", "SELECT 1", false).expect("b second");
+
+        let a = store.list("conn-a").expect("list a");
+        assert_eq!(a.len(), 1, "conn-a collapses its own duplicate");
+        assert_eq!(a[0].runs, 2, "conn-a counts only its own executions");
+        assert!(a[0].ok, "conn-b's outcome never lands on conn-a");
+
+        let b = store.list("conn-b").expect("list b");
+        assert_eq!(b.len(), 1, "conn-b collapses its own duplicate");
+        assert_eq!(b[0].runs, 2, "conn-b counts only its own executions");
+        assert!(!b[0].ok);
+        assert_ne!(a[0].id, b[0].id, "the two are separate entries");
     }
 
     /// Removing takes exactly that entry out and is idempotent.
