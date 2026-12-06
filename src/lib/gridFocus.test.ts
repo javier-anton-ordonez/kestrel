@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import { planBody } from "./gridBody.ts";
 import {
   firstCell,
+  focusStepFor,
   focusSurvives,
   moveFocus,
   scrollToRevealRow,
+  tabColumn,
   tabStop,
   type CellPosition,
   type FocusBounds,
@@ -245,4 +247,69 @@ test("a viewport of no height has no row inside it, so the row goes to the top e
     flat.scrollTop,
     "a row of no height has no edge to scroll to",
   );
+});
+
+test("Tab walks one column and hands itself over only at the edge of the row", () => {
+  const page = bounds();
+  assert.deepEqual(tabColumn(at(7, 1), page, false), at(7, 2), "Tab moves one column right");
+  assert.deepEqual(tabColumn(at(7, 2), page, true), at(7, 1), "Shift+Tab mirrors it one column left");
+  assert.deepEqual(tabColumn(at(7, 0), page, false), at(7, 1), "the first column still moves forward");
+  assert.deepEqual(tabColumn(at(7, 2), page, true), at(7, 1), "the last column still moves back");
+  assert.equal(
+    tabColumn(at(7, 3), page, false),
+    "exit",
+    "the last column is where Tab leaves the grid for the next control",
+  );
+  assert.equal(
+    tabColumn(at(7, 0), page, true),
+    "exit",
+    "the first column is where Shift+Tab leaves the grid for the previous control",
+  );
+});
+
+test("the Tab walk never changes row and never wraps around the columns", () => {
+  const page = bounds({ rowCount: 3, columnCount: 3 });
+  for (const shiftKey of [false, true]) {
+    for (let columnIndex = 0; columnIndex < 3; columnIndex += 1) {
+      const step = tabColumn(at(1, columnIndex), page, shiftKey);
+      if (step === "exit" || step === null) continue;
+      assert.equal(step.rowIndex, 1, `Tab kept the row on column ${columnIndex}`);
+      assert.ok(step.columnIndex >= 0 && step.columnIndex < 3, "the column stays inside the row");
+    }
+  }
+  const only = bounds({ columnCount: 1 });
+  assert.equal(tabColumn(at(4, 0), only, false), "exit", "a one-column grid has no column to move to");
+  assert.equal(tabColumn(at(4, 0), only, true), "exit");
+});
+
+test("a grid with nothing to walk has no Tab answer at all", () => {
+  assert.equal(tabColumn(at(0, 0), bounds({ rowCount: 0 }), false), null);
+  assert.equal(tabColumn(at(0, 0), bounds({ columnCount: 0 }), true), null);
+});
+
+test("one key mapping decides what a key means in both grids", () => {
+  const step = (key: string, mods: { altKey?: boolean; ctrlKey?: boolean } = {}) =>
+    focusStepFor({ key, altKey: false, ctrlKey: false, ...mods });
+
+  assert.equal(step("ArrowUp"), "up");
+  assert.equal(step("ArrowDown"), "down");
+  assert.equal(step("ArrowLeft"), "left");
+  assert.equal(step("ArrowRight"), "right");
+  assert.equal(step("Home"), "rowStart");
+  assert.equal(step("End"), "rowEnd");
+  assert.equal(step("PageUp"), "screenUp");
+  assert.equal(step("PageDown"), "screenDown");
+  assert.equal(step("Home", { ctrlKey: true }), "pageStart");
+  assert.equal(step("End", { ctrlKey: true }), "pageEnd");
+});
+
+test("keys the grid does not own are not focus steps", () => {
+  const step = (key: string, mods: { altKey?: boolean; ctrlKey?: boolean } = {}) =>
+    focusStepFor({ key, altKey: false, ctrlKey: false, ...mods });
+
+  assert.equal(step("ArrowUp", { altKey: true }), null, "Alt+arrows belong to the browser");
+  assert.equal(step("Tab"), null, "Tab walks columns through tabColumn, not as a step");
+  assert.equal(step("Escape"), null);
+  assert.equal(step("Enter"), null);
+  assert.equal(step("a"), null);
 });

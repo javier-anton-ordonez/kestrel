@@ -10,6 +10,9 @@
  * rows published hundreds of them: the markup contradicted the contract it
  * declared. This is the state that makes the promise true — one cell carries
  * `tabindex="0"`, the rest carry `-1`, and the arrows move which one that is.
+ * Over the stored cells Tab walks one column (`tabColumn`) and hands itself to the
+ * browser only from the first or last column, so a horizontal walk never wraps a
+ * row and never traps the keyboard inside the grid.
  *
  * A row being filled in is not part of this state. That draft belongs to
  * `rowEditing.ts`, because it has its own Tab (KES-26: Tab walks the draft's columns
@@ -88,8 +91,8 @@ export function tabStop(
  *
  * Every move is bounded by the page that is loaded and stops at its edge instead of
  * wrapping: a grid that wrapped would make End mean two different things depending
- * on where the cursor was, and Tab — which leaves the grid, per criterion 4 — is
- * the only way out.
+ * on where the cursor was, and Tab — which walks one column and leaves only from the
+ * first or last one — is the way out.
  *
  * A move with nowhere to land clears the focus rather than leaving it on a cell that
  * is not there, so the tab stop and the focus can never disagree.
@@ -127,6 +130,69 @@ export function moveFocus(focus: GridFocus, step: FocusStep, bounds: FocusBounds
   return {
     rowIndex: clamp(row, 0, lastRow),
     columnIndex: clamp(column, 0, lastColumn),
+  };
+}
+
+/**
+ * The focus step a key asks for, or `null` for a key the grid does not take.
+ *
+ * One mapping for every grid: the arrows and the paging keys mean the same thing in
+ * the data grid and in the results grid, and a second copy of this switch is where
+ * the two would drift apart. Tab is not a step here — `tabColumn` answers for it.
+ */
+export function focusStepFor(event: {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+}): FocusStep | null {
+  if (event.altKey) return null;
+  switch (event.key) {
+    case "ArrowUp":
+      return "up";
+    case "ArrowDown":
+      return "down";
+    case "ArrowLeft":
+      return "left";
+    case "ArrowRight":
+      return "right";
+    case "Home":
+      return event.ctrlKey ? "pageStart" : "rowStart";
+    case "End":
+      return event.ctrlKey ? "pageEnd" : "rowEnd";
+    case "PageUp":
+      return "screenUp";
+    case "PageDown":
+      return "screenDown";
+    default:
+      return null;
+  }
+}
+
+/** Where a Tab press goes: one column over, or out of the grid at the row's edge. */
+export type TabStep = CellPosition | "exit";
+
+/**
+ * The cell Tab moves to from this one, or `"exit"` when the row has no more columns
+ * in that direction.
+ *
+ * Tab walks a column and never a row: from the middle of the row it moves exactly one
+ * column, and at the first or last column it hands itself to the browser, which
+ * continues its own tab order from there — that hand-off is the exit, so the caller
+ * must not preventDefault on `"exit"`. Shift+Tab mirrors the walk backwards. The
+ * keyboard is never trapped: every horizontal walk ends either one column over or
+ * outside the grid's own handling.
+ */
+export function tabColumn(
+  from: CellPosition,
+  bounds: FocusBounds,
+  shiftKey: boolean,
+): TabStep | null {
+  if (!reachable(bounds)) return null;
+  const lastColumn = bounds.columnCount - 1;
+  if (shiftKey ? from.columnIndex <= 0 : from.columnIndex >= lastColumn) return "exit";
+  return {
+    rowIndex: clamp(from.rowIndex, 0, bounds.rowCount - 1),
+    columnIndex: from.columnIndex + (shiftKey ? -1 : 1),
   };
 }
 
