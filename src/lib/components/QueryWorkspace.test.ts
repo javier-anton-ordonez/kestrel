@@ -97,13 +97,15 @@ setInvoke(async (command, args) => {
     const sql = args.sql as string;
     runCalls.push({ sql, onlyLine: (args.onlyLine as number | null) ?? null });
     const ok = !sql.includes("missing");
-    const index = historyEntries.findIndex(
+    const matching = historyEntries.filter(
       (entry) => entry.connectionId === connection.id && entry.sql === sql,
     );
-    if (index >= 0) {
-      const [existing] = historyEntries.splice(index, 1);
+    if (matching.length > 0) {
+      const [newest] = matching;
+      const total = matching.reduce((sum, entry) => sum + entry.runs, 0);
+      historyEntries = historyEntries.filter((entry) => !matching.includes(entry));
       historyEntries = [
-        { ...existing, ranAtMs: Date.now(), ok, runs: existing.runs + 1 },
+        { ...newest, ranAtMs: Date.now(), ok, runs: total + 1 },
         ...historyEntries,
       ];
     } else {
@@ -346,6 +348,54 @@ test("removing a counted entry takes its whole row out", async () => {
 
   assert.equal(mounted.queryAll(".history-item").length, 0, "the counted entry is gone");
   assert.ok(!mounted.text().includes("×7"));
+  mounted.unmount();
+});
+
+test("a legacy history holding the same statement twice ends as one counted row", async () => {
+  historyEntries = [
+    {
+      id: "a-new",
+      connectionId: "conn-1",
+      sql: "SELECT 1",
+      ranAtMs: new Date(2026, 11, 4, 14, 7).getTime(),
+      ok: true,
+      runs: 1,
+    },
+    {
+      id: "b",
+      connectionId: "conn-1",
+      sql: "SELECT 2",
+      ranAtMs: new Date(2026, 11, 4, 14, 6).getTime(),
+      ok: true,
+      runs: 1,
+    },
+    {
+      id: "a-old",
+      connectionId: "conn-1",
+      sql: "SELECT 1",
+      ranAtMs: new Date(2026, 11, 4, 14, 5).getTime(),
+      ok: false,
+      runs: 1,
+    },
+  ];
+  runCalls.length = 0;
+  const mounted = await renderWorkspace();
+  assert.equal(mounted.queryAll(".history-item").length, 3, "the legacy file really holds a duplicate");
+
+  mounted.queryAll<HTMLButtonElement>(".history-run")[0].click();
+  await settle(mounted);
+
+  assert.equal(runCalls.length, 1, "one click, one run");
+  const items = mounted.queryAll(".history-item");
+  assert.equal(items.length, 2, "both copies of the statement collapsed into one row");
+  assert.match(items[0].textContent ?? "", /SELECT 1/, "the survivor leads the list");
+  assert.equal(
+    mounted.query<HTMLElement>(".history-runs")?.textContent,
+    "×3",
+    "1 + 1 legacy runs plus this one",
+  );
+  assert.match(items[1].textContent ?? "", /SELECT 2/, "the other statement keeps its place");
+  assert.equal(items[1].querySelector(".history-runs"), null, "and keeps its own count");
   mounted.unmount();
 });
 

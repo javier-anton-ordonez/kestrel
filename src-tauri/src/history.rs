@@ -15,12 +15,14 @@
 //! - **Entries are newest first and capped per connection**
 //!   ([`MAX_ENTRIES_PER_CONNECTION`]): the panel lists them by hand, and a
 //!   bounded file is what keeps a rewrite after every run cheap.
-//! - **A repeated statement collapses onto its earlier entry**: any entry of
-//!   the same connection holding the exact same text is updated in place
-//!   (fresh instant, latest outcome, `runs` + 1) and moved to the front of
-//!   the list, keeping its id — so the panel shows one row per statement with
-//!   a count of its executions, whatever ran in between. The list is per
-//!   connection, so another connection's runs never take part in a collapse.
+//! - **A repeated statement collapses onto one row**: every entry of the
+//!   same connection holding the exact same text — including duplicates an
+//!   older file may already contain — merges into the newest of them: the
+//!   survivor keeps its id, takes a fresh instant, the latest outcome and
+//!   the sum of every copy's `runs` plus one, and moves to the front of the
+//!   list. So the panel shows one row per statement with a count of its
+//!   executions, whatever ran in between. The list is per connection, so
+//!   another connection's runs never take part in a collapse.
 //! - **Recording is best-effort**: a history write that fails is logged and the
 //!   run's result is still returned. The results are what the user asked for;
 //!   bookkeeping must never cost them.
@@ -117,29 +119,37 @@ impl HistoryStore {
 
     /// Record one executed run under its connection, newest first.
     ///
-    /// A run whose text is blank is not an execution and is ignored. When any
-    /// entry of the same connection holds the exact same text, that entry is
-    /// updated in place — fresh instant, latest outcome, `runs` + 1 — and
-    /// moved to the front of the list, keeping its id; otherwise a new entry
-    /// with `runs` 1 leads the list. The connection's list then keeps at most
-    /// [`MAX_ENTRIES_PER_CONNECTION`] runs, the oldest falling off.
+    /// A run whose text is blank is not an execution and is ignored. When
+    /// entries of the same connection hold the exact same text, they all
+    /// collapse into the newest of them — which keeps its id, takes a fresh
+    /// instant, the latest outcome and every copy's `runs` summed plus one —
+    /// and that survivor moves to the front of the list. Otherwise a new
+    /// entry with `runs` 1 leads the list. The connection's list then keeps
+    /// at most [`MAX_ENTRIES_PER_CONNECTION`] runs, the oldest falling off.
     pub fn record(&self, connection_id: &str, sql: &str, ok: bool) -> Result<(), String> {
         if sql.trim().is_empty() {
             return Ok(());
         }
         let mut file = self.load_file()?;
         let ran_at_ms = now_ms();
-        let duplicate = file
+        let matches: Vec<usize> = file
             .entries
             .iter()
-            .position(|existing| existing.connection_id == connection_id && existing.sql == sql);
-        match duplicate {
-            Some(index) => {
-                let mut entry = file.entries.remove(index);
-                entry.ran_at_ms = ran_at_ms;
-                entry.ok = ok;
-                entry.runs += 1;
-                file.entries.insert(0, entry);
+            .enumerate()
+            .filter(|(_, existing)| existing.connection_id == connection_id && existing.sql == sql)
+            .map(|(index, _)| index)
+            .collect();
+        match matches.first().copied() {
+            Some(newest_index) => {
+                let mut merged = 0u32;
+                for &index in matches.iter().skip(1).rev() {
+                    merged += file.entries.remove(index).runs;
+                }
+                let mut survivor = file.entries.remove(newest_index);
+                survivor.ran_at_ms = ran_at_ms;
+                survivor.ok = ok;
+                survivor.runs += merged + 1;
+                file.entries.insert(0, survivor);
             }
             None => file.entries.insert(
                 0,
@@ -388,6 +398,77 @@ mod tests {
         assert_eq!(listed.len(), 1, "three executions are one row");
         assert_eq!(listed[0].runs, 3, "the count totals every execution");
         assert!(!listed[0].ok, "the latest outcome wins");
+    }
+
+    /// A file written by the previous release can already hold the same
+    /// statement twice — the boss's A, B, A. Recording A collapses every
+    /// copy onto the newest one: one SELECT 1 row with the total of all of
+    /// them plus this run, the other statement keeping its place and its
+    /// own count.
+    #[test]
+    fn a_legacy_file_with_duplicate_rows_collapses_them_all_into_one_counted_row() {
+        let (store, _dir) = store_for("history-legacy-dupes");
+        std::fs::write(
+            store.history_file(),
+            r#"{"version":1,"entries":[
+                {"id":"a-new","connectionId":"conn-a","sql":"SELECT 1","ranAtMs":1700000000002,"ok":true},
+                {"id":"b","connectionId":"conn-a","sql":"SELECT 2","ranAtMs":1700000000001,"ok":true},
+                {"id":"a-old","connectionId":"conn-a","sql":"SELECT 1","ranAtMs":1700000000000,"ok":false}
+            ]}"#,
+        )
+        .expect("seed file");
+
+        store.record("conn-a", "SELECT 1", true).expect("record");
+
+        let listed = store.list("conn-a").expect("list");
+        assert_eq!(
+            listed.len(),
+            2,
+            "both SELECT 1 copies collapsed into one row"
+        );
+        let texts: Vec<&str> = listed.iter().map(|entry| entry.sql.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["SELECT 1", "SELECT 2"],
+            "the other statement keeps its place"
+        );
+        assert_eq!(listed[0].id, "a-new", "the newest copy is the survivor");
+        assert_eq!(
+            listed[0].runs, 3,
+            "both legacy runs (1 + 1, the serde default) plus this one"
+        );
+        assert!(listed[0].ok, "the latest outcome wins");
+        assert_eq!(
+            listed[1].id, "b",
+            "the untouched statement keeps its own row"
+        );
+        assert_eq!(listed[1].runs, 1, "and its own count");
+    }
+
+    /// Duplicates that already carry counts merge into their total plus this
+    /// run, and only they: the neighbouring statement's count is untouched.
+    #[test]
+    fn duplicate_rows_that_already_count_merge_into_their_total_plus_one() {
+        let (store, _dir) = store_for("history-merge-counts");
+        std::fs::write(
+            store.history_file(),
+            r#"{"version":1,"entries":[
+                {"id":"a-new","connectionId":"conn-a","sql":"SELECT 1","ranAtMs":1700000000002,"ok":true,"runs":2},
+                {"id":"b","connectionId":"conn-a","sql":"SELECT 2","ranAtMs":1700000000001,"ok":true,"runs":5},
+                {"id":"a-old","connectionId":"conn-a","sql":"SELECT 1","ranAtMs":1700000000000,"ok":true,"runs":3}
+            ]}"#,
+        )
+        .expect("seed file");
+
+        store.record("conn-a", "SELECT 1", false).expect("record");
+
+        let listed = store.list("conn-a").expect("list");
+        assert_eq!(listed.len(), 2, "the two counted copies merged into one");
+        assert_eq!(listed[0].id, "a-new");
+        assert_eq!(listed[0].runs, 6, "2 + 3 + this run");
+        assert!(!listed[0].ok, "the latest outcome wins");
+        assert_eq!(listed[1].id, "b");
+        assert_eq!(listed[1].runs, 5, "the neighbouring count is untouched");
     }
 
     /// A file written before the field existed reads as one run per entry,
