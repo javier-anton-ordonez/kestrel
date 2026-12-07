@@ -90,9 +90,11 @@ function fire(target: EventTarget, type: string, init?: Record<string, unknown>)
   target.dispatchEvent(new window.Event(type, { bubbles: true, ...init }));
 }
 
-function fireKey(target: EventTarget, key: string, init?: Record<string, unknown>): void {
+function fireKey(target: EventTarget, key: string, init?: Record<string, unknown>): boolean {
   const window = windowOf(target as unknown as HTMLElement);
-  target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+  return target.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+  );
 }
 
 function rowChecks(target: HTMLElement): HTMLInputElement[] {
@@ -312,5 +314,60 @@ test("Shift+Tab walks the cell editor back, an exact mirror of Tab", async () =>
     "Edit id",
     "the other face of Shift+Tab, key Tab with shift, walks back too",
   );
+  grid.unmount();
+});
+
+test("without an editor open, Tab walks one column and leaves only at the row's edge", async () => {
+  const grid = await renderGrid();
+  assert.equal(cellAt(grid.target, 0, 0).getAttribute("tabindex"), "0", "the first cell holds the stop");
+
+  const taken = fireKey(cellAt(grid.target, 0, 0), "Tab");
+  await settle(grid);
+  assert.equal(taken, false, "the grid takes Tab while the row has a column to move to");
+  assert.equal(cellAt(grid.target, 0, 1).getAttribute("tabindex"), "0", "Tab moved one column");
+
+  const leftGrid = fireKey(cellAt(grid.target, 0, 1), "Tab");
+  await settle(grid);
+  assert.equal(leftGrid, true, "the last column leaves Tab to the browser for the next control");
+  assert.equal(
+    cellAt(grid.target, 0, 1).getAttribute("tabindex"),
+    "0",
+    "Tab never wraps into the next row",
+  );
+
+  const back = fireKey(cellAt(grid.target, 0, 1), "Unidentified", { shiftKey: true, code: "Tab" });
+  await settle(grid);
+  assert.equal(back, false, "Shift+Tab is taken while the row has a column to move back to");
+  assert.equal(cellAt(grid.target, 0, 0).getAttribute("tabindex"), "0", "Shift+Tab moved one column back");
+
+  const backOut = fireKey(cellAt(grid.target, 0, 0), "Unidentified", {
+    shiftKey: true,
+    code: "Tab",
+  });
+  await settle(grid);
+  assert.equal(backOut, true, "the first column leaves Shift+Tab to the browser for the previous control");
+  assert.equal(cellAt(grid.target, 0, 0).getAttribute("tabindex"), "0");
+
+  const down = fireKey(cellAt(grid.target, 0, 0), "ArrowDown");
+  await settle(grid);
+  assert.equal(down, false, "the arrows are still taken by the grid");
+  assert.equal(cellAt(grid.target, 1, 0).getAttribute("tabindex"), "0", "the arrows still walk rows");
+  grid.unmount();
+});
+
+test("with the editor open, a stored cell keeps leaving the grid on Tab", async () => {
+  const grid = await renderGrid();
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  assert.ok(grid.target.querySelector(".cell-editor"), "the cell editor is open");
+
+  const out = fireKey(cellAt(grid.target, 1, 0), "Tab");
+  await settle(grid);
+  assert.equal(
+    out,
+    true,
+    "the draft walk owns Tab while a draft is open; a stored cell hands Tab to the browser as it always did",
+  );
+  assert.ok(grid.target.querySelector(".cell-editor"), "the open editor is untouched");
   grid.unmount();
 });

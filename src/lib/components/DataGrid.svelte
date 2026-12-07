@@ -74,9 +74,11 @@
   import { rowNumberColumnWidth } from "../gridLayout";
   import { planBody } from "../gridBody";
   import {
+    focusStepFor,
     focusSurvives,
     moveFocus,
     scrollToRevealRow,
+    tabColumn,
     tabStop,
     type FocusBounds,
     type FocusStep,
@@ -486,8 +488,12 @@
     if (editing.busy) return;
     focus = moveFocus(focus, step, focusBounds);
     focusPending = true;
-    if (focus === null || viewport === null) return;
-    const next = scrollToRevealRow(focus.rowIndex, {
+    if (focus !== null) revealRow(focus.rowIndex);
+  }
+
+  function revealRow(rowIndex: number) {
+    if (viewport === null) return;
+    const next = scrollToRevealRow(rowIndex, {
       scrollTop,
       headerHeight: HEADER_HEIGHT,
       rowHeight: ROW_HEIGHT,
@@ -496,37 +502,25 @@
     if (next !== scrollTop) viewport.scrollTop = next;
   }
 
-  /** The focus step a key asks for, or `null` for a key the grid does not take. */
-  function focusStepFor(event: KeyboardEvent): FocusStep | null {
-    if (event.altKey) return null;
-    switch (event.key) {
-      case "ArrowUp":
-        return "up";
-      case "ArrowDown":
-        return "down";
-      case "ArrowLeft":
-        return "left";
-      case "ArrowRight":
-        return "right";
-      case "Home":
-        return event.ctrlKey ? "pageStart" : "rowStart";
-      case "End":
-        return event.ctrlKey ? "pageEnd" : "rowEnd";
-      case "PageUp":
-        return "screenUp";
-      case "PageDown":
-        return "screenDown";
-      default:
-        return null;
-    }
-  }
-
   /**
-   * A cell takes the key: Enter opens the editor where the cell can take one, and
-   * every navigation key moves the focus instead of scrolling the page under it.
+   * A cell takes the key: Enter opens the editor where the cell can take one, every
+   * navigation key moves the focus instead of scrolling the page under it, and Tab
+   * walks one column — handed to the browser untouched only from the first or last
+   * column, which is what puts the keyboard on the next control. While a draft or
+   * editor is open it owns Tab, so this handler leaves the key alone.
    */
   function cellKeydown(event: KeyboardEvent, rowIndex: number, columnIndex: number) {
     if (editing.busy) return;
+    if (isTabKey(event)) {
+      if (editing.draft !== null) return;
+      const walked = tabColumn({ rowIndex, columnIndex }, focusBounds, event.shiftKey);
+      if (walked === null || walked === "exit") return;
+      event.preventDefault();
+      focus = walked;
+      focusPending = true;
+      revealRow(walked.rowIndex);
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       focus = { rowIndex, columnIndex };
