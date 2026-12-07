@@ -101,7 +101,7 @@
     const cell = focusStop;
     const plan = bodyPlan;
     const box = viewport;
-    if (!focusPending || cell === null || box === null) return;
+    if (!focusPending || cell === null || box === undefined) return;
     if (cell.rowIndex < plan.first || cell.rowIndex >= plan.last) return;
     const node = box.querySelector<HTMLElement>(`[data-cell="${cell.rowIndex}:${cell.columnIndex}"]`);
     if (node === null) return;
@@ -110,7 +110,7 @@
   });
 
   function revealRow(rowIndex: number) {
-    if (viewport === null) return;
+    if (viewport === undefined) return;
     const next = scrollToRevealRow(rowIndex, {
       scrollTop,
       headerHeight: HEADER_HEIGHT,
