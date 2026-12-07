@@ -45,6 +45,18 @@ const page = (): TablePage => ({
   limit: 500,
 });
 
+const pageWithOpaqueKey = (): TablePage => ({
+  columns: ["id", "name"],
+  rows: [
+    [{ type: "integer", value: "1" }, cell("Ada")],
+    [{ type: "blob", value: { byteLength: 4 } }, cell("Locked")],
+    [{ type: "integer", value: "3" }, cell("Huey")],
+  ],
+  totalRows: 3,
+  offset: 0,
+  limit: 500,
+});
+
 type GridProps = { connection: ConnectionEntry; table: SchemaObject };
 type Grid = MountedComponent<GridProps>;
 
@@ -55,9 +67,9 @@ setInvoke((command, args) => mock(command, args));
 
 const Grid = await loadComponent<GridProps>(new URL("./DataGrid.svelte", import.meta.url).href);
 
-async function renderGrid(config: Invoke = () => null): Promise<Grid> {
+async function renderGrid(config: Invoke = () => null, served: TablePage = page()): Promise<Grid> {
   mock = (command, args) => {
-    if (command === "get_table_page") return Promise.resolve(page());
+    if (command === "get_table_page") return Promise.resolve(served);
     return config(command, args);
   };
   const grid = mountComponent<GridProps>(Grid, {
@@ -369,5 +381,237 @@ test("with the editor open, a stored cell keeps leaving the grid on Tab", async 
     "the draft walk owns Tab while a draft is open; a stored cell hands Tab to the browser as it always did",
   );
   assert.ok(grid.target.querySelector(".cell-editor"), "the open editor is untouched");
+  grid.unmount();
+});
+test("Ctrl+ArrowDown with the editor open moves it to the same column of the next row", async () => {
+  const grid = await renderGrid();
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  const opened = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(opened, "the cell editor opens on the double-clicked cell");
+  assert.equal(opened.value, "Ada");
+
+  const taken = fireKey(opened, "ArrowDown", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(taken, false, "the grid takes Ctrl+ArrowDown instead of leaving it to the input");
+
+  const jumped = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(jumped, "the editor is still open");
+  assert.equal(jumped.getAttribute("aria-label"), "Edit name", "the same column, one row down");
+  assert.equal(jumped.value, "Grace", "on the next row's value");
+  assert.equal(jumped.selectionStart, 0, "the value is selected");
+  assert.equal(jumped.selectionEnd, "Grace".length, "ready to type over it, as with a click-open");
+  assert.equal(dialog(grid.target), null, "nothing pending, so nothing asks");
+
+  const walkedTab = fireKey(jumped, "Tab", { shiftKey: true });
+  await settle(grid);
+  assert.equal(walkedTab, false, "the walk still owns Tab after a jump");
+  const walked = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(walked, "the editor is still open after the walk");
+  assert.equal(walked.getAttribute("aria-label"), "Edit id", "Shift+Tab walks a column as it always did");
+  assert.equal(walked.value, "2", "still on the row the jump landed on");
+  assert.equal(walked.selectionStart, walked.value.length, "the walk leaves the caret at the end, not a selection");
+  assert.equal(walked.selectionEnd, walked.value.length);
+
+  fireKey(walked, "Escape");
+  await settle(grid);
+  assert.equal(grid.target.querySelector(".cell-editor"), null, "Escape still throws the draft away");
+  assert.equal(
+    cellAt(grid.target, 1, 1).getAttribute("tabindex"),
+    "0",
+    "the grid's tab stop followed the editor to the row it jumped to",
+  );
+  grid.unmount();
+});
+
+test("a pending change asks with the existing discard dialog: confirm jumps, cancel stays", async () => {
+  const grid = await renderGrid();
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  const editor = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(editor, "the cell editor opens");
+  editor.value = "Ada2";
+  fire(editor, "input");
+  await settle(grid);
+
+  const taken = fireKey(editor, "ArrowDown", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(taken, false, "the key is taken even though it cannot jump yet");
+  const ask = dialog(grid.target);
+  assert.ok(ask, "what is typed would be lost, so the jump asks first");
+  assert.match(ask.textContent ?? "", /throws them away/, "the existing discard dialog, not a new one");
+  assert.ok(button(grid.target, "Discard and edit"), "the existing dialog's own confirm");
+
+  button(grid.target, "Cancel").click();
+  await settle(grid);
+  assert.equal(dialog(grid.target), null, "cancel closes the question");
+  const stayed = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(stayed, "the editor is still open after cancel");
+  assert.equal(stayed.value, "Ada2", "cancel keeps the editor where it was, with what was typed");
+  assert.equal(stayed.getAttribute("aria-label"), "Edit name", "and on the row it was editing");
+
+  const askedAgain = fireKey(stayed, "ArrowDown", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(askedAgain, false, "the jump asks again");
+  const confirm = grid.target.querySelector<HTMLButtonElement>(".dialog .btn-danger");
+  assert.ok(confirm, "the dialog offers its own confirm");
+  confirm.click();
+  await settle(grid);
+  assert.equal(dialog(grid.target), null, "confirming answers it");
+  const jumped = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(jumped, "the editor is open after confirming");
+  assert.equal(jumped.value, "Grace", "confirm jumps to the target cell");
+  assert.equal(jumped.selectionStart, 0, "selected and ready to type, as a click-open would be");
+  assert.equal(jumped.selectionEnd, "Grace".length);
+  grid.unmount();
+});
+
+test("at the page edges Ctrl+Arrow does nothing and leaves the editor unbroken", async () => {
+  const grid = await renderGrid();
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  const atTop = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(atTop, "the editor opens on the first row");
+
+  const up = fireKey(atTop, "ArrowUp", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(up, false, "the key is still the grid's, it simply has nowhere to go");
+  const afterUp = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(afterUp, "the editor survives the refused jump");
+  assert.equal(afterUp.value, "Ada", "the first row stays put");
+  assert.equal(afterUp.getAttribute("aria-label"), "Edit name");
+  assert.equal(dialog(grid.target), null, "a refused jump does not ask about anything");
+
+  fire(cellAt(grid.target, 1, 1), "dblclick");
+  await settle(grid);
+  const atBottom = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(atBottom, "the editor moves to the last row the ordinary way");
+  assert.equal(atBottom.value, "Grace");
+
+  const down = fireKey(atBottom, "ArrowDown", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(down, false, "the key is taken with nowhere to go");
+  const afterDown = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(afterDown, "the editor survives that refused jump too");
+  assert.equal(afterDown.value, "Grace", "the last row stays put");
+  assert.equal(afterDown.getAttribute("aria-label"), "Edit name", "the editor is still whole");
+  assert.equal(dialog(grid.target), null);
+  grid.unmount();
+});
+
+test("a target cell that takes no editor moves only the grid focus, and the walk carries on", async () => {
+  const grid = await renderGrid(() => null, pageWithOpaqueKey());
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  const editor = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(editor, "the editor opens on the row that takes edits");
+  assert.equal(editor.value, "Ada");
+
+  const taken = fireKey(editor, "ArrowDown", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(taken, false, "the key is taken");
+  const target = cellAt(grid.target, 1, 1);
+  assert.equal(target.getAttribute("tabindex"), "0", "the grid focus moved to the target cell");
+  assert.equal(
+    grid.target.ownerDocument.activeElement,
+    target,
+    "DOM focus followed it, so the keyboard is not stuck in the editor",
+  );
+  const stillThere = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(stillThere, "the editor of the row it came from is untouched");
+  assert.equal(stillThere.value, "Ada", "no editor opened on the row that takes none");
+  assert.equal(dialog(grid.target), null, "nothing was discarded, so nothing asks");
+
+  const further = fireKey(target, "ArrowDown");
+  await settle(grid);
+  assert.equal(further, false, "the arrows keep walking from the new focus");
+  assert.equal(
+    cellAt(grid.target, 2, 1).getAttribute("tabindex"),
+    "0",
+    "the walk is not blocked by the row that took no editor",
+  );
+  grid.unmount();
+});
+
+test("on the new-row draft Ctrl+ArrowUp jumps to the last stored row and Ctrl+ArrowDown does nothing", async () => {
+  const grid = await renderGrid();
+  button(grid.target, "Insert row").click();
+  await settle(grid);
+  const fresh = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(fresh, "the new row opens its editor");
+  assert.equal(fresh.getAttribute("aria-label"), "Edit id", "on the first column the row can take");
+  assert.equal(fresh.value, "", "a blank row starts blank");
+
+  const down = fireKey(fresh, "ArrowDown", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(down, false, "the key is taken");
+  const stillNew = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(stillNew, "the pending row's editor is still open");
+  assert.equal(stillNew.value, "", "there is no row below the pending one");
+  assert.equal(dialog(grid.target), null);
+
+  const up = fireKey(stillNew, "ArrowUp", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(up, false, "the key is taken");
+  const jumped = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(jumped, "the editor is still open after the jump");
+  assert.equal(jumped.value, "2", "the jump lands on the last stored row");
+  assert.equal(jumped.getAttribute("aria-label"), "Edit id", "the same column it was on");
+  assert.equal(dialog(grid.target), null, "an untouched draft asks nothing");
+
+  button(grid.target, "Insert row").click();
+  await settle(grid);
+  const typed = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(typed, "a fresh new row opens its editor");
+  typed.value = "42";
+  fire(typed, "input");
+  await settle(grid);
+
+  const asked = fireKey(typed, "ArrowUp", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(asked, false, "the key is taken");
+  assert.ok(dialog(grid.target), "the values that would be lost ask first");
+  const confirm = grid.target.querySelector<HTMLButtonElement>(".dialog .btn-danger");
+  assert.ok(confirm, "the dialog offers its own confirm");
+  confirm.click();
+  await settle(grid);
+  const confirmed = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(confirmed, "the editor is open after confirming");
+  assert.equal(confirmed.value, "2", "confirming discards the new row and lands on the last stored one");
+  grid.unmount();
+});
+
+test("plain arrows and the word jump stay with the input while the editor is open", async () => {
+  const grid = await renderGrid();
+  fire(cellAt(grid.target, 0, 1), "dblclick");
+  await settle(grid);
+  const editor = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(editor, "the cell editor opens");
+
+  assert.equal(fireKey(editor, "ArrowDown"), true, "a plain ArrowDown is not taken: the caret goes to the end of the text");
+  assert.equal(fireKey(editor, "ArrowUp"), true, "a plain ArrowUp is not taken: the caret goes to the start");
+  assert.equal(fireKey(editor, "ArrowLeft", { ctrlKey: true }), true, "Ctrl+ArrowLeft still jumps a word");
+  assert.equal(fireKey(editor, "ArrowRight", { ctrlKey: true }), true, "Ctrl+ArrowRight still jumps a word");
+
+  const untouched = grid.target.querySelector<HTMLInputElement>(".cell-editor");
+  assert.ok(untouched, "the editor did not close");
+  assert.equal(untouched.value, "Ada", "the editor did not move");
+  assert.equal(dialog(grid.target), null);
+  grid.unmount();
+});
+
+test("with the editor closed the arrows keep walking the focus and never open one by themselves", async () => {
+  const grid = await renderGrid();
+  const plain = fireKey(cellAt(grid.target, 0, 0), "ArrowDown");
+  await settle(grid);
+  assert.equal(plain, false, "the grid still takes the arrows");
+  assert.equal(cellAt(grid.target, 1, 0).getAttribute("tabindex"), "0", "the KES-66 walk is intact");
+
+  const controlled = fireKey(cellAt(grid.target, 1, 0), "ArrowUp", { ctrlKey: true });
+  await settle(grid);
+  assert.equal(controlled, false, "a Ctrl+arrow is taken the same way when no editor is open");
+  assert.equal(cellAt(grid.target, 0, 0).getAttribute("tabindex"), "0", "the focus walked back");
+  assert.equal(grid.target.querySelector(".cell-editor"), null, "no editor opened by itself");
+  assert.equal(dialog(grid.target), null);
   grid.unmount();
 });

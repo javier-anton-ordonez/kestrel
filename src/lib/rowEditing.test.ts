@@ -37,10 +37,12 @@ import {
   draftIsAt,
   draftOriginalCell,
   draftRowIndex,
+  draftRowJump,
   draftSwitchConfirmation,
   draftText,
   draftValues,
   editorPlaceholder,
+  editorRowJumpStepFor,
   editorText,
   hasPendingChange,
   hasTypedText,
@@ -1152,4 +1154,58 @@ test("a new row can be inserted with an explicit NULL in a nullable column", () 
     { table: "people", values: { score: { type: "null" } } },
     "NULL opens the insert, and the request is what the engine takes",
   );
+});
+
+test("only Ctrl+vertical arrows ask the open editor for a row jump", () => {
+  assert.equal(editorRowJumpStepFor({ key: "ArrowUp", altKey: false, ctrlKey: true, shiftKey: false }), "up");
+  assert.equal(editorRowJumpStepFor({ key: "ArrowDown", altKey: false, ctrlKey: true, shiftKey: false }), "down");
+  assert.equal(
+    editorRowJumpStepFor({ key: "ArrowUp", altKey: false, ctrlKey: false, shiftKey: false }),
+    null,
+    "a plain arrow is the input's own caret move",
+  );
+  assert.equal(
+    editorRowJumpStepFor({ key: "ArrowDown", altKey: false, ctrlKey: false, shiftKey: false }),
+    null,
+    "same for the end of the text",
+  );
+  assert.equal(
+    editorRowJumpStepFor({ key: "ArrowLeft", altKey: false, ctrlKey: true, shiftKey: false }),
+    null,
+    "the word jump stays with the browser",
+  );
+  assert.equal(editorRowJumpStepFor({ key: "ArrowRight", altKey: false, ctrlKey: true, shiftKey: false }), null);
+  assert.equal(
+    editorRowJumpStepFor({ key: "ArrowDown", altKey: true, ctrlKey: true, shiftKey: false }),
+    null,
+    "AltGr types, it does not navigate",
+  );
+  assert.equal(
+    editorRowJumpStepFor({ key: "ArrowDown", altKey: false, ctrlKey: true, shiftKey: true }),
+    null,
+    "Shift keeps extending the selection",
+  );
+});
+
+test("a row jump lands on the same column one row away and stops at the page edges", () => {
+  assert.equal(draftRowJump(createRowEditingState(), TABLE, ROWS, "down"), null, "with no draft there is no editor to move");
+  const top = storedDraft(2, 0);
+  assert.equal(draftRowJump(top, TABLE, ROWS, "up"), null, "the first row has nowhere above it");
+  assert.deepEqual(draftRowJump(top, TABLE, ROWS, "down"), { rowIndex: 1, columnIndex: 2 });
+  const bottom = storedDraft(1, 1);
+  assert.deepEqual(draftRowJump(bottom, TABLE, ROWS, "up"), { rowIndex: 0, columnIndex: 1 });
+  assert.equal(draftRowJump(bottom, TABLE, ROWS, "down"), null, "the last row has nowhere below it");
+});
+
+test("the new-row draft sits past the last row: a jump up lands on it, a jump down goes nowhere", () => {
+  const fresh = startNewRowFor();
+  assert.deepEqual(draftRowJump(fresh, TABLE, ROWS, "up"), { rowIndex: ROWS.length - 1, columnIndex: 0 });
+  assert.equal(draftRowJump(fresh, TABLE, ROWS, "down"), null);
+  const dropped = storedDraft(1, 0, TABLE, HUGE);
+  assert.deepEqual(
+    draftRowJump(dropped, TABLE, ROWS, "up"),
+    { rowIndex: ROWS.length - 1, columnIndex: 1 },
+    "a draft whose row the page no longer holds jumps from where it is drawn",
+  );
+  assert.equal(draftRowJump(dropped, TABLE, ROWS, "down"), null);
 });

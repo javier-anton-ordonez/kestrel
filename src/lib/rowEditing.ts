@@ -6,11 +6,13 @@
 //
 // - `RowDraft` is **one row being filled in**, whether it exists yet or not: a
 //   single editor walks its columns (Tab forwards, Shift+Tab back, and the walk
-//   stops at the last editable column because there is no next row), and what the
-//   user typed accumulates in the draft keyed by column name. Enter sends the whole
-//   row as one write and Esc throws it away — in an insert and in an edit alike,
-//   because it is the same draft. Opening, typing, walking, sending and cancelling
-//   are transitions on it, not imperative calls in a template.
+//   stops at the last editable column because there is no next row) and one row
+//   up or down (Ctrl+ArrowUp / Ctrl+ArrowDown, `draftRowJump`, which stops at the
+//   edge of the page), and what the user typed accumulates in the draft keyed by
+//   column name. Enter sends the whole row as one write and Esc throws it away —
+//   in an insert and in an edit alike, because it is the same draft. Opening,
+//   typing, walking, sending and cancelling are transitions on it, not imperative
+//   calls in a template.
 // - `RowEditingState` is what the grid is doing: the draft it holds, the rows it
 //   holds selected, the message it owes the user, and whether a write is in
 //   flight.
@@ -53,6 +55,7 @@
 // page it was showing rather than patching the row in place (`writeSucceeded`
 // says so with its `reload` flag). A failed write keeps the draft, because the
 // user's typing is still what they want to store.
+import type { CellPosition } from "./gridFocus";
 import type { SchemaColumn, SchemaObject, TableCell } from "./types";
 
 /** One value in the shape the backend takes (`db/write.rs`: `EditValue`). */
@@ -490,6 +493,52 @@ export function nextDraftColumn(
       ? walkable.find((index) => index > from)
       : backwards.find((index) => index < from);
   return next ?? null;
+}
+
+/** Which way Ctrl+ArrowUp or Ctrl+ArrowDown moves the open editor between rows. */
+export type RowJumpStep = "up" | "down";
+
+/**
+ * The row jump an open editor's key asks for, or `null` for a key the editor does
+ * not take. Ctrl+ArrowUp and Ctrl+ArrowDown move the editor one row up or down; a
+ * plain arrow stays with the input (the caret to the start or the end of the text)
+ * and Ctrl+ArrowLeft/Right stays with the browser's word jump, so neither is taken
+ * here. Shift is left out because it extends a selection, and Alt because AltGr
+ * types — neither is a row jump.
+ */
+export function editorRowJumpStepFor(event: {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+}): RowJumpStep | null {
+  if (!event.ctrlKey || event.altKey || event.shiftKey) return null;
+  if (event.key === "ArrowUp") return "up";
+  if (event.key === "ArrowDown") return "down";
+  return null;
+}
+
+/**
+ * The cell Ctrl+ArrowUp or Ctrl+ArrowDown takes an open editor to: the same column
+ * one row up or down from the row the draft sits on.
+ *
+ * A new row sits past the last stored row, so a jump up lands on the last stored
+ * row and a jump down has nowhere to go — and a stored row at the edge of the page
+ * has the same nowhere in its own direction. `null` when there is no draft or no
+ * row to land on: the caller leaves the editor exactly as it was.
+ */
+export function draftRowJump(
+  state: RowEditingState,
+  object: Pick<SchemaObject, "columns" | "primaryKey">,
+  rows: TableCell[][],
+  step: RowJumpStep,
+): CellPosition | null {
+  const draft = state.draft;
+  if (draft === null) return null;
+  const from = draftRowIndex(state, object, rows);
+  const rowIndex = step === "up" ? from - 1 : from + 1;
+  if (rowIndex < 0 || rowIndex >= rows.length) return null;
+  return { rowIndex, columnIndex: draft.columnIndex };
 }
 
 /** What a column of the draft row shows: what was typed, else what the row holds. */

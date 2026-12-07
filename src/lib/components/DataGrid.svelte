@@ -34,12 +34,19 @@
   //   have been remounted, and also when a write ends, because the input was
   //   disabled while it ran and being disabled takes the caret with it. A fresh
   //   cell selects its text so typing replaces the value; a walk to the next
-  //   column puts the caret at the end of it, so typing appends.
+  //   column puts the caret at the end of it, so typing appends. The input is
+  //   keyed on the row the draft sits on, so a jump to another row remounts it
+  //   and the cell it lands on is fresh too.
   // - Clicking another cell of the row the draft already holds is not a switch at
   //   all — the draft has that row, so the click only moves the one editor. Any
   //   other row, and the new row, is a switch that loses what is typed, so it
   //   asks first. A second "Insert row" over a pending new row is not a switch
   //   either: it only brings the caret back to the row already being filled.
+  // - Ctrl+ArrowUp / Ctrl+ArrowDown with the editor open walk it one row up or
+  //   down in the same column, through the same switch a click makes — the same
+  //   discard dialog when something is typed — and a target cell that takes no
+  //   editor only moves the grid focus, so the walk is never blocked. Every other
+  //   key of the input, plain arrows included, is left to the browser.
   // - A change of connection or table drops the draft, because its column names
   //   would become another table's, and says what it held before it goes:
   //   afterwards nothing would be left that could say it.
@@ -136,9 +143,11 @@
     draftIsAt,
     draftOriginalCell,
     draftRowIndex,
+    draftRowJump,
     draftSwitchConfirmation,
     draftText,
     editorPlaceholder,
+    editorRowJumpStepFor,
     hasPendingChange,
     isDraftColumnEditable,
     isSelected,
@@ -160,6 +169,7 @@
     writeSettled,
     writeStarted,
     writeSucceeded,
+    type RowJumpStep,
   } from "../rowEditing";
   import {
     NO_SORT,
@@ -787,6 +797,27 @@
     selectEditorOnFocus = true;
   }
 
+  /**
+   * Ctrl+Arrow with the editor open: it walks one row up or down in the same
+   * column, exactly as clicking that cell would — the focus moves first, then
+   * `openEditor` takes over: it opens the editor on the target cell, or asks
+   * about what is typed first when the switch would lose it. A cell that takes
+   * no editor stops at the focus alone, so the walk is never blocked.
+   */
+  function jumpEditorRow(step: RowJumpStep) {
+    if (editing.busy) return;
+    const target = draftRowJump(editing, table, rows, step);
+    if (target === null) return;
+    focus = target;
+    const cells = rows[target.rowIndex];
+    if (cells !== undefined && canOpenStoredDraft(table, cells, target.columnIndex)) {
+      openEditor(target.rowIndex, target.columnIndex);
+      return;
+    }
+    focusPending = true;
+    revealRow(target.rowIndex);
+  }
+
   function editTyped(event: Event) {
     editing = withDraftText(editing, table, (event.currentTarget as HTMLInputElement).value);
   }
@@ -802,7 +833,14 @@
       void sendDraft();
       return;
     }
-    if (isTabKey(event)) tabWalksDraft(event);
+    if (isTabKey(event)) {
+      tabWalksDraft(event);
+      return;
+    }
+    const jump = editorRowJumpStepFor(event);
+    if (jump === null) return;
+    event.preventDefault();
+    jumpEditorRow(jump);
   }
 
   /** Tab walks this row, so the browser must not walk it out of the input. */
@@ -1348,18 +1386,20 @@
                 {@const cell = draftCell(columnIndex)}
                 {#if open}
                   <div class="data-cell data-cell--editing" role="gridcell">
-                    <input
-                      class="cell-editor"
-                      bind:this={editorBox}
-                      value={draftCellText(columnIndex)}
-                      oninput={editTyped}
-                      onkeydown={draftKeydown}
-                      placeholder={editorPlaceholderFor(cell)}
-                      aria-label={`Edit ${column}`}
-                      disabled={editing.busy}
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
+                    {#key draftAt}
+                      <input
+                        class="cell-editor"
+                        bind:this={editorBox}
+                        value={draftCellText(columnIndex)}
+                        oninput={editTyped}
+                        onkeydown={draftKeydown}
+                        placeholder={editorPlaceholderFor(cell)}
+                        aria-label={`Edit ${column}`}
+                        disabled={editing.busy}
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                    {/key}
                     {#if editable && table.columns[columnIndex]?.nullable}
                       <button
                         class="null-button"
