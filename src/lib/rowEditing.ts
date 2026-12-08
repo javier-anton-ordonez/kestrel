@@ -5,14 +5,15 @@
 // everything that decides *what a write is* lives here:
 //
 // - `RowDraft` is **one row being filled in**, whether it exists yet or not: a
-//   single editor walks its columns (Tab forwards, Shift+Tab back, and the walk
-//   stops at the last editable column because there is no next row) and one row
-//   up or down (Ctrl+ArrowUp / Ctrl+ArrowDown, `draftRowJump`, which stops at the
-//   edge of the page), and what the user typed accumulates in the draft keyed by
-//   column name. Enter sends the whole row as one write and Esc throws it away —
-//   in an insert and in an edit alike, because it is the same draft. Opening,
-//   typing, walking, sending and cancelling are transitions on it, not imperative
-//   calls in a template.
+//   single editor walks its columns (Tab forwards, Shift+Tab back, or
+//   Ctrl+ArrowLeft / Ctrl+ArrowRight through the same `nextDraftColumn`, and the
+//   walk stops at the last editable column because there is no next row) and one
+//   row up or down (Ctrl+ArrowUp / Ctrl+ArrowDown, `draftRowJump`, which stops at
+//   the edge of the page), and what the user typed accumulates in the draft keyed
+//   by column name. Enter sends the whole row as one write and Esc throws it
+//   away — in an insert and in an edit alike, because it is the same draft.
+//   Opening, typing, walking, sending and cancelling are transitions on it, not
+//   imperative calls in a template.
 // - `RowEditingState` is what the grid is doing: the draft it holds, the rows it
 //   holds selected, the message it owes the user, and whether a write is in
 //   flight.

@@ -45,8 +45,11 @@
   // - Ctrl+ArrowUp / Ctrl+ArrowDown with the editor open walk it one row up or
   //   down in the same column, through the same switch a click makes — the same
   //   discard dialog when something is typed — and a target cell that takes no
-  //   editor only moves the grid focus, so the walk is never blocked. Every other
-  //   key of the input, plain arrows included, is left to the browser.
+  //   editor only moves the grid focus, so the walk is never blocked. A
+  //   Ctrl+ArrowLeft / Ctrl+ArrowRight walks one column back or forth in the
+  //   same row instead, the same walk Tab and Shift+Tab make, so the native word
+  //   jump does not run inside the editor. Every other key of the input, plain
+  //   arrows included, is left to the browser.
   // - A change of connection or table drops the draft, because its column names
   //   would become another table's, and says what it held before it goes:
   //   afterwards nothing would be left that could say it.
