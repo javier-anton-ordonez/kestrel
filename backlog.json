@@ -1661,6 +1661,22 @@
         "Todos los textos visibles de la app estan en el diccionario en ambos idiomas (inventario previo en la descripcion o en docs/)",
         "Gates de frontend verdes (npm test, npm run build, npm run check:ts, npm run check), cero comentarios en cuerpo de funcion, y verificacion visual del usuario"
       ]
+    },
+    {
+      "id": "KES-87",
+      "nombre": "Dialogo de descarte con copy inexacto al saltar entre filas guardadas",
+      "descripcion": "Origen 2026-12-08: hallazgo no bloqueante del tester y el reviewer en KES-69. Al saltar de fila con el editor abierto y cambios pendientes (Ctrl+↑/↓ o clic), el dialogo compartido `draftSwitchConfirmation(to:'stored')` (src/lib/rowEditing.ts) muestra 'Discard the new row? / …Editing this cell throws them away. / Discard and edit' — pero la fila de origen NO es una fila nueva, es una fila guardada; el literal es semantically correcto solo para `to:'new'` (Insert row). Es copy PREEXISTENTE (KES-69 lo reutiliza fielmente, mismo diálogo que ya producía un clic), pero miente en el flujo stored→stored.\n\nAlcance: ajustar el copy del contrato compartido para que el titulo/texto describan lo que pasa de verdad según el caso (fila nueva vs fila guardada), sin cambiar el comportamiento (confirmar salta, cancelar se queda), sin romper los tests que citan esos textos y sin tocar el resto del flujo.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El dialogo al saltar de fila con cambios pendientes describe correctamente el caso (no dice 'new row' cuando la fila de origen es guardada)",
+        "El comportamiento no cambia: confirmar aplica el salto, cancelar se queda editando la celda de origen",
+        "Los tests que citan el copy actual se actualizan y la suite entera queda verde (npm test, npm run build, npm run check:ts, npm run check)",
+        "Cero comentarios en cuerpo de funcion y verificacion visual del usuario"
+      ]
     }
   ]
 }
