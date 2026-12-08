@@ -1696,6 +1696,23 @@
         "Gates completos verdes: cargo (build, test, clippy -D warnings, fmt) porque toca src-tauri/, y frontend (npm test, npm run build, npm run check:ts, npm run check)",
         "Cero comentarios en cuerpo de funcion y verificacion visual del usuario en la webview"
       ]
+    },
+    {
+      "id": "KES-89",
+      "nombre": "Mejorar la documentacion tecnica para humanos",
+      "descripcion": "Peticion del usuario 2026-12-08 (verbatim): 'Anade como tarea para el futuro, mejorar la documentacion tecnica para humanos'.\n\nAlcance propuesto por el PM (pendiente de que el usuario afine si quiere): auditar y reescribir la documentacion tecnica del repo (README, docs/ — ADRs adr-001..014, docs/perf, docs/benchmarks, notas en AGENTS.md no incluidas porque es harness de agentes) para que un HUMANO que aterrice en el proyecto la entienda sin leer codigo: que explique que hace Kestrel, como se estructura (backend Rust/Tauri, frontend Svelte, conectores de base de datos, stores, flujo de una query), como levantarlo, testearlo y donde se toma cada decision (indice de ADRs). Documentacion pura: sin cambios de codigo.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Inventario de la documentacion actual (README, docs/, ADRs) con lo que cubre, lo que esta desactualizado y lo que falta",
+        "Un documento de vista general de arquitectura escrito para humanos: piezas principales, como se conectan y el flujo de una query de punta a punta",
+        "Indice de ADRs con estado y enlaces cruzados corregidos (nada roto)",
+        "README de arranque verificado: los comandos de instalacion, ejecucion y tests funcionan tal cual se documentan (los de KES-60 ya estan; revalidar)",
+        "Sin cambios de codigo ni de harness; solo ficheros de documentacion"
+      ]
     }
   ]
 }
