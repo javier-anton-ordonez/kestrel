@@ -1410,18 +1410,19 @@
     },
     {
       "id": "KES-72",
-      "nombre": "Boton ruleta/Settings del topbar sin accion (definicion pendiente)",
-      "descripcion": "Peticion del usuario 2026-12-08: 'la ruleta de arriba a la izquierda no funciona'. Diagnostico del PM: el boton Settings de src/lib/components/WorkspaceShell.svelte:112 se renderiza title='Settings' SIN onclick, es decir decorativo. Queda por confirmar con el usuario QUE elemento es (el dice 'arriba a la izquierda'; ese boton esta en el topbar) y QUE debe abrir, porque hoy no existe pantalla de ajustes. Hasta entonces el boton no debe aparentar funcionar.\n\nACLARACION DEL USUARIO 2026-12-08: \"la ruleta\" ES el boton de Settings (title=\"Settings\"), que ahora mismo no hace nada. Hay DOS botones muertos: WorkspaceShell.svelte:112 y App.svelte:166 (ambos sin onclick). Lo que falta por definir (pregunta abierta al usuario): QUE debe abrir/contener el panel de Settings.",
+      "nombre": "Boton Settings: dialogo de Preferencias (limite de filas + hueco para mas ajustes)",
+      "descripcion": "Peticion del usuario 2026-12-08: 'la ruleta de arriba a la izquierda no funciona'. Diagnostico del PM: el boton Settings de src/lib/components/WorkspaceShell.svelte:112 se renderiza title='Settings' SIN onclick, es decir decorativo. Queda por confirmar con el usuario QUE elemento es (el dice 'arriba a la izquierda'; ese boton esta en el topbar) y QUE debe abrir, porque hoy no existe pantalla de ajustes. Hasta entonces el boton no debe aparentar funcionar.\n\nACLARACION DEL USUARIO 2026-12-08: \"la ruleta\" ES el boton de Settings (title=\"Settings\"), que ahora mismo no hace nada. Hay DOS botones muertos: WorkspaceShell.svelte:112 y App.svelte:166 (ambos sin onclick). Lo que falta por definir (pregunta abierta al usuario): QUE debe abrir/contener el panel de Settings.\n\nDEFINICION CERRADA 2026-12-08 (respuesta del usuario al PM): el boton Settings debe abrir un dialogo de PREFERENCIAS MINIMAS — ajustes reales y pocos, con hueco para crecer. Ajustes iniciales: (1) limite de filas por defecto (hoy 1000), (2) idioma del copy, pero el idioma se separa en KES-86 porque exige un mecanismo i18n que hoy NO existe (grep i18n/locale en src/ = cero; el copy esta hardcodeado). Este ticket deja de ser una pregunta y pasa a ser implementacion.",
       "estado": "Todo",
-      "prioridad": "P3",
+      "prioridad": "P2",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Confirmacion con el usuario de que elemento es y que debe abrir (pregunta abierta del PM)",
-        "Hasta tener esa definicion, el boton no aparenta funcionar: oculto o deshabilitado, no un control muerto",
-        "Con la definicion implementada, el boton abre lo acordado",
-        "Gates de frontend verdes y verificacion visual"
+        "Los dos botones Settings (WorkspaceShell.svelte:112 y App.svelte:166) abren el MISMO dialogo de Preferencias, con una sola implementacion compartida",
+        "El dialogo muestra como minimo el ajuste 'limite de filas por defecto' (hoy 1000, editable) dentro de una estructura extensible para anadir mas ajustes sin rehacerlo",
+        "El limite elegido se persiste entre sesiones y se aplica a las cargas de datos del grid",
+        "El dialogo NO incluye selector de idioma hasta que exista KES-86 (no se expone un control que no puede funcionar)",
+        "Gates de frontend verdes (npm test, npm run build, npm run check:ts, npm run check), cero comentarios en cuerpo de funcion, y verificacion visual del usuario"
       ]
     },
     {
@@ -1642,6 +1643,23 @@
         "No arrancar hasta que el usuario lo pida tras la publicacion",
         "Alcance y diseno definidos con el usuario (tablas, relaciones, motor/esquemas a representar)",
         "Implementado con gates y verificacion humana"
+      ]
+    },
+    {
+      "id": "KES-86",
+      "nombre": "i18n: mecanismo de traduccion y selector de idioma (es/en) en Preferencias",
+      "descripcion": "Origen 2026-12-08: al definir el alcance de Settings (KES-72) el usuario eligio que incluya 'idioma del copy' — lo que resuelve la pregunta que estaba abierta desde hace sesiones sobre el idioma del producto: lo decidira el usuario en la app, entre español e ingles.\n\nDiagnostico previo del PM: NO existe infraestructura i18n (grep i18n|locale|translate en src/ = cero apariciones relevantes); el copy esta hardcodeado en ingles en su mayoria. Este ticket es por tanto grande: mecanismo + traduccion de todos los textos visibles. Es la FASE 2 del dialogo de KES-72 (el selector vive ahi dentro).\n\nAlcance: mecanismo de traduccion central (diccionario es/en, sin duplicar logica), persistencia de la eleccion, selector 'Idioma' dentro del dialogo de Preferencias de KES-72, y traduccion de todos los textos visibles de la app.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Existe un unico mecanismo de traduccion (diccionario es/en) y el copy no queda duplicado por la app",
+        "El dialogo de Preferencias de KES-72 incluye un selector de Idioma (es/en) que persiste entre sesiones",
+        "Al cambiar el idioma, los textos visibles cambian sin tener que recompilar (si requiere reiniciar la app, queda documentado en el criterio)",
+        "Todos los textos visibles de la app estan en el diccionario en ambos idiomas (inventario previo en la descripcion o en docs/)",
+        "Gates de frontend verdes (npm test, npm run build, npm run check:ts, npm run check), cero comentarios en cuerpo de funcion, y verificacion visual del usuario"
       ]
     }
   ]
