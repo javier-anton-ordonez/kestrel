@@ -12,8 +12,9 @@
  *
  * The rule that takes it away is the same rule that puts it there: the
  * suggestion has to keep what is written up to the span it completes — the word
- * under the caret, or the receiver before a dot. A letter that breaks the match
- * drops the ghost without the component asking anyone.
+ * under the caret, the receiver before a dot, or nothing at all where the box
+ * opened with no word under the caret. A letter that breaks the match drops the
+ * ghost without the component asking anyone.
  */
 import { completionSpan, replaceRange, type Token } from "./editorLanguage.ts";
 import { isTabKey } from "./tabKey.ts";
@@ -42,11 +43,12 @@ interface Edit {
  *
  * A suggestion that no longer starts with what is written under the span is not
  * a suggestion any more, and one already typed out in full would draw nothing.
+ * Where the span is the caret itself — the box opened with nothing typed under
+ * it — the whole label is what is missing, so the whole label is drawn.
  */
 export function ghostText(text: string, caret: number, label: string | null): string | null {
   if (label === null) return null;
   const span = completionSpan(text, caret, label);
-  if (span === null) return null;
   const written = text.slice(span.start, caret);
   if (!label.toLowerCase().startsWith(written.toLowerCase())) return null;
   const rest = label.slice(written.length);
@@ -66,9 +68,8 @@ export function acceptsGhost(
 }
 
 /** What taking a suggestion writes: the label in place of the span it completes. */
-export function completionEdit(text: string, caret: number, label: string): Edit | null {
+export function completionEdit(text: string, caret: number, label: string): Edit {
   const span = completionSpan(text, caret, label);
-  if (span === null) return null;
   return {
     text: replaceRange(text, span.start, span.end, label),
     caret: span.start + label.length,

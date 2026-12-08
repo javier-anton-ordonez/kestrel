@@ -119,6 +119,7 @@
   } = $props();
 
   let caret = $state(0);
+  let focused = $state(false);
   let scrollTop = $state(0);
   let scrollLeft = $state(0);
   let active = $state(0);
@@ -163,13 +164,21 @@
    * The popup asks for completions while a word is being written in insert mode
    * and the instant the caret sits on a dot — which is when Python answers with
    * the members of `db` or `kestrel` and SQL with the columns of a table, and
-   * the caret has no word under it there. With neither a word nor a dot, on a
-   * space, the answer would be every keyword and every name of the connection,
-   * a list nobody reads and a box that opens on every keystroke; what belongs
-   * inside a literal is the language's call, not the component's.
+   * the caret has no word under it there. SQL adds two moments of its own,
+   * which it states through `completionOpensAt`: right after a table keyword,
+   * where only the tables of the connection are offered, and the moment a
+   * focused editor holds an empty buffer, where the common statement starts
+   * are. Anywhere else, on an ordinary space, the answer would be every keyword
+   * and every name of the connection, a list nobody reads and a box that opens
+   * on every keystroke; what belongs inside a literal is the language's call,
+   * not the component's.
    */
+  const opens = $derived(
+    opensCompletionAt(text, caret) || language.completionOpensAt?.(text, caret, focused) === true,
+  );
+
   const offers = $derived<Completion[]>(
-    !inserting(vim) || !opensCompletionAt(text, caret)
+    !inserting(vim) || !opens
       ? []
       : mergeCompletions(
           lspServer,
@@ -468,10 +477,9 @@
     input.setSelectionRange(start, end);
   }
 
-  /** Replace the word under the caret with the chosen completion. */
+  /** Replace the span under the caret with the chosen completion. */
   function accept(item: Completion) {
     const edit = completionEdit(text, caret, item.label);
-    if (edit === null) return;
     report(edit.text, edit.caret);
     caret = edit.caret;
     restoreCaret(edit.caret, edit.caret);
@@ -608,6 +616,8 @@
       oninput={edited}
       onscroll={scrolled}
       onkeydown={onKeydown}
+      onfocus={() => (focused = true)}
+      onblur={() => (focused = false)}
       onclick={() => (caret = input?.selectionStart ?? caret)}
     ></textarea>
 

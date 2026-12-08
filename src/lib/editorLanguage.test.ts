@@ -85,5 +85,14 @@ test("the span a completion takes ends at the caret, receiver included", () => {
     start: 14,
     end: 21,
   });
-  assert.equal(completionSpan("select ", 7, "select"), null, "no word, no dot: nothing to take");
+  assert.deepEqual(
+    completionSpan("select ", 7, "select"),
+    { start: 7, end: 7 },
+    "no word, no dot: the label is written at the caret",
+  );
+});
+
+test("the span of a completion with nothing typed under the caret is the caret itself", () => {
+  assert.deepEqual(completionSpan("SELECT * FROM ", 14, "orders"), { start: 14, end: 14 });
+  assert.deepEqual(completionSpan("", 0, "select"), { start: 0, end: 0 });
 });

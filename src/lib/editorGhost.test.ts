@@ -36,8 +36,7 @@ test("the prefix match ignores case, the same way the language's own filter does
   assert.equal(ghostText("us", 2, "USER"), "ER");
 });
 
-test("nothing is suggested without a word, without a label, or with no rest left", () => {
-  assert.equal(ghostText("select ", 7, "select"), null);
+test("nothing is suggested without a label, or with no rest left", () => {
   assert.equal(ghostText("us", 2, null), null);
   assert.equal(ghostText("user", 4, "user"), null);
 });
@@ -77,7 +76,11 @@ test("taking a suggestion replaces the word under the caret, caret after the lab
 
 test("a suggestion is taken at the word's start, whatever the caret did inside it", () => {
   assert.deepEqual(completionEdit("useer", 3, "user"), { text: "userer", caret: 4 });
-  assert.equal(completionEdit("select ", 7, "select"), null);
+  assert.deepEqual(
+    completionEdit("select ", 7, "select"),
+    { text: "select select", caret: 13 },
+    "no word under the caret: the label is written at the caret",
+  );
 });
 
 test("a caret on a dot takes the label whole instead of doing nothing", () => {
@@ -99,7 +102,16 @@ test("the ghost after a dot shows only what is not written yet", () => {
   assert.equal(ghostText("kestrel.", 8, "connect"), "connect");
   assert.equal(ghostText("select * from users.", 20, "users.id"), "id");
   assert.equal(ghostText("select * from users.i", 21, "users.id"), "d");
-  assert.equal(ghostText("select ", 7, "select"), null);
+  assert.equal(ghostText("select ", 7, "select"), "select");
+});
+
+test("the label is written whole at the caret where the box opens with nothing typed under it", () => {
+  assert.deepEqual(completionEdit("SELECT * FROM ", 14, "orders"), {
+    text: "SELECT * FROM orders",
+    caret: 20,
+  });
+  assert.equal(ghostText("SELECT * FROM ", 14, "orders"), "orders");
+  assert.equal(ghostText("", 0, "select"), "select");
 });
 
 test("the ghost is spliced at the end of the word the caret closes", () => {

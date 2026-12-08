@@ -63,6 +63,22 @@ const EIGHT: EditorLanguage = languageOf(
   Array.from({ length: 8 }, (_, index) => ({ label: `name${index}`, kind: "column" as const })),
 );
 
+const SCHEMA: SchemaTree = {
+  database: "shop",
+  objects: [
+    {
+      name: "orders",
+      kind: "table",
+      columns: [{ name: "id", dataType: "INTEGER", nullable: false, binary: false }],
+      primaryKey: ["id"],
+      foreignKeys: [],
+      indexes: [],
+    },
+    { name: "customers", kind: "table", columns: [], primaryKey: [], foreignKeys: [], indexes: [] },
+    { name: "active_orders", kind: "view", columns: [], primaryKey: [], foreignKeys: [], indexes: [] },
+  ],
+};
+
 const Editor = await loadComponent<EditorProps>(
   new URL("./CodeEditor.svelte", import.meta.url).href,
 );
@@ -419,6 +435,52 @@ test("the box at a SQL dot offers that table's columns", () => {
   placeCaret(editor, 14);
   assert.ok(popup(editor), "the box opens at the dot of a table");
   assert.deepEqual(offerLabels(editor), ["orders.id", "orders.customer"]);
+  editor.unmount();
+});
+
+test("the SQL box opens the moment the editor is focused with an empty buffer", () => {
+  const editor = render("", sqlLanguage, undefined, undefined, SCHEMA);
+  assert.equal(popup(editor), null, "nothing opens before the editor holds the focus");
+  placeCaret(editor, 0);
+  assert.ok(popup(editor), "the box opens on focus with an empty buffer");
+  const labels = offerLabels(editor);
+  assert.equal(labels[0], "select");
+  assert.ok(labels.includes("insert"));
+  const window = domWindow(editor);
+  inputOf(editor).dispatchEvent(new window.Event("blur"));
+  editor.flush();
+  assert.equal(popup(editor), null, "leaving the editor closes the box");
+  editor.unmount();
+});
+
+test("after a table keyword the SQL box opens with only the tables, and Tab writes the table", () => {
+  const text = "SELECT * FROM ";
+  const editor = render(text, sqlLanguage, undefined, undefined, SCHEMA);
+  placeCaret(editor, text.length);
+  assert.ok(popup(editor), "the box opens after FROM with no prefix typed");
+  assert.deepEqual(offerLabels(editor), ["orders", "customers", "active_orders"]);
+  assert.equal(ghost(editor), "orders");
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(inputOf(editor).value, "SELECT * FROM orders");
+  editor.unmount();
+});
+
+test("an ordinary space keeps the box closed in SQL too", () => {
+  const text = "SELECT * FROM users WHERE ";
+  const editor = render(text, sqlLanguage, undefined, undefined, SCHEMA);
+  placeCaret(editor, text.length);
+  assert.equal(
+    popup(editor),
+    null,
+    "only a table keyword's space opens the box, never an ordinary one",
+  );
+  editor.unmount();
+});
+
+test("a Python editor keeps its own rule: focusing an empty buffer opens nothing", () => {
+  const editor = render("", pythonLanguage);
+  placeCaret(editor, 0);
+  assert.equal(popup(editor), null, "the focus trigger belongs to SQL alone");
   editor.unmount();
 });
 

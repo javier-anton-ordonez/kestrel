@@ -48,6 +48,13 @@ export interface EditorLanguage {
   tokenize(text: string): Token[];
   /** What to offer at `caret`, from the language and from the live schema. */
   completionAt(text: string, caret: number, schema: SchemaTree | null): Completion[];
+  /**
+   * Whether the box may open at `caret` on top of `opensCompletionAt`, given
+   * whether the editor holds the focus. SQL opens it where a table name is
+   * expected and on a focused empty buffer; a language without it keeps the
+   * word-and-dot rule alone.
+   */
+  completionOpensAt?(text: string, caret: number, focused: boolean): boolean;
 }
 
 export function isWordChar(char: string): boolean {
@@ -74,8 +81,11 @@ export function wordAt(text: string, caret: number): { word: string; start: numb
  * The dot is not a word character, so the caret sitting on one has no word
  * under it — and that is exactly the moment Python answers with the members of
  * `db` or `kestrel` and SQL with the columns of a table. Anywhere else, with
- * neither a word nor a dot, there is nothing to complete: offering every
- * keyword at a space would be a box nobody reads.
+ * neither a word nor a dot, this rule alone keeps the box closed: offering
+ * every keyword at a space would be a box nobody reads. It is the rule every
+ * language shares; where a language wants the box open beyond it — SQL, after
+ * a table keyword and on a focused empty buffer — it says so through
+ * `EditorLanguage.completionOpensAt`.
  */
 export function opensCompletionAt(text: string, caret: number): boolean {
   if (wordAt(text, caret) !== null) return true;
@@ -88,15 +98,17 @@ export function opensCompletionAt(text: string, caret: number): boolean {
  * `users.id` on `users.` must rewrite the receiver the label names, not write
  * it a second time.
  *
- * `null` when the caret is not at a completion at all.
+ * With neither a word nor a dot under the caret the span is the caret itself:
+ * the label is written where the caret is, which is what an acceptance means
+ * where the box opens with nothing typed under it. Whether the box *should*
+ * be open there is the opening rule's call, not this arithmetic's.
  */
 export function completionSpan(
   text: string,
   caret: number,
   label: string,
-): { start: number; end: number } | null {
+): { start: number; end: number } {
   const word = wordAt(text, caret);
-  if (word === null && !opensCompletionAt(text, caret)) return null;
   let start = word?.start ?? caret;
   const dot = label.indexOf(".");
   if (dot > 0) {

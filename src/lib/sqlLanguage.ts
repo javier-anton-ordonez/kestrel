@@ -1,8 +1,8 @@
 /**
  * SQL lexical knowledge the editor needs, with no editor in it: colouring,
- * completion and where the caret is. Both the textarea overlay and the
- * completion popup read these, so what one draws and what the other offers
- * cannot drift apart.
+ * completion, when SQL wants the completion box open and where the caret is.
+ * Both the textarea overlay and the completion popup read these, so what one
+ * draws and what the other offers cannot drift apart.
  *
  * This is a tokeniser, not a parser. It knows the three dialects' literals and
  * comment forms because those are what decide whether a word is code, and it
@@ -10,9 +10,11 @@
  * rather than guessed at, and the engine gets to be the one that reports it.
  *
  * The caret arithmetic and the `EditorLanguage` contract live in
- * `editorLanguage.ts`, which SQL shares with Python.
+ * `editorLanguage.ts`, which SQL shares with Python; the order the offers are
+ * ranked in lives in `completionRank.ts`.
  */
 import type { Completion, EditorLanguage } from "./editorLanguage.ts";
+import { rankCompletions } from "./completionRank.ts";
 import { isWordChar, tokenAt, wordAt } from "./editorLanguage.ts";
 import type { SchemaTree } from "./types.ts";
 
@@ -55,6 +57,32 @@ const OPERATOR_WORDS = new Set([
 ]);
 
 const KEYWORDS = new Set<string>(SQL_KEYWORDS);
+
+/**
+ * The ways a statement commonly begins, in the order they lead an empty
+ * buffer: with nothing typed there is no match to rank by, so these come
+ * first and the rest of the list follows the ordinary ranks.
+ */
+const STATEMENT_STARTERS = [
+  "select",
+  "insert",
+  "update",
+  "delete",
+  "create",
+  "with",
+  "drop",
+  "alter",
+  "truncate",
+  "replace",
+] as const;
+
+/**
+ * The text before the caret naming a table: one of the keywords that take a
+ * table, then whitespace, then the name possibly half-typed — `select * from `,
+ * `left join ord`. Nothing else opens the box: a keyword's own space is not a
+ * licence for every space to open one.
+ */
+const TABLE_CLAUSE = /(?:^|[^\p{L}\p{N}_$])(?:from|join|update|into)\s+[\p{L}\p{N}_$]*$/iu;
 
 function isDigit(char: string): boolean {
   return char >= "0" && char <= "9";
@@ -156,12 +184,29 @@ export function insideLiteral(text: string, offset: number): boolean {
 }
 
 /**
+ * Whether SQL wants the completion box open where the shared word-and-dot
+ * rule does not open it: on a focused editor holding an empty buffer, with the
+ * common statement starts; and after a table keyword, where the next thing to
+ * write is a table name. An ordinary space and a literal keep the box closed —
+ * an ordinary space is not a place to complete, and a literal is a string the
+ * user is writing.
+ */
+export function completionOpensAt(text: string, caret: number, focused: boolean): boolean {
+  if (focused && text.trim() === "") return true;
+  if (insideLiteral(text, caret)) return false;
+  return TABLE_CLAUSE.test(text.slice(0, caret));
+}
+
+/**
  * What to offer at the caret, from the SQL keywords and from the schema of the
- * live connection.
+ * live connection, best match first.
  *
  * After a dot the offer is that table's columns, qualified, because the user's
- * next characters are a column and not a table. Nothing is offered inside a
- * literal: completing there would edit a string the user is writing.
+ * next characters are a column and not a table. Inside a table clause — after
+ * `from `, `join `, `update `, `into ` — the offer is the connection's tables
+ * and views and nothing else: a keyword there would be a name the engine
+ * cannot parse. Nothing is offered inside a literal: completing there would
+ * edit a string the user is writing.
  */
 export function completionAt(text: string, caret: number, schema: SchemaTree | null): Completion[] {
   if (insideLiteral(text, caret)) return [];
@@ -185,14 +230,17 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
   }
 
   const offers: Completion[] = [];
-  for (const keyword of SQL_KEYWORDS) {
-    if (keyword.startsWith(prefix)) offers.push({ label: keyword, kind: "keyword" });
+  if (TABLE_CLAUSE.test(text.slice(0, caret))) {
+    for (const object of schema?.objects ?? []) {
+      offers.push({ label: object.name, kind: "table", detail: object.kind });
+    }
+    return rankCompletions(offers, prefix, []);
   }
+
+  for (const keyword of SQL_KEYWORDS) offers.push({ label: keyword, kind: "keyword" });
   for (const object of schema?.objects ?? []) {
-    if (!object.name.toLowerCase().startsWith(prefix)) continue;
     offers.push({ label: object.name, kind: "table", detail: object.kind });
     for (const column of object.columns) {
-      if (!column.name.toLowerCase().startsWith(prefix)) continue;
       offers.push({
         label: `${object.name}.${column.name}`,
         kind: "qualified",
@@ -200,11 +248,7 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
       });
     }
   }
-  // A word the user has already finished in full has nothing to complete to, and
-  // offering it back is a popup with one entry that changes nothing when accepted.
-  return offers
-    .filter((offer) => offer.label.toLowerCase() !== prefix)
-    .sort((left, right) => left.label.length - right.label.length || left.label.localeCompare(right.label));
+  return rankCompletions(offers, prefix, STATEMENT_STARTERS);
 }
 
-export const sqlLanguage: EditorLanguage = { tokenize, completionAt };
+export const sqlLanguage: EditorLanguage = { tokenize, completionAt, completionOpensAt };

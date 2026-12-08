@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   completionAt,
+  completionOpensAt,
   insideLiteral,
   lineColumnAt,
   lineStarts,
@@ -112,17 +113,17 @@ test("completion offers the keywords and the tables that the typed prefix allows
 });
 
 test("a column is offered qualified, so the popup says which table it belongs to", () => {
-  const offers = completionAt("SELECT * FROM ", 14, SCHEMA).map((offer) => offer.label);
-  assert.ok(offers.includes("orders"));
-  assert.ok(offers.includes("orders.customer"));
-  assert.ok(offers.includes("active_orders"), "a view is a name the user can type too");
-  assert.ok(offers.includes("select"), "and the keywords are still there");
+  const labels = completionAt("", 0, SCHEMA).map((offer) => offer.label);
+  assert.ok(labels.includes("orders"));
+  assert.ok(labels.includes("orders.customer"));
+  assert.ok(labels.includes("active_orders"), "a view is a name the user can type too");
+  assert.ok(labels.includes("select"), "and the keywords are still there");
 });
 
-test("a prefix that a column does not start with leaves that column out", () => {
+test("a prefix typed after a table keyword narrows the tables, and only the tables", () => {
   assert.deepEqual(
     completionAt("SELECT * FROM ord", 18, SCHEMA).map((offer) => offer.label),
-    ["order", "orders"],
+    ["orders", "active_orders"],
   );
 });
 
@@ -178,7 +179,54 @@ test("a word already typed in full is not offered back to the user", () => {
   );
   assert.deepEqual(
     completionAt("SELECT order", 12, SCHEMA).map((offer) => offer.label),
-    ["orders"],
-    "the keyword the word already spells is dropped and the table that extends it is not",
+    ["orders", "orders.id", "orders.customer", "active_orders"],
+    "the keyword the word already spells is dropped, and the table that extends it leads",
   );
+});
+
+test("after a table keyword the box opens, and only the tables and views of the connection are offered", () => {
+  const from = "SELECT * FROM ";
+  const lower = "select * from ";
+  const joined = "SELECT * FROM orders LEFT JOIN ";
+  const inserted = "INSERT INTO ";
+  const updated = "UPDATE ";
+  assert.equal(completionOpensAt(from, from.length, false), true);
+  assert.equal(completionOpensAt(lower, lower.length, false), true);
+  assert.equal(completionOpensAt(joined, joined.length, false), true);
+  assert.equal(completionOpensAt(inserted, inserted.length, false), true);
+  assert.equal(completionOpensAt(updated, updated.length, false), true);
+  assert.deepEqual(
+    completionAt(from, from.length, SCHEMA).map((offer) => offer.label),
+    ["orders", "customers", "active_orders"],
+    "a view is a name the user can type too, and keywords and columns stay out",
+  );
+});
+
+test("a space that is not after a table keyword does not open the box", () => {
+  const where = "SELECT * FROM users WHERE ";
+  const set = "UPDATE users SET ";
+  const plain = "select ";
+  const literal = "SELECT 'from ";
+  assert.equal(completionOpensAt(where, where.length, false), false);
+  assert.equal(completionOpensAt(set, set.length, false), false);
+  assert.equal(completionOpensAt(plain, plain.length, false), false);
+  assert.equal(completionOpensAt(literal, literal.length, false), false, "a literal is not a table clause");
+});
+
+test("the box opens when a focused editor holds an empty buffer", () => {
+  assert.equal(completionOpensAt("", 0, true), true);
+  assert.equal(completionOpensAt("  \n", 3, true), true);
+  assert.equal(completionOpensAt("", 0, false), false, "the focus is what opens it");
+  assert.equal(
+    completionOpensAt("select", 6, true),
+    false,
+    "a buffer with text keeps the word rule alone",
+  );
+});
+
+test("the common statement starts lead the empty buffer, with tables and columns still offered", () => {
+  const labels = completionAt("", 0, SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(labels.slice(0, 5), ["select", "insert", "update", "delete", "create"]);
+  assert.ok(labels.includes("orders"), "the tables are still offered");
+  assert.ok(labels.includes("orders.customer"), "and so are the columns, qualified");
 });
