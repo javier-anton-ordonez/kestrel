@@ -1352,7 +1352,7 @@
     {
       "id": "KES-69",
       "nombre": "DataGrid: mover el editor de celdas entre filas con Ctrl+arriba/abajo",
-      "descripcion": "Con el editor de celdas abierto el foco esta en el input de la celda y las flechas son del navegador: en un input de una linea ArrowUp salta al principio del texto y ArrowDown al final, que es exactamente el sintoma reportado. draftKeydown (DataGrid.svelte) solo intercepta Escape, Enter y Tab, asi que las flechas nunca llegan a la logica del grid; cellKeydown ya mueve el foco de celda con flechas cuando el editor esta cerrado, por eso el grid de solo lectura (QueryResults) funciona bien. El usuario pidio poder editar dos celdas verticales sin raton y propuso usar control o shift; propuesta del PM comentada y aceptada por el usuario (\"continua con el siguiente\", 2026-12-07): Ctrl+arriba/Ctrl+abajo con el editor abierto. Shift se descarto porque ya es el modificador atras de Shift+Tab y Shift+flechas es seleccion de texto; Ctrl+flechas verticales no tiene uso nativo en inputs de una linea. Reutilizar el mecanismo openEditor/pendingSwitch/canOpenStoredDraft de DataGrid.svelte, que ya hace el salto con el dialogo de descarte existente al hacer clic en otra celda. Cierre del desarrollo 2026-12-07 (rama feat/kes-69-editor-row-keys, commit 6f98d98): pruebas escritas en rojo primero contra el codigo actual — rowEditing.test.ts no cargaba (faltaba el export draftRowJump) y DataGrid.test.ts fallaba 5/16 en las rutas nuevas (\"the grid takes Ctrl+ArrowDown instead of leaving it to the input\", true !== false) — y verdes tras implementar; archivos tocados: src/lib/rowEditing.ts (editorRowJumpStepFor + draftRowJump), src/lib/components/DataGrid.svelte (jumpEditorRow, draftKeydown, input key-eado con draftAt) y sus dos tests (+3 puros, +7 de componente). Gates en el arbol final: npm test 500/500, npm run build OK, npm run check:ts OK, npm run check 0 errores 0 warnings, cargo fmt --check exit 0. El dialogo es el existente via openEditor/pendingSwitch, el mismo que al hacer clic en otra celda: con un borrador guardado muestra \"Discard the new row?\" (rama to=stored), no el titulo \"Discard the row you are editing?\" que cita el criterio 3 — ese titulo es el de la rama to=new (Insert row) y cambiar la copia tocara el contrato compartido de draftSwitchConfirmation; queda anotado por si toca un follow-up. Falta la verificacion visual del usuario en la webview antes de Done.",
+      "descripcion": "Con el editor de celdas abierto el foco esta en el input de la celda y las flechas son del navegador: en un input de una linea ArrowUp salta al principio del texto y ArrowDown al final, que es exactamente el sintoma reportado. draftKeydown (DataGrid.svelte) solo intercepta Escape, Enter y Tab, asi que las flechas nunca llegan a la logica del grid; cellKeydown ya mueve el foco de celda con flechas cuando el editor esta cerrado, por eso el grid de solo lectura (QueryResults) funciona bien. El usuario pidio poder editar dos celdas verticales sin raton y propuso usar control o shift; propuesta del PM comentada y aceptada por el usuario (\"continua con el siguiente\", 2026-12-07): Ctrl+arriba/Ctrl+abajo con el editor abierto. Shift se descarto porque ya es el modificador atras de Shift+Tab y Shift+flechas es seleccion de texto; Ctrl+flechas verticales no tiene uso nativo en inputs de una linea. Reutilizar el mecanismo openEditor/pendingSwitch/canOpenStoredDraft de DataGrid.svelte, que ya hace el salto con el dialogo de descarte existente al hacer clic en otra celda. Cierre del desarrollo 2026-12-07 (rama feat/kes-69-editor-row-keys, commit 6f98d98): pruebas escritas en rojo primero contra el codigo actual — rowEditing.test.ts no cargaba (faltaba el export draftRowJump) y DataGrid.test.ts fallaba 5/16 en las rutas nuevas (\"the grid takes Ctrl+ArrowDown instead of leaving it to the input\", true !== false) — y verdes tras implementar; archivos tocados: src/lib/rowEditing.ts (editorRowJumpStepFor + draftRowJump), src/lib/components/DataGrid.svelte (jumpEditorRow, draftKeydown, input key-eado con draftAt) y sus dos tests (+3 puros, +7 de componente). Gates en el arbol final: npm test 500/500, npm run build OK, npm run check:ts OK, npm run check 0 errores 0 warnings, cargo fmt --check exit 0. El dialogo es el existente via openEditor/pendingSwitch, el mismo que al hacer clic en otra celda: con un borrador guardado muestra \"Discard the new row?\" (rama to=stored), no el titulo \"Discard the row you are editing?\" que cita el criterio 3 — ese titulo es el de la rama to=new (Insert row) y cambiar la copia tocara el contrato compartido de draftSwitchConfirmation; queda anotado por si toca un follow-up. Falta la verificacion visual del usuario en la webview antes de Done.\n\nAMPLIACION PM 2026-12-08: el usuario pidio anadir el movimiento horizontal con Ctrl+flechas (criterio nuevo, y el 7 ajustado) sin quitar Tab/Shift+Tab. Sigue pendiente el tester (murio por free limit) y ahora tambien el reviewer; la ampliacion entra en esa misma pasada.",
       "estado": "Review",
       "prioridad": "P2",
       "fecha_inicio": "2026-12-07",
@@ -1365,10 +1365,283 @@
         "En la primera fila Ctrl+ArrowUp y en la ultima Ctrl+ArrowDown no hacen nada (no salta de fila ni rompe el editor)",
         "Si la celda destino no es editable solo se mueve el foco del grid a esa celda sin abrir el editor (no se queda atrapado navegando)",
         "En el borrador de fila nueva Ctrl+ArrowUp salta a la ultima fila guardada y Ctrl+ArrowDown no hace nada",
-        "ArrowUp/ArrowDown sin modificador siguen el comportamiento nativo del input (principio/fin del texto) y Ctrl+ArrowLeft/Ctrl+ArrowRight (saltar palabra) no cambian; Tab, Shift+Tab, Enter y Escape del editor intactos (KES-26, KES-59, KES-63)",
+        "ArrowUp/ArrowDown sin modificador siguen el comportamiento nativo del input (principio/fin del texto); Tab, Shift+Tab, Enter y Escape del editor intactos (KES-26, KES-59, KES-63). AMPLIACION PM 2026-12-08: Ctrl+ArrowLeft/Ctrl+ArrowRight dejan de saltar palabra DENTRO del editor de celdas (pasan a mover el editor de columna); en el resto de inputs de la app el salto de palabra nativo no cambia.",
         "Con el editor cerrado nada cambia: las flechas siguen moviendo el foco de celda (KES-66) y el editor no se abre solo",
         "Tests escritos en rojo primero contra el codigo actual, con la evidencia del rojo en el commit o en el backlog: cobertura de la logica pura de salto de fila y del camino con editor abierto en el componente; cero comentarios en cuerpos de funcion",
-        "Gates de frontend verdes en la rama: npm test, npm run build, npm run check:ts, npm run check, mas cargo fmt --check; verificacion visual del usuario en la webview antes de pasar a Done"
+        "Gates de frontend verdes en la rama: npm test, npm run build, npm run check:ts, npm run check, mas cargo fmt --check; verificacion visual del usuario en la webview antes de pasar a Done",
+        "Con el editor de celdas abierto, Ctrl+ArrowRight mueve el editor a la columna siguiente de la misma fila y Ctrl+ArrowLeft a la anterior, con las mismas reglas que Tab y Shift+Tab, que siguen intactos y no se quitan: misma fila (sin dialogo de descarte, porque no cambia de fila), se para en la primera/ultima columna sin salir del borrador, y con el editor cerrado no cambia nada (las flechas normales ya mueven el foco)"
+      ]
+    },
+    {
+      "id": "KES-70",
+      "nombre": "Resultados: limite de 1000 filas por pagina con flechas en cualquier sentencia",
+      "descripcion": "Peticion del usuario 2026-12-08: cualquier sentencia debe limitarse a 1000 filas por pagina y, si hay mas, navegarlas con flechas igual que el visor de la base de datos. Diagnostico del PM: run_query (src-tauri/src/db/query.rs) no inyecta ningun LIMIT; el unico limite de 1000 lo tiene table_page, asi que un SELECT * sobre bench_users (1.000.000 filas en target/bench_1m.sqlite) trae el resultset completo a la UI y la congela. El usuario pregunto si era por ir en dev sin compilar: no, es la ausencia de limite; compilar no lo arregla.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Ninguna sentencia entrega a la UI mas de 1000 filas de una vez (el limite se aplica de forma verificable, backend o frontend)",
+        "Con mas filas disponibles, flechas (mismo patron que el visor de tablas) cargan el siguiente bloque de 1000 y permiten volver al anterior",
+        "Un SELECT * sobre bench_users (1M filas) no bloquea la app: primera pagina rapida, UI interactiva mientras se navega",
+        "Sentencias de 1000 filas o menos se comportan igual que hoy: sin flechas y sin coste extra",
+        "UPDATE/DELETE/INSERT y los multi-statement no se ven afectados (siguen mostrando filas afectadas como ahora)",
+        "Tests escritos en rojo primero, gates de frontend verdes (npm test, build, check:ts, check) y cargo fmt/test/clippy si el cambio toca Rust",
+        "Verificacion visual del usuario en la webview con el banco de 1M filas"
+      ]
+    },
+    {
+      "id": "KES-71",
+      "nombre": "Home: buscador de conexiones con fuzzy finder y orden por recencia",
+      "descripcion": "Peticion del usuario 2026-12-08: la barra de busqueda de la home debe buscar entre las conexiones con un fuzzy finder y ordenar los resultados de mas a menos reciente. Diagnostico del PM: src/lib/connectionFilter.ts hace includes() exacto (sin fuzzy y sin reordenar), por lo que la caja filtra pero no como el usuario espera. Ver tambien KES-72 (la ruleta del topbar, cuestion aparte).",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El filtro es difuso de verdad (p. ej. 'bnc' encuentra 'bench dev'), insensible a mayusculas y a mayusculas/minusculas mezcladas, no solo subcadena exacta",
+        "Los resultados se ordenan de mas a menos reciente; si el dato de ultima conexion no existe hoy, se deriva de la lista de recientes o se guarda, y la decision queda documentada en el ticket",
+        "Consulta vacia: la lista completa en su orden habitual, sin regresion respecto a hoy",
+        "Logica pura en un modulo con tests escritos en rojo primero",
+        "Gates de frontend verdes y verificacion visual del usuario (buscar 'bench' y una forma difusa)"
+      ]
+    },
+    {
+      "id": "KES-72",
+      "nombre": "Boton ruleta/Settings del topbar sin accion (definicion pendiente)",
+      "descripcion": "Peticion del usuario 2026-12-08: 'la ruleta de arriba a la izquierda no funciona'. Diagnostico del PM: el boton Settings de src/lib/components/WorkspaceShell.svelte:112 se renderiza title='Settings' SIN onclick, es decir decorativo. Queda por confirmar con el usuario QUE elemento es (el dice 'arriba a la izquierda'; ese boton esta en el topbar) y QUE debe abrir, porque hoy no existe pantalla de ajustes. Hasta entonces el boton no debe aparentar funcionar.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Confirmacion con el usuario de que elemento es y que debe abrir (pregunta abierta del PM)",
+        "Hasta tener esa definicion, el boton no aparenta funcionar: oculto o deshabilitado, no un control muerto",
+        "Con la definicion implementada, el boton abre lo acordado",
+        "Gates de frontend verdes y verificacion visual"
+      ]
+    },
+    {
+      "id": "KES-73",
+      "nombre": "Editor SQL: sugerencias con buffer vacio y tablas tras FROM",
+      "descripcion": "Peticion del usuario 2026-12-08: (1) con el editor sin escribir nada, sugerir las formas mas comunes de empezar una sentencia; (2) tras 'select * from ' sin recordar el nombre de la tabla, proponer las tablas del esquema en ese momento. Diagnostico del PM: el modulo ya ofrece tablas con prefijo tecleado, pero la regla de apertura de KES-56 (opensCompletionAt) exige palabra o punto bajo el caret, asi que tras FROM con espacio final no se abre nunca la caja. PREGUNTAS ABIERTAS del PM, sin respuesta aun: (a) disparador con buffer vacio — al enfocar, con la primera tecla o con atajo; (b) tras FROM — se abre sola o con atajo; (c) buffer vacio — solo palabras clave o plantillas completas; (d) si aplica tambien al editor Python; (e) orden de la lista (comun primero o alfafetico). No empezar hasta que el usuario responda.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Preguntas (a)-(e) respondidas por el usuario y criterios ajustados si alguna respuesta los cambia",
+        "Tras FROM/JOIN/UPDATE/INTO (palabra clave de tabla + espacio) la caja se abre con las tablas y vistas del esquema aunque no haya prefijo tecleado, segun lo acordado en (b)",
+        "Con el buffer vacio se ofrecen inicios comunes de sentencia segun lo acordado en (a) y (c)",
+        "La regla de KES-56 no se pierde: en cualquier otro contexto un espacio no abre la caja",
+        "Tests en rojo primero, gates de frontend verdes y verificacion visual en la webview"
+      ]
+    },
+    {
+      "id": "KES-74",
+      "nombre": "Editor SQL: ayuda de controles tras icono ? e Insert y Export en la misma linea",
+      "descripcion": "Estetica pedida por el usuario 2026-12-08: la frase larga de ayuda del editor ('INSERT Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line. Escape leaves insert mode; Tab indents… LSP: no language server found') ocupa un margen grueso; debe esconderse tras un icono de interrogante a la derecha, mejor presentada y mas estetica. Ademas el indicador Insert y el boton Export CSV deben quedar en la misma linea (ahora Insert va en una linea y Export CSV/JSON en otra, desalineados).",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "La frase de ayuda ya no se muestra inline; un icono ? a la derecha la revela con la misma informacion (atajos incluidos), presentada de forma legible",
+        "El indicador de modo Insert y Export CSV (y JSON) quedan alineados en la misma linea",
+        "El estado de LSP ('no language server found') sigue visible: es estado, no ayuda, salvo que el usuario decida lo contrario",
+        "Gates de frontend verdes y verificacion visual del usuario"
+      ]
+    },
+    {
+      "id": "KES-75",
+      "nombre": "Explorador de scripts: estetica (titulo Scripts, iconos con tooltip, dialogo de creacion con iconos, sin extension obligatoria)",
+      "descripcion": "Estetica del panel izquierdo pedida por el usuario 2026-12-08, para SQL y Python: el panel entero se ve apretado y feo. Cambios: 'Saved scripts' pasa a 'Scripts'; New folder y New file pasan de palabras a iconos con ayuda emergente tras ~2 segundos de raton encima; al crear un fichero no hace falta teclear la extension (se anade sola segun el editor, y solo se ven/abren ficheros del tipo del editor — esto ultimo ya lo da KES-58); el dialogo de creacion usa un icono de confirmar (clic) y una X en vez de los botones Create/Cancel, para que el nombre se vea completo; y la seccion inferior del panel (rename/delete/dropdown) respira mas. Principio del usuario: controles completos pero minimalistas, atajos y lo no esencial en submenus. Ver KES-76 para la parte de interaccion.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El titulo del panel es 'Scripts' (no 'Saved scripts')",
+        "New folder y New file son iconos con tooltip tras ~2 segundos (title nativo o mecanismo equivalente), con el mismo significado que hoy",
+        "Al crear un fichero no hay que teclear la extension: se anade automatica (.sql/.py segun editor) y no se duplica si el usuario la teclea",
+        "El dialogo de creacion confirma con un icono de clic/validar y cancela con una X, y el nombre tecleado se ve completo sin truncar",
+        "La seccion inferior del panel esta menos apretada sin perder ninguna funcion",
+        "Aplica igual al explorador SQL y al de Python",
+        "Gates de frontend verdes y verificacion visual del usuario en ambos exploradores"
+      ]
+    },
+    {
+      "id": "KES-76",
+      "nombre": "Explorador de scripts: menu contextual estilo Zed, F2, Suprimir y arrastrar para mover; quitar Move",
+      "descripcion": "Interaccion pedida por el usuario 2026-12-08, para SQL y Python (misma familia que KES-75): el boton Move no funciona o el usuario no sabe que deberia hacer — se quita. Mover un fichero a una carpeta = arrastrarlo y soltarlo. Borrar con la tecla Suprimir, renombrar con F2, y el resto de controles en un menu contextual al hacer click derecho sobre el fichero, al estilo del explorador de Zed IDE, que es el modelo que al usuario le gusta. Principio del usuario: mas completos los controles manteniendo el minimalismo — atajos de teclado y lo no esencial en submenus faciles de alcanzar. Coordinar el pie de panel con KES-75 (lo que quede ahi debe estar cubierto por el menu y los atajos).",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El boton Move desaparece y no queda ninguna via muerta de mover",
+        "Arrastrar un fichero y soltarlo sobre una carpeta lo mueve ahi (con feedback visual de la carpeta destino)",
+        "Con un item enfocado, Suprimir borra con confirmacion y F2 renombra inline",
+        "Click derecho sobre un fichero o carpeta abre un menu contextual con las acciones del panel (renombrar, borrar, nuevo fichero/carpeta donde aplique)",
+        "Las acciones del pie quedan cubiertas por menu contextual y atajos; lo que se quede ahi sigue funcionando",
+        "Funciona igual en explorador SQL y Python y no rompe el filtro por extension de KES-58",
+        "Logica pura testeada donde aplique, gates de frontend verdes y verificacion visual del usuario en ambos exploradores"
+      ]
+    },
+    {
+      "id": "KES-77",
+      "nombre": "Paneles redimensionables (editor vs resultados)",
+      "descripcion": "Peticion del usuario 2026-12-08: poder redimensionar los paneles para ver mas filas o mas codigo, a eleccion. Alcance inicial: el divisor entre el editor y la zona de resultados; si el usuario pide mas, ampliar a otros paneles.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Un divisor arrastrable cambia la altura entre editor y resultados, con un minimo razonable por lado",
+        "La posicion se conserva (sesion o configuracion) o vuelve a un default razonable; la decision queda documentada en el ticket",
+        "Al redimensionar, el grid recalcula su viewport: virtualizacion correcta, sin filas fantasma ni huecos",
+        "El layout no se rompe en anchos compactos (rail en overlay)",
+        "Gates de frontend verdes y verificacion visual del usuario"
+      ]
+    },
+    {
+      "id": "KES-78",
+      "nombre": "Home: nombres de bases de datos con el doble de espacio",
+      "descripcion": "Peticion del usuario 2026-12-08: en la home los nombres de las bases de datos se cortan muy pronto (p. ej. el banco de 1 millon de filas). No pide sin limite: pide el DOBLE del limite actual y nada mas.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El espacio reservado para el nombre (ancho o lineas) se duplica respecto al actual",
+        "Un nombre largo como el del banco bench_1m de 1M filas se ve completo con ese doble",
+        "Las tarjetas no se rompen: wrap o ellipsis con el nuevo limite, sin desbordes",
+        "Gates de frontend verdes y verificacion visual del usuario"
+      ]
+    },
+    {
+      "id": "KES-79",
+      "nombre": "Tiempos de consulta/carga y consumo de memoria visibles",
+      "descripcion": "Peticion del usuario 2026-12-08: como lo distintivo de la app es la velocidad y el consumo, mostrar el tiempo que tarda cada consulta y al cargar una base, y el consumo de memoria al abrir una base de datos y una tabla.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Tras ejecutar una sentencia se muestra su tiempo transcurrido en la zona de resultados (formato legible, ms/s)",
+        "Al abrir/cargar una base de datos se muestra el tiempo que ha tardado",
+        "Al abrir una base y una tabla se muestra el consumo de memoria; la fuente de la metrica (p. ej. RSS del proceso) queda documentada en el ticket",
+        "La medicion es barata: no degrada la consulta ni el arranque, y si la metrica no esta disponible se oculta en vez de romper",
+        "Tests del formateo puro en rojo primero, gates de frontend verdes (y cargo si toca Rust) y verificacion visual"
+      ]
+    },
+    {
+      "id": "KES-80",
+      "nombre": "Arbol de esquema: no desplegar automaticamente al abrir una tabla",
+      "descripcion": "Peticion del usuario 2026-12-08 (marcada como tarea para el futuro): abrir una tabla no debe desplegar su rama en el arbol automaticamente; el desplegable solo se abre si el usuario le da.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Abrir una tabla (desde la home o el visor) la selecciona/abre pero NO expande su rama en el arbol",
+        "Click en el desplegable expande y colapsa, como hasta ahora",
+        "La tabla abierta sigue visible y seleccionada en el arbol aunque su rama este colapsada",
+        "El refresh del esquema no reintenta expandir lo que el usuario no abrio",
+        "Gates de frontend verdes y verificacion visual del usuario"
+      ]
+    },
+    {
+      "id": "KES-81",
+      "nombre": "Grid: quitar la frase de ayuda y los iconos de tipo A/123 de las cabeceras",
+      "descripcion": "Estetica pedida por el usuario 2026-12-08: (1) la frase 'Double-click or press Enter on a cell to edit it · Tab walks the row, Enter saves it, Esc cancels it' y el margen que ocupa se quitan, porque se sobreentiende; (2) los prefijos 'A' y '123' junto al nombre de cada columna (indicador de tipo) tambien, porque el tipo ya se muestra en el panel izquierdo (integer, real, text). Ver KES-68 (iconos del gutter, aparte) y KES-61 (auditoria de iconos).",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "La frase de ayuda del grid desaparece y su margen se recupera para las filas",
+        "Los prefijos/iconos de tipo A y 123 junto a cada cabecera desaparecen",
+        "El tipo de columna sigue consultable en el panel izquierdo (la informacion se centraliza, no se pierde)",
+        "Las cabeceras siguen alineadas con sus columnas (sin regresion del arreglo de KES-57)",
+        "Gates de frontend verdes y verificacion visual del usuario"
+      ]
+    },
+    {
+      "id": "KES-82",
+      "nombre": "Export: un solo boton con formato por defecto configurable y dropdown para el resto",
+      "descripcion": "Peticion del usuario 2026-12-08: al visualizar la tabla, los 3 iconos de export se juntan en 1 que use el formato mas usado o el predeterminado (configurable en config), con un dropdown para escoger las otras opciones.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Un solo boton de export en la zona de resultados; su click principal ejecuta el formato por defecto",
+        "Un dropdown (flecha) lista el resto de formatos y los lanza al elegirlos",
+        "El formato por defecto es configurable y persiste entre sesiones",
+        "Todos los formatos que existen hoy siguen alcanzables (ninguno pierde acceso)",
+        "Gates de frontend verdes y verificacion visual del usuario"
+      ]
+    },
+    {
+      "id": "KES-83",
+      "nombre": "Commit de ediciones de tabla: cambios en memoria hasta confirmar",
+      "descripcion": "Peticion del usuario 2026-12-08: cuando el usuario hace un cambio en la tabla, este se aplica en memoria y permite seguir usando la tabla, pero solo se persiste en la base de datos al pulsar un boton Commit. No se puede salir de la tabla ni de la base de datos sin antes commitear o descartar los cambios. Cambia el comportamiento actual de escritura: revisar su interaccion con KES-52 (escrituras) y con los gates de KES-28/KES-29.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Las ediciones quedan en memoria con estado dirty visible; la base de datos no cambia hasta Commit",
+        "Commit persiste todos los cambios pendientes de la sesion (transaccion) y limpia el dirty state",
+        "Descartar vuelve al ultimo estado persistido, revirtiendo todo lo pendiente",
+        "Salir de la tabla o de la conexion con cambios pendientes obliga a elegir: commitear o descartar (dialogo, sin salida silenciosa)",
+        "Con cambios pendientes el resto de la app sigue usable (consultar otras tablas no los pierde)",
+        "Tests de la logica pura en rojo primero, gates completos (frontend + cargo si toca Rust) y verificacion humana: editar, salir sin commitear, editar y commitear, descartar"
+      ]
+    },
+    {
+      "id": "KES-84",
+      "nombre": "Historial de cambios en el editor de tabla (futuro)",
+      "descripcion": "Idea del usuario 2026-12-08 para el futuro, inspirada en db pro: un historial de los cambios hechos en el editor de tabla. Depende de KES-83 (ediciones en memoria) para tener algo que historiar. Alcance a definir cuando se arranque (que se registra, cuanto se guarda, se puede deshacer desde ahi o solo consultar).",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Alcance definido con el usuario al arrancar el ticket (que se registra y si permite deshacer o solo consultar)",
+        "Se apoya en el modelo de ediciones en memoria de KES-83",
+        "Alcance implementado y verificado con gates y verificacion humana"
+      ]
+    },
+    {
+      "id": "KES-85",
+      "nombre": "Visor de diagramas de bases de datos (futuro lejano, post-publicacion)",
+      "descripcion": "Idea del usuario 2026-12-08: un visor de diagramas para visualizar la base de datos y sus conexiones (tablas y relaciones), explicitamente para mucho despues de la publicacion al publico. No arrancar antes.",
+      "estado": "Todo",
+      "prioridad": "P3",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "No arrancar hasta que el usuario lo pida tras la publicacion",
+        "Alcance y diseno definidos con el usuario (tablas, relaciones, motor/esquemas a representar)",
+        "Implementado con gates y verificacion humana"
       ]
     }
   ]
