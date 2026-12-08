@@ -1677,6 +1677,25 @@
         "Los tests que citan el copy actual se actualizan y la suite entera queda verde (npm test, npm run build, npm run check:ts, npm run check)",
         "Cero comentarios en cuerpo de funcion y verificacion visual del usuario"
       ]
+    },
+    {
+      "id": "KES-88",
+      "nombre": "Exploradores por tipo: <conexion>/SQL/ y <conexion>/Python/ con migracion automatica",
+      "descripcion": "Peticion del usuario 2026-12-08 (verbatim): 'los ficheros no se como estan organizados pero creo entender que lo que has hecho es una carpeta de ficheros por conexion y ahi se guardan tanto los de sql como los de python y las carpetas de los dos. Quiero que si es asi haya esta estructura de carpetas: carpeta conexion 1 -> Carpeta SQL, Carpeta Python, y que se vea en el editor de codigo solo los que esten dentro de la carpeta python y sql pero no intercambiadamente'.\n\nDiagnostico del PM: hoy <kestrel_config_dir()>/queries/<connection-id>/ es UNA carpeta plana con .sql y .py mezclados (store KES-9, src-tauri/src/queries.rs); cada explorador disimulaba con el filtro de extension (KES-58, filterByExtension en queryTree.ts).\n\nDecisiones cerradas con el usuario:\n- Estructura fija por conexion: <conexion>/SQL/ y <conexion>/Python/ (nombres exactos).\n- Cada explorador ve SOLO su subtree; nada del otro tipo es visible ni alcanzable.\n- MIGRACION AUTOMATICA: al abrir/listar, lo existente se reubica de una vez (.sql de la raiz -> SQL/, .py -> Python/, carpetas del usuario segun su contenido); limpio desde el primer dia.\n\nOjo con dependencias: KES-8 (historial guarda rutas relativas — tras migrar, los enlaces del historial deben seguir funcionando), KES-58 (el filtro de extension puede quedar como red de seguridad o retirarse, decision del dev documentada), KES-9 (contrato de rutas relativas y proteccion contra path traversal se mantienen).",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Cada conexion tiene las carpetas fijas SQL/ y Python/; crear, guardar, renombrar y borrar del explorador SQL trabajan SOLO dentro de SQL/ y los del explorador Python SOLO dentro de Python/ (contrato relativo a la raiz de la conexion intacto, sin traversal)",
+        "Migracion automatica, una sola vez por conexion e idempotente: los .sql de la raiz acaban en SQL/, los .py en Python/, y las carpetas del usuario se reubican segun su contenido; nunca se borra nada y un conflicto de nombre se resuelve de forma documentada sin pisar datos",
+        "El explorador SQL muestra solo el subtree de SQL/ y el de Python solo el de Python/; ningun fichero del otro tipo es visible, abierto ni alcanzable desde el otro explorador",
+        "New query nace en SQL/ y New script en Python/ (donde corresponda segun el workspace)",
+        "El historial de KES-8 sigue abriendo y re-ejecutando las entradas antiguas tras la migracion (las rutas relativas guardadas se resuelven o se actualizan, sin enlaces rotos)",
+        "Gates completos verdes: cargo (build, test, clippy -D warnings, fmt) porque toca src-tauri/, y frontend (npm test, npm run build, npm run check:ts, npm run check)",
+        "Cero comentarios en cuerpo de funcion y verificacion visual del usuario en la webview"
+      ]
     }
   ]
 }
