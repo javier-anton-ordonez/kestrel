@@ -146,8 +146,8 @@
     draftRowJump,
     draftSwitchConfirmation,
     draftText,
+    editorArrowStepFor,
     editorPlaceholder,
-    editorRowJumpStepFor,
     hasPendingChange,
     isDraftColumnEditable,
     isSelected,
@@ -169,6 +169,7 @@
     writeSettled,
     writeStarted,
     writeSucceeded,
+    type DraftStep,
     type RowJumpStep,
   } from "../rowEditing";
   import {
@@ -798,10 +799,10 @@
   }
 
   /**
-   * Ctrl+Arrow with the editor open: it walks one row up or down in the same
-   * column, exactly as clicking that cell would — the focus moves first, then
-   * `openEditor` takes over: it opens the editor on the target cell, or asks
-   * about what is typed first when the switch would lose it. A cell that takes
+   * Ctrl+ArrowUp or Ctrl+ArrowDown with the editor open: it walks one row up or
+   * down in the same column, exactly as clicking that cell would — the focus moves
+   * first, then `openEditor` takes over: it opens the editor on the target cell, or
+   * asks about what is typed first when the switch would lose it. A cell that takes
    * no editor stops at the focus alone, so the walk is never blocked.
    */
   function jumpEditorRow(step: RowJumpStep) {
@@ -837,16 +838,24 @@
       tabWalksDraft(event);
       return;
     }
-    const jump = editorRowJumpStepFor(event);
-    if (jump === null) return;
+    const step = editorArrowStepFor(event);
+    if (step === null) return;
     event.preventDefault();
-    jumpEditorRow(jump);
+    if (step === "up" || step === "down") {
+      jumpEditorRow(step);
+      return;
+    }
+    walkDraftColumn(step);
   }
 
   /** Tab walks this row, so the browser must not walk it out of the input. */
   function tabWalksDraft(event: KeyboardEvent) {
     event.preventDefault();
-    const next = nextDraftColumn(editing, table, event.shiftKey ? "previous" : "next");
+    walkDraftColumn(event.shiftKey ? "previous" : "next");
+  }
+
+  function walkDraftColumn(step: DraftStep) {
+    const next = nextDraftColumn(editing, table, step);
     if (next !== null) editing = withDraftColumn(editing, next);
   }
 

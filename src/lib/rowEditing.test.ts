@@ -41,8 +41,8 @@ import {
   draftSwitchConfirmation,
   draftText,
   draftValues,
+  editorArrowStepFor,
   editorPlaceholder,
-  editorRowJumpStepFor,
   editorText,
   hasPendingChange,
   hasTypedText,
@@ -1156,34 +1156,48 @@ test("a new row can be inserted with an explicit NULL in a nullable column", () 
   );
 });
 
-test("only Ctrl+vertical arrows ask the open editor for a row jump", () => {
-  assert.equal(editorRowJumpStepFor({ key: "ArrowUp", altKey: false, ctrlKey: true, shiftKey: false }), "up");
-  assert.equal(editorRowJumpStepFor({ key: "ArrowDown", altKey: false, ctrlKey: true, shiftKey: false }), "down");
+test("Ctrl+arrows ask the open editor for a row jump or a column walk", () => {
+  assert.equal(editorArrowStepFor({ key: "ArrowUp", altKey: false, ctrlKey: true, shiftKey: false }), "up");
+  assert.equal(editorArrowStepFor({ key: "ArrowDown", altKey: false, ctrlKey: true, shiftKey: false }), "down");
   assert.equal(
-    editorRowJumpStepFor({ key: "ArrowUp", altKey: false, ctrlKey: false, shiftKey: false }),
+    editorArrowStepFor({ key: "ArrowRight", altKey: false, ctrlKey: true, shiftKey: false }),
+    "next",
+    "the editor walks to the next column of the same row, the way Tab does",
+  );
+  assert.equal(
+    editorArrowStepFor({ key: "ArrowLeft", altKey: false, ctrlKey: true, shiftKey: false }),
+    "previous",
+    "and back one column the way Shift+Tab does",
+  );
+  assert.equal(
+    editorArrowStepFor({ key: "ArrowUp", altKey: false, ctrlKey: false, shiftKey: false }),
     null,
     "a plain arrow is the input's own caret move",
   );
   assert.equal(
-    editorRowJumpStepFor({ key: "ArrowDown", altKey: false, ctrlKey: false, shiftKey: false }),
+    editorArrowStepFor({ key: "ArrowDown", altKey: false, ctrlKey: false, shiftKey: false }),
     null,
     "same for the end of the text",
   );
   assert.equal(
-    editorRowJumpStepFor({ key: "ArrowLeft", altKey: false, ctrlKey: true, shiftKey: false }),
+    editorArrowStepFor({ key: "ArrowLeft", altKey: false, ctrlKey: false, shiftKey: false }),
     null,
-    "the word jump stays with the browser",
+    "the caret walks one character, it does not move the editor",
   );
-  assert.equal(editorRowJumpStepFor({ key: "ArrowRight", altKey: false, ctrlKey: true, shiftKey: false }), null);
   assert.equal(
-    editorRowJumpStepFor({ key: "ArrowDown", altKey: true, ctrlKey: true, shiftKey: false }),
+    editorArrowStepFor({ key: "ArrowDown", altKey: true, ctrlKey: true, shiftKey: false }),
     null,
     "AltGr types, it does not navigate",
   );
   assert.equal(
-    editorRowJumpStepFor({ key: "ArrowDown", altKey: false, ctrlKey: true, shiftKey: true }),
+    editorArrowStepFor({ key: "ArrowDown", altKey: false, ctrlKey: true, shiftKey: true }),
     null,
     "Shift keeps extending the selection",
+  );
+  assert.equal(
+    editorArrowStepFor({ key: "ArrowLeft", altKey: false, ctrlKey: true, shiftKey: true }),
+    null,
+    "a Ctrl+Shift+arrow selects, it does not walk the columns",
   );
 });
 

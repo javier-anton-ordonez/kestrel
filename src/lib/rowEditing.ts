@@ -498,24 +498,37 @@ export function nextDraftColumn(
 /** Which way Ctrl+ArrowUp or Ctrl+ArrowDown moves the open editor between rows. */
 export type RowJumpStep = "up" | "down";
 
+/** Every move an open editor's arrow key can ask for: across rows or across columns. */
+export type EditorArrowStep = RowJumpStep | DraftStep;
+
 /**
- * The row jump an open editor's key asks for, or `null` for a key the editor does
- * not take. Ctrl+ArrowUp and Ctrl+ArrowDown move the editor one row up or down; a
- * plain arrow stays with the input (the caret to the start or the end of the text)
- * and Ctrl+ArrowLeft/Right stays with the browser's word jump, so neither is taken
- * here. Shift is left out because it extends a selection, and Alt because AltGr
- * types — neither is a row jump.
+ * The move an open editor's key asks for, or `null` for a key the editor does not
+ * take. Ctrl+ArrowUp and Ctrl+ArrowDown move the editor one row up or down in the
+ * same column; Ctrl+ArrowLeft and Ctrl+ArrowRight walk it one column back or forth
+ * in the same row, the way Tab and Shift+Tab do — so the browser's word jump never
+ * runs inside the editor. A plain arrow stays with the input (the caret to the start
+ * or the end of the text, one character at a time). Shift is left out because it
+ * extends a selection, and Alt because AltGr types — neither is a move of the editor.
  */
-export function editorRowJumpStepFor(event: {
+export function editorArrowStepFor(event: {
   key: string;
   altKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
-}): RowJumpStep | null {
+}): EditorArrowStep | null {
   if (!event.ctrlKey || event.altKey || event.shiftKey) return null;
-  if (event.key === "ArrowUp") return "up";
-  if (event.key === "ArrowDown") return "down";
-  return null;
+  switch (event.key) {
+    case "ArrowUp":
+      return "up";
+    case "ArrowDown":
+      return "down";
+    case "ArrowLeft":
+      return "previous";
+    case "ArrowRight":
+      return "next";
+    default:
+      return null;
+  }
 }
 
 /**
