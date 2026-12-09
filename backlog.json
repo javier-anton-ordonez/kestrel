@@ -1718,9 +1718,9 @@
       "id": "KES-90",
       "nombre": "Explorador: al crear o renombrar se teclea solo el nombre y la extension la fija el explorador",
       "descripcion": "Reporte del usuario 2026-12-09 (verbatim): \"El problema es el que te he comentado antes, si yo creo un nuevo fichero en el editor sql deberia de poner solo el nombre y ya deberia de crearse con la extension sql para no haber la posibilidad de crear un fichero con otra extensión que no se vera y lo mismo con python en el editor de python\".\n\nDiagnostico (verificado por el pm antes de fichar): nameError (src/lib/queryTree.ts:220-243) valida con extensionOf(draft.name) ?? defaultExtension, asi que si el usuario teclea `foo.py` en el explorador SQL la validacion compara contra `.py` y pasa (QueryExplorer.svelte:106-111); el store acepta `.sql` y `.py` en cualquier carpeta (validate_query_name, src-tauri/src/queries.rs:131-142, QUERY_EXTENSIONS). El fichero acaba en SQL/ con extension .py: el filtro de extension del explorador SQL no lo lista y, ademas, rehome (KES-88) lo reubica a Python/ en la siguiente operacion de store, asi que \"salta\" de explorador. Hoy ademas el dialogo exige teclear la extension (nameError devuelve \"A saved query ends in .sql\" si falta).\n\nDecision de diseno (pm): el explorador es dueno de la extension. El dialogo pide solo el nombre y muestra el sufijo fijo (.sql en SQL, .py en Python); en commit y en rename se normaliza el nombre: si termina en la extension del explorador se conserva, si termina en la extension contraria (.sql/.py) se sustituye por la del explorador, y cualquier otro punto se conserva y se le anade el sufijo (informe.2024 -> informe.2024.sql). La comprobacion de duplicados se evalua sobre el nombre final ya normalizado. El store no cambia de contrato (validate_query_name sigue aceptando ambos porque los ficheros pueden vivir en cualquier carpeta y rehome ya reubica lo estraviado); el fix es del dialogo, create y rename, en ambos exploradores (extension=\"sql\" y extension=\"py\").",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-09",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
