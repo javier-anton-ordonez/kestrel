@@ -6,9 +6,11 @@ import {
   childPath,
   expandTo,
   filterByExtension,
+  filterBySubtree,
   isSameFolder,
   moveTargets,
   nameError,
+  subtreeFor,
   toggleExpanded,
   visibleRows,
   type QueryNode,
@@ -255,4 +257,39 @@ test("an empty subfolder follows its parent: reachable with a kept one, hidden w
   const nested = [folder("outer"), folder("outer/inner", "outer/inner")];
   assert.deepEqual(filterByExtension(nested, "sql"), nested);
   assert.deepEqual(filterByExtension(nested, "py"), nested);
+});
+
+test("each workspace is named after the extension it asks for", () => {
+  assert.equal(subtreeFor("sql"), "SQL");
+  assert.equal(subtreeFor("py"), "Python");
+  assert.equal(subtreeFor(undefined), "SQL");
+});
+
+test("the subtree filter keeps one workspace's rows and drops the fixed folder itself", () => {
+  const nodes = [
+    folder("SQL"),
+    folder("Python"),
+    folder("reports", "SQL/reports"),
+    query("daily.sql", "SQL/reports/daily.sql"),
+    folder("scripts", "Python/scripts"),
+    query("run.py", "Python/scripts/run.py", "py"),
+    query("loose.sql", "loose.sql"),
+    folder("legacy", "legacy"),
+    query("old.sql", "legacy/old.sql"),
+  ];
+  assert.deepEqual(
+    filterBySubtree(nodes, "SQL").map((node) => node.path),
+    ["SQL/reports", "SQL/reports/daily.sql"],
+    "only the SQL subtree, without the SQL row itself and without legacy root files",
+  );
+  assert.deepEqual(
+    filterBySubtree(nodes, "Python").map((node) => node.path),
+    ["Python/scripts", "Python/scripts/run.py"],
+    "the same in the other direction",
+  );
+});
+
+test("an empty subtree is an empty list", () => {
+  assert.deepEqual(filterBySubtree([folder("SQL"), folder("Python")], "SQL"), []);
+  assert.deepEqual(filterBySubtree([], "Python"), []);
 });

@@ -46,13 +46,15 @@ function query(name: string, path: string, extension = "sql"): QueryNode {
 }
 
 const SAVED: QueryNode[] = [
-  folder("reports"),
-  folder("scripts"),
-  query("top.sql", "top.sql"),
-  query("report.py", "report.py", "py"),
-  query("daily.sql", "reports/daily.sql"),
-  query("extra.py", "reports/extra.py", "py"),
-  query("nightly.py", "scripts/nightly.py", "py"),
+  folder("SQL"),
+  folder("Python"),
+  folder("reports", "SQL/reports"),
+  folder("scripts", "Python/scripts"),
+  query("top.sql", "SQL/top.sql"),
+  query("report.py", "Python/report.py", "py"),
+  query("daily.sql", "SQL/reports/daily.sql"),
+  query("extra.py", "Python/reports/extra.py", "py"),
+  query("nightly.py", "Python/scripts/nightly.py", "py"),
 ];
 
 let saved: QueryNode[] = structuredClone(SAVED);
@@ -397,6 +399,23 @@ test("a legacy history holding the same statement twice ends as one counted row"
   assert.match(items[1].textContent ?? "", /SELECT 2/, "the other statement keeps its place");
   assert.equal(items[1].querySelector(".history-runs"), null, "and keeps its own count");
   mounted.unmount();
+});
+
+test("the SQL explorer shows only its own subtree, never the Python one nor legacy root files", async () => {
+  saved = [
+    folder("SQL"),
+    folder("Python"),
+    folder("reports", "SQL/reports"),
+    query("top.sql", "SQL/top.sql"),
+    query("daily.sql", "SQL/reports/daily.sql"),
+    folder("scripts", "Python/scripts"),
+    query("run.py", "Python/scripts/run.py", "py"),
+    query("legacy.sql", "legacy.sql"),
+  ];
+  const mounted = await renderWorkspace();
+  assert.deepEqual(rowNames(mounted), ["reports", "top.sql"]);
+  mounted.unmount();
+  saved = structuredClone(SAVED);
 });
 
 function itemsText(mounted: MountedComponent<WorkspaceProps>, index: number): string {

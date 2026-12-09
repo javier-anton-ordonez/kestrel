@@ -9,10 +9,22 @@
 //! <kestrel_config_dir()>/queries/
 //!   store.json                  {"version":1}
 //!   8f3e…-uuid/                 one directory per connection id
-//!     reports/
-//!       daily.sql
-//!       nightly.py
+//!     SQL/
+//!       reports/
+//!         daily.sql
+//!     Python/
+//!       reports/
+//!         nightly.py
 //! ```
+//!
+//! Each connection holds two fixed folders, `SQL/` and `Python/`, and one
+//! workspace lists only its own (KES-88). A store written before that layout
+//! is brought to it by `rehome`, which every operation runs first: `.sql`
+//! lands under `SQL/`, `.py` under `Python/`, and a user folder is split file
+//! by file so both explorers see their half of a mixed folder under the same
+//! name. It only ever moves files forward — nothing is deleted, nothing is
+//! overwritten, and a name already taken at the destination lands beside it
+//! as `name (2).ext` — so running it again changes nothing.
 //!
 //! How it differs from `connections.json`, deliberately:
 //! - An unknown `version` **fails** here. There, an unknown version resets the
@@ -38,6 +50,13 @@ const STORE_VERSION: u32 = 1;
 
 /// Extensions a saved query may have, each bound to a workspace.
 const QUERY_EXTENSIONS: [&str; 2] = ["sql", "py"];
+
+/// The folder each workspace owns inside a connection — KES-88.
+const SQL_FOLDER: &str = "SQL";
+const PYTHON_FOLDER: &str = "Python";
+
+/// The fixed folders every connection serves, whatever it already holds.
+const WORKSPACE_FOLDERS: [&str; 2] = [SQL_FOLDER, PYTHON_FOLDER];
 
 /// Refuse absurd trees rather than enumerating them forever: a rename/move loop
 /// or a runaway client must not be able to hang the app.
@@ -198,11 +217,15 @@ impl QueryStore {
     }
 
     /// A connection's directory, created on demand.
+    ///
+    /// The directory arrives in the current layout: `rehome` runs first, so
+    /// no operation can see the flat tree it replaced.
     pub fn connection_root(&self, connection_id: &str) -> Result<PathBuf, String> {
         validate_name(connection_id)?;
         let dir = self.root.join(connection_id);
         std::fs::create_dir_all(&dir)
             .map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+        rehome(&dir)?;
         Ok(dir)
     }
 
@@ -403,6 +426,164 @@ impl QueryStore {
                 .map_err(|err| format!("cannot delete {}: {err}", full.display()))
         }
     }
+}
+
+/// Bring a connection's tree to the KES-88 layout, the first thing every
+/// operation does with it.
+///
+/// Rules, and why each holds:
+///
+/// - **Only query files move, and only into their own folder**: a `.sql`
+///   already under `SQL/` (or a `.py` under `Python/`) is left alone, so a run
+///   over a migrated connection does nothing at all.
+/// - **A user folder follows its content, file by file**: `reports/nightly.py`
+///   lands at `Python/reports/nightly.py`, so a folder holding both kinds is
+///   split between the two explorers without either losing the name it had.
+/// - **Nothing is deleted and nothing is overwritten**: a name already taken
+///   at the destination lands beside it as `name (2).ext`, and something the
+///   store does not own (a `.txt`, a folder with no query in it) stays at the
+///   connection root, where neither explorer lists it — keeping it beats
+///   guessing where it belongs.
+/// - **Symlinks and names this filesystem cannot express as UTF-8 are left
+///   alone**, the same ones `walk` refuses to list.
+///
+/// A move that fails is logged and skipped: the file stays where it was,
+/// which costs it a place in the explorers but never its content.
+fn rehome(root: &Path) -> Result<(), String> {
+    for folder in WORKSPACE_FOLDERS {
+        let path = root.join(folder);
+        let occupied = std::fs::symlink_metadata(&path).ok();
+        if occupied
+            .as_ref()
+            .is_some_and(|meta| !meta.file_type().is_dir())
+        {
+            let aside = beside(&path)?;
+            std::fs::rename(&path, &aside)
+                .map_err(|err| format!("cannot move {} aside: {err}", path.display()))?;
+        }
+        std::fs::create_dir_all(&path)
+            .map_err(|err| format!("cannot create {}: {err}", path.display()))?;
+    }
+    let mut found = Vec::new();
+    collect_queries(root, "", &mut found)?;
+    for (relative, home) in found {
+        if relative.starts_with(&format!("{home}/")) {
+            continue;
+        }
+        let source = root.join(&relative);
+        let Some(target) = destination(root, &relative, home) else {
+            eprintln!("[kestrel] cannot rehome {relative}: no free name under {home}");
+            continue;
+        };
+        if let Err(err) = std::fs::rename(&source, &target) {
+            eprintln!("[kestrel] cannot rehome {relative}: {err}");
+        }
+    }
+    Ok(())
+}
+
+/// Where a query file of `relative` lands under `home`: its path with the
+/// fixed-folder component of a wrong-side path dropped, under the counted
+/// suffix of `beside` when the name is taken — or flat in `home` when a
+/// folder in the way is a file that cannot be created.
+fn destination(root: &Path, relative: &str, home: &str) -> Option<PathBuf> {
+    let wanted = root.join(rehome_target(relative, home));
+    let parent = wanted.parent()?;
+    if std::fs::create_dir_all(parent).is_ok() {
+        return beside(&wanted).ok();
+    }
+    let name = wanted.file_name()?;
+    beside(&root.join(home).join(name)).ok()
+}
+
+/// The path a query file of `relative` belongs to under `home`: every
+/// component kept except a leading fixed folder of the other side.
+fn rehome_target(relative: &str, home: &str) -> String {
+    let mut parts = split_relative(relative);
+    if parts.len() > 1 && WORKSPACE_FOLDERS.contains(&parts[0]) {
+        parts.remove(0);
+    }
+    if parts.is_empty() {
+        return relative.to_string();
+    }
+    join_relative(home, &parts.join("/"))
+}
+
+/// Recursively collect every query file of the tree, each with the workspace
+/// folder its extension binds it to.
+fn collect_queries(
+    dir: &Path,
+    prefix: &str,
+    out: &mut Vec<(String, &'static str)>,
+) -> Result<(), String> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|err| format!("cannot read {}: {err}", dir.display()))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| format!("cannot read an entry of {}: {err}", dir.display()))?;
+        let name = match entry.file_name().into_string() {
+            Ok(name) => name,
+            Err(_) => continue,
+        };
+        if name.starts_with(".kestrel-") {
+            continue;
+        }
+        let full = dir.join(&name);
+        let file_type = entry
+            .file_type()
+            .map_err(|err| format!("cannot stat {}: {err}", full.display()))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = join_relative(prefix, &name);
+        if file_type.is_dir() {
+            collect_queries(&full, &path, out)?;
+        } else if let Some(home) = home_of(&name) {
+            out.push((path, home));
+        }
+    }
+    Ok(())
+}
+
+/// The workspace folder a file name binds to, or `None` when the file is not
+/// a query this store serves.
+fn home_of(name: &str) -> Option<&'static str> {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)?;
+    match extension.as_str() {
+        "sql" => Some(SQL_FOLDER),
+        "py" => Some(PYTHON_FOLDER),
+        _ => None,
+    }
+}
+
+/// The first free name at `path`: itself, or `stem (2).ext`, `stem (3).ext`…
+/// while something already sits there — a file, a folder or a link.
+fn beside(path: &Path) -> Result<PathBuf, String> {
+    if std::fs::symlink_metadata(path).is_err() {
+        return Ok(path.to_path_buf());
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| format!("{:?} has no usable name", path))?;
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    for count in 2..1_000u32 {
+        let name = match extension {
+            Some(ext) => format!("{stem} ({count}).{ext}"),
+            None => format!("{stem} ({count})"),
+        };
+        let candidate = parent.join(name);
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!("no free name beside {}", path.display()))
 }
 
 /// Whether `candidate` is `ancestor` or lives under it, compared on canonical
@@ -612,25 +793,27 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_connection_lists_nothing_and_gets_its_version() {
+    fn an_empty_connection_gets_its_version_file() {
         let (store, dir) = temp_store("empty");
-        assert_eq!(store.list(&conn("a")).expect("list"), Vec::new());
         assert_eq!(store.ensure_version().expect("version"), STORE_VERSION);
         let raw = std::fs::read_to_string(dir.join("store.json")).expect("store.json written");
         assert!(raw.contains(&STORE_VERSION.to_string()), "got {raw}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Round trip through the store, inside the fixed KES-88 folders: create,
+    /// save, read, rename, move and delete keep working with the layout the
+    /// explorers see, and a fresh store over the same dir reads the same tree.
     #[test]
     fn queries_and_folders_round_trip_through_the_store() {
         let (store, dir) = temp_store("crud");
         let c = conn("crud");
 
         store
-            .create(&c, "", "reports", QueryNodeKind::Folder)
+            .create(&c, "SQL", "reports", QueryNodeKind::Folder)
             .expect("folder");
         let saved = store
-            .save(&c, "reports/daily.sql", "SELECT 1;\n")
+            .save(&c, "SQL/reports/daily.sql", "SELECT 1;\n")
             .expect("save");
         assert_eq!(saved.name, "daily.sql");
         assert_eq!(saved.extension.as_deref(), Some("sql"));
@@ -638,68 +821,88 @@ mod tests {
         assert!(saved.size_bytes.is_some_and(|n| n > 0));
 
         store
-            .create(&c, "reports", "nightly.py", QueryNodeKind::Query)
+            .create(&c, "Python", "reports", QueryNodeKind::Folder)
+            .expect("python folder");
+        store
+            .create(&c, "Python/reports", "nightly.py", QueryNodeKind::Query)
             .expect("empty query file");
 
         let nodes = store.list(&c).expect("list");
-        // The store hands back whatever order the filesystem lists a directory
-        // in, which is not an order it owns; what this checks is which nodes
-        // come back, not in what sequence.
         let mut paths: Vec<&str> = nodes.iter().map(|n| n.path.as_str()).collect();
         paths.sort_unstable();
         assert_eq!(
             paths,
-            vec!["reports", "reports/daily.sql", "reports/nightly.py"]
+            vec![
+                "Python",
+                "Python/reports",
+                "Python/reports/nightly.py",
+                "SQL",
+                "SQL/reports",
+                "SQL/reports/daily.sql",
+            ]
         );
 
-        assert_eq!(
-            store.read(&c, "reports/daily.sql").expect("read").content,
-            "SELECT 1;\n"
-        );
-
-        // Rename keeps it in place; the content follows.
-        store
-            .rename(&c, "reports/daily.sql", "everyday.sql")
-            .expect("rename");
-        assert!(
-            store.read(&c, "reports/daily.sql").is_err(),
-            "old name gone"
-        );
         assert_eq!(
             store
-                .read(&c, "reports/everyday.sql")
+                .read(&c, "SQL/reports/daily.sql")
                 .expect("read")
                 .content,
             "SELECT 1;\n"
         );
 
-        // Move between folders.
         store
-            .create(&c, "", "archive", QueryNodeKind::Folder)
+            .rename(&c, "SQL/reports/daily.sql", "everyday.sql")
+            .expect("rename");
+        assert!(
+            store.read(&c, "SQL/reports/daily.sql").is_err(),
+            "old name gone"
+        );
+        assert_eq!(
+            store
+                .read(&c, "SQL/reports/everyday.sql")
+                .expect("read")
+                .content,
+            "SELECT 1;\n"
+        );
+
+        store
+            .create(&c, "SQL", "archive", QueryNodeKind::Folder)
             .expect("archive");
         let moved = store
-            .move_to(&c, "reports/everyday.sql", "archive")
+            .move_to(&c, "SQL/reports/everyday.sql", "SQL/archive")
             .expect("move");
-        assert_eq!(moved.path, "archive/everyday.sql");
+        assert_eq!(moved.path, "SQL/archive/everyday.sql");
 
-        // Delete the query, then the folder that still holds one.
         store
-            .delete(&c, "archive/everyday.sql")
+            .delete(&c, "SQL/archive/everyday.sql")
             .expect("delete query");
-        store.delete(&c, "reports").expect("delete folder");
-        let paths: Vec<String> = store
+        store.delete(&c, "SQL/reports").expect("delete folder");
+        let mut paths: Vec<String> = store
             .list(&c)
             .expect("list")
             .into_iter()
             .map(|n| n.path)
             .collect();
-        assert_eq!(paths, vec!["archive".to_string()]);
-
-        // A fresh store over the same dir sees the same tree.
+        paths.sort_unstable();
         assert_eq!(
-            QueryStore::new(dir.clone()).list(&c).expect("reload").len(),
-            1
+            paths,
+            vec![
+                "Python".to_string(),
+                "Python/reports".to_string(),
+                "Python/reports/nightly.py".to_string(),
+                "SQL".to_string(),
+                "SQL/archive".to_string(),
+            ]
         );
+
+        let mut reloaded: Vec<String> = QueryStore::new(dir.clone())
+            .list(&c)
+            .expect("reload")
+            .into_iter()
+            .map(|n| n.path)
+            .collect();
+        reloaded.sort_unstable();
+        assert_eq!(reloaded, paths);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -764,16 +967,23 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, &link).expect("symlink");
 
-        // Not listed…
-        let paths: Vec<String> = store
+        let mut paths: Vec<String> = store
             .list(&c)
             .expect("list")
             .into_iter()
             .map(|n| n.path)
             .collect();
-        assert_eq!(paths, vec!["real.sql".to_string()]);
-        // …and not readable.
-        assert!(store.read(&c, "link.sql").is_err());
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            vec![
+                "Python".to_string(),
+                "SQL".to_string(),
+                "SQL/real.sql".to_string()
+            ],
+            "the link is not listed"
+        );
+        assert!(store.read(&c, "link.sql").is_err(), "nor readable");
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -791,9 +1001,16 @@ mod tests {
             err.contains("left untouched"),
             "says nothing was lost: {err}"
         );
-        // The query is still on disk, untouched.
+        assert!(
+            dir.join(&c).join("keep.sql").exists(),
+            "a refused store is not migrated either"
+        );
+
         std::fs::remove_file(store.store_file()).expect("remove marker");
-        assert_eq!(store.read(&c, "keep.sql").expect("read").content, "mine");
+        assert_eq!(
+            store.read(&c, "SQL/keep.sql").expect("read").content,
+            "mine"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -819,31 +1036,261 @@ mod tests {
     fn a_name_already_used_is_refused_instead_of_overwritten() {
         let (store, dir) = temp_store("dup");
         let c = conn("dup");
-        store.save(&c, "one.sql", "first").expect("save");
-        store.save(&c, "two.sql", "second").expect("save");
-        store.create(&c, "", "a", QueryNodeKind::Folder).expect("a");
-        store.create(&c, "", "b", QueryNodeKind::Folder).expect("b");
-        store.save(&c, "a/one.sql", "in a").expect("save a");
+        store.save(&c, "SQL/one.sql", "first").expect("save");
+        store.save(&c, "SQL/two.sql", "second").expect("save");
+        store
+            .create(&c, "SQL", "a", QueryNodeKind::Folder)
+            .expect("a");
+        store
+            .create(&c, "SQL", "b", QueryNodeKind::Folder)
+            .expect("b");
+        store.save(&c, "SQL/a/one.sql", "in a").expect("save a");
 
-        // Rename onto a name already used in the same folder.
-        assert!(store.rename(&c, "two.sql", "one.sql").is_err());
-        // Move onto a name already used in the target folder.
-        assert!(store.move_to(&c, "one.sql", "a").is_err());
-        // Moving a query to the folder it is already in changes nothing, which is
-        // what a drop on its own folder means; it is not an error.
-        assert_eq!(
-            store.move_to(&c, "two.sql", "").expect("noop").path,
-            "two.sql"
+        assert!(
+            store.rename(&c, "SQL/two.sql", "one.sql").is_err(),
+            "rename onto a name already used in the same folder"
+        );
+        assert!(
+            store.move_to(&c, "SQL/one.sql", "SQL/a").is_err(),
+            "move onto a name already used in the target folder"
         );
         assert_eq!(
-            store.move_to(&c, "two.sql", "b").expect("move").path,
-            "b/two.sql"
+            store.move_to(&c, "SQL/two.sql", "SQL").expect("noop").path,
+            "SQL/two.sql",
+            "dropping a query on the folder it is already in is a no-op, not an error"
+        );
+        assert_eq!(
+            store
+                .move_to(&c, "SQL/two.sql", "SQL/b")
+                .expect("move")
+                .path,
+            "SQL/b/two.sql"
         );
 
-        // Neither refusal destroyed the file it would have overwritten.
-        assert_eq!(store.read(&c, "one.sql").expect("read").content, "first");
-        assert_eq!(store.read(&c, "a/one.sql").expect("read").content, "in a");
-        assert_eq!(store.read(&c, "b/two.sql").expect("read").content, "second");
+        assert_eq!(
+            store.read(&c, "SQL/one.sql").expect("read").content,
+            "first"
+        );
+        assert_eq!(
+            store.read(&c, "SQL/a/one.sql").expect("read").content,
+            "in a"
+        );
+        assert_eq!(
+            store.read(&c, "SQL/b/two.sql").expect("read").content,
+            "second"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn seed_legacy(root: &Path) {
+        std::fs::create_dir_all(root.join("reports")).expect("reports folder");
+        std::fs::create_dir_all(root.join("mixed")).expect("mixed folder");
+        std::fs::create_dir_all(root.join("empty")).expect("empty folder");
+        std::fs::create_dir_all(root.join("SQL")).expect("SQL folder");
+        std::fs::write(root.join("top.sql"), "SELECT 1;").expect("top");
+        std::fs::write(root.join("report.py"), "print(1)").expect("report");
+        std::fs::write(root.join("notes.txt"), "keep me").expect("notes");
+        std::fs::write(root.join("reports/daily.sql"), "SELECT 2;").expect("daily");
+        std::fs::write(root.join("reports/nightly.py"), "print(2)").expect("nightly");
+        std::fs::write(root.join("mixed/a.sql"), "SELECT 3;").expect("a");
+        std::fs::write(root.join("mixed/b.py"), "print(3)").expect("b");
+        std::fs::write(root.join("SQL/inplace.sql"), "SELECT 8;").expect("in place");
+        std::fs::write(root.join("SQL/stray.py"), "print(9)").expect("stray");
+    }
+
+    fn listed_paths(store: &QueryStore, connection_id: &str) -> Vec<String> {
+        let mut paths: Vec<String> = store
+            .list(connection_id)
+            .expect("list")
+            .into_iter()
+            .map(|node| node.path)
+            .collect();
+        paths.sort_unstable();
+        paths
+    }
+
+    fn assert_legacy_contents(store: &QueryStore, connection_id: &str) {
+        let expected = [
+            ("SQL/top.sql", "SELECT 1;"),
+            ("SQL/inplace.sql", "SELECT 8;"),
+            ("SQL/mixed/a.sql", "SELECT 3;"),
+            ("SQL/reports/daily.sql", "SELECT 2;"),
+            ("Python/report.py", "print(1)"),
+            ("Python/mixed/b.py", "print(3)"),
+            ("Python/reports/nightly.py", "print(2)"),
+            ("Python/stray.py", "print(9)"),
+            ("notes.txt", "keep me"),
+        ];
+        for (path, content) in expected {
+            assert_eq!(
+                store.read(connection_id, path).expect("read").content,
+                content,
+                "{path} keeps its content"
+            );
+        }
+    }
+
+    /// Every connection serves the two fixed folders, empty at first: they are
+    /// the layout KES-88 pins, not content the user made.
+    #[test]
+    fn every_connection_serves_the_two_fixed_folders() {
+        let (store, dir) = temp_store("fixed-folders");
+        let paths = listed_paths(&store, &conn("fixed"));
+        assert_eq!(paths, vec!["Python".to_string(), "SQL".to_string()]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A connection written before KES-88 — a flat root with both extensions
+    /// and user folders holding both kinds — is rehomed whole on the first
+    /// list: each file lands under the folder of its type keeping its path
+    /// inside the old folder, a misplaced file inside a fixed folder joins the
+    /// other one, and files the store does not own plus the folders they leave
+    /// behind stay where they were.
+    #[test]
+    fn legacy_flat_queries_rehome_into_their_workspace_folders() {
+        let (store, dir) = temp_store("rehome");
+        let c = conn("rehome");
+        let root = store.connection_root(&c).expect("conn root");
+        seed_legacy(&root);
+
+        assert_eq!(
+            listed_paths(&store, &c),
+            vec![
+                "Python".to_string(),
+                "Python/mixed".to_string(),
+                "Python/mixed/b.py".to_string(),
+                "Python/report.py".to_string(),
+                "Python/reports".to_string(),
+                "Python/reports/nightly.py".to_string(),
+                "Python/stray.py".to_string(),
+                "SQL".to_string(),
+                "SQL/inplace.sql".to_string(),
+                "SQL/mixed".to_string(),
+                "SQL/mixed/a.sql".to_string(),
+                "SQL/reports".to_string(),
+                "SQL/reports/daily.sql".to_string(),
+                "SQL/top.sql".to_string(),
+                "empty".to_string(),
+                "mixed".to_string(),
+                "notes.txt".to_string(),
+                "reports".to_string(),
+            ]
+        );
+        assert_legacy_contents(&store, &c);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Running the rehome again is a no-op: the same paths come back, every
+    /// content is where the first run put it, and no name grew a collision
+    /// suffix from its own previous run.
+    #[test]
+    fn the_rehome_is_idempotent_and_keeps_every_content() {
+        let (store, dir) = temp_store("idempotent");
+        let c = conn("idempotent");
+        let root = store.connection_root(&c).expect("conn root");
+        seed_legacy(&root);
+
+        let first = listed_paths(&store, &c);
+        assert_legacy_contents(&store, &c);
+        let second = listed_paths(&store, &c);
+
+        assert_eq!(first, second, "a second run changes nothing");
+        assert!(
+            first.iter().all(|path| !path.contains(" (2)")),
+            "no suffix churn: {first:?}"
+        );
+        assert_legacy_contents(&store, &c);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A name already taken at the destination lands beside it with a counted
+    /// suffix: the rehome never overwrites what is there, at the root or
+    /// inside a folder that already exists on both sides.
+    #[test]
+    fn a_name_collision_lands_beside_the_existing_file() {
+        let (store, dir) = temp_store("collision");
+        let c = conn("collision");
+        let root = store.connection_root(&c).expect("conn root");
+        std::fs::create_dir_all(root.join("SQL/reports")).expect("sql reports");
+        std::fs::create_dir_all(root.join("reports")).expect("legacy reports");
+        std::fs::write(root.join("SQL/daily.sql"), "already there").expect("existing");
+        std::fs::write(root.join("SQL/reports/daily.sql"), "sql copy").expect("existing nested");
+        std::fs::write(root.join("daily.sql"), "from the root").expect("incoming");
+        std::fs::write(root.join("reports/daily.sql"), "root copy").expect("incoming nested");
+
+        let first = listed_paths(&store, &c);
+        assert_eq!(
+            first,
+            vec![
+                "Python".to_string(),
+                "SQL".to_string(),
+                "SQL/daily (2).sql".to_string(),
+                "SQL/daily.sql".to_string(),
+                "SQL/reports".to_string(),
+                "SQL/reports/daily (2).sql".to_string(),
+                "SQL/reports/daily.sql".to_string(),
+                "reports".to_string(),
+            ]
+        );
+        assert_eq!(
+            store.read(&c, "SQL/daily.sql").expect("read").content,
+            "already there",
+            "the file in place is not overwritten"
+        );
+        assert_eq!(
+            store.read(&c, "SQL/daily (2).sql").expect("read").content,
+            "from the root"
+        );
+        assert_eq!(
+            store
+                .read(&c, "SQL/reports/daily.sql")
+                .expect("read")
+                .content,
+            "sql copy"
+        );
+        assert_eq!(
+            store
+                .read(&c, "SQL/reports/daily (2).sql")
+                .expect("read")
+                .content,
+            "root copy"
+        );
+
+        let second = listed_paths(&store, &c);
+        assert_eq!(first, second, "the suffix does not grow on a re-run");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A KES-8 history entry carries the text that ran, not a path, so the
+    /// rehome cannot break its link: the entry is still there, still
+    /// re-runnable as it was, and the file it was written from reads back at
+    /// its new path.
+    #[test]
+    fn history_entries_survive_the_rehome_and_their_files_still_read() {
+        let dir = std::env::temp_dir().join(format!(
+            "kestrel-queries-history-rehome-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("queries")).expect("config dir");
+        let store = QueryStore::new(dir.join("queries"));
+        let history = crate::history::HistoryStore::new(dir.clone());
+        let c = conn("hist-rehome");
+
+        let root = store.connection_root(&c).expect("conn root");
+        std::fs::write(root.join("old.sql"), "SELECT 42;").expect("legacy file");
+        history.record(&c, "SELECT 42;", true).expect("record");
+
+        store.list(&c).expect("list rehomes");
+
+        let entries = history.list(&c).expect("history");
+        assert_eq!(entries.len(), 1, "the entry is untouched by the rehome");
+        assert_eq!(entries[0].sql, "SELECT 42;", "still re-runnable as it was");
+        assert_eq!(
+            store.read(&c, "SQL/old.sql").expect("read").content,
+            "SELECT 42;",
+            "the file the entry ran from reads at its new path"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

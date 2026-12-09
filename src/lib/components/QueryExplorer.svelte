@@ -1,5 +1,9 @@
 <script lang="ts">
-  // Saved-query explorer of the SQL workspace — KES-9.
+  // Saved-query explorer shared by the SQL and Python workspaces — KES-9,
+  // scoped to one workspace's own folder by KES-88: the store answers with
+  // the connection's whole tree, and `filterBySubtree` keeps only the rows
+  // under `SQL/` or `Python/`, so every row, name and move target below lives
+  // inside this workspace's subtree.
   //
   // What the panel shows is decided in `../queryTree`: the backend answers a flat
   // list of relative paths, and nesting, order, what is open and what a name may
@@ -26,9 +30,11 @@
     buildTree,
     expandTo,
     filterByExtension,
+    filterBySubtree,
     isSameFolder,
     moveTargets,
     nameError,
+    subtreeFor,
     toggleExpanded,
     visibleRows,
     type QueryNode,
@@ -44,12 +50,14 @@
     connection: ConnectionEntry;
     /** A query the user chose: its path and its text, as the store returned them. */
     onOpen: (query: { path: string; content: string }) => void;
-    /** Only files of this extension are listed. One store serves both
-     *  workspaces, so the Python panel must ask for `py` to hide the SQL. */
+    /** Only files of this extension are listed, and only inside this
+     *  workspace's own folder: one store serves both workspaces, so the
+     *  Python panel asks for `py` and gets the `Python/` subtree. */
     extension?: "sql" | "py";
   } = $props();
 
   const isScripts = $derived(extension === "py");
+  const subtree = $derived(subtreeFor(extension));
   const defaultExtension = $derived(extension ?? "sql");
   const title = $derived(isScripts ? "Saved scripts" : "Saved queries");
   const fileWord = $derived(isScripts ? "script" : "query");
@@ -87,7 +95,9 @@
   let pendingDelete = $state<{ path: string; name: string; isFolder: boolean } | null>(null);
   let moveTo = $state<string>("");
 
-  const tree = $derived(buildTree(filterByExtension(nodes, extension), expanded));
+  const tree = $derived(
+    buildTree(filterByExtension(filterBySubtree(nodes, subtree), extension), expanded),
+  );
   const rows = $derived(visibleRows(tree));
   const selectedRow = $derived(rows.find((row) => row.path === selected) ?? null);
   const draftError = $derived(
@@ -164,7 +174,7 @@
 
   function startCreate(kind: QueryNodeKind) {
     const parent = selectedRow?.kind === "folder" ? selectedRow.path : parentOf(selected ?? "");
-    draft = { mode: "create", kind, parent, path: "", name: "" };
+    draft = { mode: "create", kind, parent: parent === "" ? subtree : parent, path: "", name: "" };
   }
 
   function startRename(row: TreeRow) {
@@ -392,6 +402,7 @@
         onchange={() => void performMove()}
       >
         <option value="">Move to…</option>
+        <option value={subtree}>root</option>
         {#each targets as target (target.path)}
           <option value={target.path}>{target.path === "" ? "root" : target.path}</option>
         {/each}
