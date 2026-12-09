@@ -1439,7 +1439,7 @@
         "Tras FROM/JOIN/UPDATE/INTO (palabra clave de tabla + espacio) la caja se abre con las tablas y vistas del esquema aunque no haya prefijo tecleado, segun lo acordado en (b)",
         "Con el buffer vacio se ofrecen inicios comunes de sentencia segun lo acordado en (a) y (c)",
         "La regla de KES-56 no se pierde: en cualquier otro contexto un espacio no abre la caja",
-        "Tests en rojo primero, gates de frontend verdes y verificacion visual en la webview"
+        "Gates de frontend verdes: npm test, npm run build, npm run check:ts y npm run check (los cuatro enumerados por la regla de AGENTS para tickets que tocan src/)"
       ]
     },
     {
