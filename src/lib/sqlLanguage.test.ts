@@ -179,8 +179,8 @@ test("a word already typed in full is not offered back to the user", () => {
   );
   assert.deepEqual(
     completionAt("SELECT order", 12, SCHEMA).map((offer) => offer.label),
-    ["orders", "orders.id", "orders.customer", "active_orders"],
-    "the keyword the word already spells is dropped, and the table that extends it leads",
+    ["orders.customer", "orders.id", "orders", "active_orders"],
+    "the keyword the word already spells is dropped, and the selection list leads with its columns",
   );
 });
 
@@ -202,14 +202,12 @@ test("after a table keyword the box opens, and only the tables and views of the 
   );
 });
 
-test("a space that is not after a table keyword does not open the box", () => {
+test("a space outside a table clause and outside a select list does not open the box", () => {
   const where = "SELECT * FROM users WHERE ";
   const set = "UPDATE users SET ";
-  const plain = "select ";
   const literal = "SELECT 'from ";
   assert.equal(completionOpensAt(where, where.length, false), false);
   assert.equal(completionOpensAt(set, set.length, false), false);
-  assert.equal(completionOpensAt(plain, plain.length, false), false);
   assert.equal(completionOpensAt(literal, literal.length, false), false, "a literal is not a table clause");
 });
 
@@ -229,4 +227,114 @@ test("the common statement starts lead the empty buffer, with tables and columns
   assert.deepEqual(labels.slice(0, 5), ["select", "insert", "update", "delete", "create"]);
   assert.ok(labels.includes("orders"), "the tables are still offered");
   assert.ok(labels.includes("orders.customer"), "and so are the columns, qualified");
+});
+
+const SELECT_SCHEMA: SchemaTree = {
+  database: "app",
+  objects: [
+    {
+      name: "users",
+      kind: "table",
+      columns: [
+        { name: "id", dataType: "INTEGER", nullable: false, binary: false },
+        { name: "email", dataType: "TEXT", nullable: false, binary: false },
+        { name: "age", dataType: "INTEGER", nullable: true, binary: false },
+      ],
+      primaryKey: ["id"],
+      foreignKeys: [],
+      indexes: [],
+    },
+    {
+      name: "orders",
+      kind: "table",
+      columns: [
+        { name: "total", dataType: "NUMERIC", nullable: true, binary: false },
+        { name: "placed", dataType: "TEXT", nullable: true, binary: false },
+      ],
+      primaryKey: [],
+      foreignKeys: [],
+      indexes: [],
+    },
+    {
+      name: "audit_log",
+      kind: "table",
+      columns: [{ name: "created", dataType: "TEXT", nullable: false, binary: false }],
+      primaryKey: [],
+      foreignKeys: [],
+      indexes: [],
+    },
+  ],
+};
+
+test("the box opens in the selection list of a SELECT, including right after `select ` with its space", () => {
+  const afterSelect = "select ";
+  assert.equal(completionOpensAt(afterSelect, 7, false), true);
+  const starred = "select * ";
+  assert.equal(completionOpensAt(starred, 9, false), true);
+  const beforeFrom = "select * from users";
+  assert.equal(completionOpensAt(beforeFrom, 9, false), true, "the caret before FROM is still the list");
+  const typed = "select cus";
+  assert.equal(completionOpensAt(typed, 10, false), true);
+  const pastTable = "select * from users ";
+  assert.equal(
+    completionOpensAt(pastTable, pastTable.length, false),
+    false,
+    "past the table the list is over",
+  );
+  const where = "select * from users where ";
+  assert.equal(completionOpensAt(where, where.length, false), false);
+});
+
+test("in the selection list the columns of the statement's tables lead, alphabetical and qualified", () => {
+  const labels = completionAt("select * from users", 9, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(labels.slice(0, 3), ["users.age", "users.email", "users.id"]);
+  assert.ok(labels.includes("select"), "the keywords still follow");
+  assert.ok(labels.includes("users"), "and so do the tables");
+  assert.ok(labels.indexOf("users.age") < labels.indexOf("select"));
+});
+
+test("the tables come from the whole statement, a FROM after the cursor and one before it alike", () => {
+  const afterCursor = completionAt("select * from users", 9, SELECT_SCHEMA).map(
+    (offer) => offer.label,
+  );
+  assert.deepEqual(
+    afterCursor.slice(0, 3),
+    ["users.age", "users.email", "users.id"],
+    "the text before the cursor names no table, the statement does",
+  );
+
+  const text = "select (select 1 from orders) from users";
+  const labels = completionAt(text, 30, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(
+    labels.slice(0, 5),
+    ["users.age", "users.email", "users.id", "orders.placed", "orders.total"],
+    "a FROM before the cursor names its table too",
+  );
+});
+
+test("with no table named yet every column of the schema leads, alphabetical and qualified", () => {
+  const labels = completionAt("select ", 7, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(labels.slice(0, 6), [
+    "users.age",
+    "audit_log.created",
+    "users.email",
+    "users.id",
+    "orders.placed",
+    "orders.total",
+  ]);
+});
+
+test("while the statement names tables another table's columns stay out", () => {
+  const labels = completionAt("select * from users", 9, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.ok(!labels.includes("orders.total"));
+  assert.ok(!labels.includes("audit_log.created"));
+  assert.ok(labels.includes("orders"), "the table itself is still offered behind the columns");
+});
+
+test("the keywords follow the columns, so typing f still brings up from", () => {
+  const empty = completionAt("select * from users", 9, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.ok(empty.indexOf("users.age") < empty.indexOf("select"));
+  assert.ok(empty.indexOf("users.age") < empty.indexOf("users"));
+  const typed = completionAt("select f from users", 8, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.equal(typed[0], "from");
 });

@@ -21,7 +21,9 @@
  * The filter lives here too, next to the order it feeds: an offer that matches
  * nothing is dropped rather than trusted to the bottom, and so is the label
  * typed in full — a box with one entry that changes nothing when accepted is a
- * box nobody reads.
+ * box nobody reads. `matchesTyped` is that filter on its own, for a list that
+ * has to keep an order of its own while still dropping what does not match:
+ * the SQL selection list, alphabetical columns first.
  */
 import type { Completion } from "./editorLanguage.ts";
 
@@ -64,6 +66,18 @@ function compare(left: Ranked, right: Ranked): number {
 }
 
 /**
+ * Whether `label` is worth showing for what is typed: the same match rule
+ * `rankCompletions` filters with, for a list whose own order must stand —
+ * an offer that matches nothing never shows, and neither does the label
+ * already typed in full.
+ */
+export function matchesTyped(label: string, typed: string): boolean {
+  const lower = label.toLowerCase();
+  const want = typed.toLowerCase();
+  return tierOf(lower, want) !== NO_MATCH && lower !== want;
+}
+
+/**
  * The offers of `offers` that match `prefix`, best match first, in a new array.
  *
  * `starters` lead only while `prefix` is empty; see the module doc for the
@@ -87,7 +101,7 @@ export function rankCompletions(
         starter: useStarters ? (ranks.get(label) ?? Infinity) : Infinity,
       };
     })
-    .filter((ranked) => ranked.tier !== NO_MATCH && ranked.label !== typed)
+    .filter((ranked) => matchesTyped(ranked.label, typed))
     .sort(compare)
     .map((ranked) => ranked.offer);
 }

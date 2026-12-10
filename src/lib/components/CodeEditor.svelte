@@ -164,14 +164,15 @@
    * The popup asks for completions while a word is being written in insert mode
    * and the instant the caret sits on a dot — which is when Python answers with
    * the members of `db` or `kestrel` and SQL with the columns of a table, and
-   * the caret has no word under it there. SQL adds two moments of its own,
+   * the caret has no word under it there. SQL adds three moments of its own,
    * which it states through `completionOpensAt`: right after a table keyword,
-   * where only the tables of the connection are offered, and the moment a
+   * where only the tables of the connection are offered; the moment a
    * focused editor holds an empty buffer, where the common statement starts
-   * are. Anywhere else, on an ordinary space, the answer would be every keyword
-   * and every name of the connection, a list nobody reads and a box that opens
-   * on every keystroke; what belongs inside a literal is the language's call,
-   * not the component's.
+   * are; and inside a SELECT's selection list, where the columns of the
+   * statement's own tables lead. Anywhere else, on an ordinary space, the
+   * answer would be every keyword and every name of the connection, a list
+   * nobody reads and a box that opens on every keystroke; what belongs inside
+   * a literal is the language's call, not the component's.
    */
   const opens = $derived(
     opensCompletionAt(text, caret) || language.completionOpensAt?.(text, caret, focused) === true,

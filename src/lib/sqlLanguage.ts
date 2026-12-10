@@ -14,7 +14,7 @@
  * ranked in lives in `completionRank.ts`.
  */
 import type { Completion, EditorLanguage } from "./editorLanguage.ts";
-import { rankCompletions } from "./completionRank.ts";
+import { matchesTyped, rankCompletions } from "./completionRank.ts";
 import { isWordChar, tokenAt, wordAt } from "./editorLanguage.ts";
 import type { SchemaTree } from "./types.ts";
 
@@ -184,17 +184,175 @@ export function insideLiteral(text: string, offset: number): boolean {
 }
 
 /**
+ * Where the statement holding `caret` begins: right after the last `;` before
+ * it, or at the start of the buffer when there is none.
+ */
+function statementStart(text: string, caret: number): number {
+  const semi = text.slice(0, caret).lastIndexOf(";");
+  return semi === -1 ? 0 : semi + 1;
+}
+
+function parenDepth(tokens: readonly SqlToken[], upto: number): number {
+  let depth = 0;
+  for (const token of tokens) {
+    if (token.start >= upto) break;
+    if (token.text === "(") depth += 1;
+    else if (token.text === ")") depth -= 1;
+  }
+  return depth;
+}
+
+/**
+ * Whether `caret` sits in the selection list of the statement's SELECT: the
+ * statement opens with the keyword, the caret is past `select` and before the
+ * `from` that answers it — the one at the caret's own parenthesis depth, so a
+ * completed subquery or a WHERE clause behind the caret keeps the box closed
+ * instead of reopening it on an ordinary space. The FROM may lie anywhere
+ * after the caret: while the list is being written, the table clause has not
+ * been typed yet.
+ */
+function inSelectList(text: string, caret: number): boolean {
+  const start = statementStart(text, caret);
+  const offset = caret - start;
+  const tokens = tokenize(text.slice(start));
+  const first = tokens.find((token) => token.kind === "keyword");
+  if (first?.text.toLowerCase() !== "select") return false;
+  const depth = parenDepth(tokens, offset);
+  let select: SqlToken | null = null;
+  for (const token of tokens) {
+    if (token.kind !== "keyword" || token.text.toLowerCase() !== "select") continue;
+    if (token.start + token.text.length >= offset) continue;
+    if (parenDepth(tokens, token.start) !== depth) continue;
+    select = token;
+  }
+  if (select === null) return false;
+  for (const token of tokens) {
+    if (token.kind !== "keyword" || token.text.toLowerCase() !== "from") continue;
+    if (token.start <= select.start) continue;
+    if (parenDepth(tokens, token.start) !== depth) continue;
+    return token.start >= offset;
+  }
+  return true;
+}
+
+/**
  * Whether SQL wants the completion box open where the shared word-and-dot
  * rule does not open it: on a focused editor holding an empty buffer, with the
- * common statement starts; and after a table keyword, where the next thing to
- * write is a table name. An ordinary space and a literal keep the box closed —
- * an ordinary space is not a place to complete, and a literal is a string the
- * user is writing.
+ * common statement starts; after a table keyword, where the next thing to
+ * write is a table name; and in a SELECT's selection list, where the next
+ * thing to write is a column. An ordinary space elsewhere and a literal keep
+ * the box closed — an ordinary space is not a place to complete, and a
+ * literal is a string the user is writing.
  */
 export function completionOpensAt(text: string, caret: number, focused: boolean): boolean {
   if (focused && text.trim() === "") return true;
   if (insideLiteral(text, caret)) return false;
-  return TABLE_CLAUSE.test(text.slice(0, caret));
+  if (TABLE_CLAUSE.test(text.slice(0, caret))) return true;
+  return inSelectList(text, caret);
+}
+
+/**
+ * The first token at or after `start` that is neither whitespace nor a
+ * comment — what actually follows in the text.
+ */
+function skipTrivia(tokens: readonly SqlToken[], start: number): number {
+  let cursor = start;
+  let token = tokens[cursor];
+  while (
+    token !== undefined &&
+    (token.kind === "comment" || (token.kind === "punctuation" && /^\s+$/u.test(token.text)))
+  ) {
+    cursor += 1;
+    token = tokens[cursor];
+  }
+  return cursor;
+}
+
+/**
+ * The table name starting at `start`, walking past a schema qualifier, and
+ * where it ends; `null` when no name is written there.
+ */
+function tableNameAt(
+  tokens: readonly SqlToken[],
+  start: number,
+): { name: string; end: number } | null {
+  let cursor = skipTrivia(tokens, start);
+  let name = tokens[cursor];
+  if (name?.kind !== "identifier") return null;
+  while (true) {
+    const dot = skipTrivia(tokens, cursor + 1);
+    if (tokens[dot]?.text !== ".") break;
+    const part = skipTrivia(tokens, dot + 1);
+    if (tokens[part]?.kind !== "identifier") break;
+    cursor = part;
+    name = tokens[cursor];
+  }
+  if (name === undefined) return null;
+  return { name: name.text, end: cursor };
+}
+
+/**
+ * The tables the statement names, wherever it names them: after `from` or
+ * `join`, in a comma list, before the caret or after it.
+ */
+function statementTables(statement: string): string[] {
+  const tokens = tokenize(statement);
+  const names: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token?.kind !== "keyword") continue;
+    const word = token.text.toLowerCase();
+    if (word !== "from" && word !== "join") continue;
+    const first = tableNameAt(tokens, index + 1);
+    if (first === null) continue;
+    names.push(first.name);
+    let cursor = first.end;
+    while (true) {
+      const comma = skipTrivia(tokens, cursor + 1);
+      if (tokens[comma]?.text !== ",") break;
+      const next = tableNameAt(tokens, comma + 1);
+      if (next === null) break;
+      names.push(next.name);
+      cursor = next.end;
+    }
+    index = cursor;
+  }
+  return names;
+}
+
+/**
+ * The columns of the tables the statement names, alphabetical by column name
+ * with the qualified label as the tie-break; while the statement names no
+ * table at all, every column of the schema in that same order.
+ */
+function selectListColumns(text: string, caret: number, schema: SchemaTree | null): Completion[] {
+  const statement = text.slice(statementStart(text, caret));
+  const tables = statementTables(statement);
+  const objects = schema?.objects ?? [];
+  const named =
+    tables.length === 0
+      ? objects
+      : objects.filter((object) =>
+          tables.some((table) => table.toLowerCase() === object.name.toLowerCase()),
+        );
+  const entries: { column: string; offer: Completion }[] = [];
+  for (const object of named) {
+    for (const column of object.columns) {
+      entries.push({
+        column: column.name.toLowerCase(),
+        offer: {
+          label: `${object.name}.${column.name}`,
+          kind: "qualified",
+          detail: column.dataType,
+        },
+      });
+    }
+  }
+  entries.sort((left, right) => {
+    if (left.column !== right.column) return left.column.localeCompare(right.column);
+    return left.offer.label.toLowerCase().localeCompare(right.offer.label.toLowerCase());
+  });
+  return entries.map((entry) => entry.offer);
 }
 
 /**
@@ -205,8 +363,11 @@ export function completionOpensAt(text: string, caret: number, focused: boolean)
  * next characters are a column and not a table. Inside a table clause — after
  * `from `, `join `, `update `, `into ` — the offer is the connection's tables
  * and views and nothing else: a keyword there would be a name the engine
- * cannot parse. Nothing is offered inside a literal: completing there would
- * edit a string the user is writing.
+ * cannot parse. In a SELECT's selection list the columns of the tables the
+ * statement names come first, alphabetical and qualified, and no other table's
+ * columns are offered; keywords and tables follow with their ordinary ranking,
+ * so a typed letter still brings `from` up. Nothing is offered inside a
+ * literal: completing there would edit a string the user is writing.
  */
 export function completionAt(text: string, caret: number, schema: SchemaTree | null): Completion[] {
   if (insideLiteral(text, caret)) return [];
@@ -235,6 +396,18 @@ export function completionAt(text: string, caret: number, schema: SchemaTree | n
       offers.push({ label: object.name, kind: "table", detail: object.kind });
     }
     return rankCompletions(offers, prefix, []);
+  }
+
+  if (inSelectList(text, caret)) {
+    const columns = selectListColumns(text, caret, schema).filter((offer) =>
+      matchesTyped(offer.label, prefix),
+    );
+    const rest: Completion[] = [];
+    for (const keyword of SQL_KEYWORDS) rest.push({ label: keyword, kind: "keyword" });
+    for (const object of schema?.objects ?? []) {
+      rest.push({ label: object.name, kind: "table", detail: object.kind });
+    }
+    return [...columns, ...rankCompletions(rest, prefix, STATEMENT_STARTERS)];
   }
 
   for (const keyword of SQL_KEYWORDS) offers.push({ label: keyword, kind: "keyword" });

@@ -51,8 +51,9 @@ export interface EditorLanguage {
   /**
    * Whether the box may open at `caret` on top of `opensCompletionAt`, given
    * whether the editor holds the focus. SQL opens it where a table name is
-   * expected and on a focused empty buffer; a language without it keeps the
-   * word-and-dot rule alone.
+   * expected, in a SELECT's selection list where a column is expected, and on
+   * a focused empty buffer; a language without it keeps the word-and-dot rule
+   * alone.
    */
   completionOpensAt?(text: string, caret: number, focused: boolean): boolean;
 }
