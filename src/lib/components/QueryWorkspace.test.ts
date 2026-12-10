@@ -177,7 +177,7 @@ test("the SQL explorer lists only .sql files and the folders that still hold one
   mounted.unmount();
 });
 
-test("New query in the SQL workspace still defaults to .sql", async () => {
+test("New query in the SQL workspace asks for the name and shows the fixed .sql suffix", async () => {
   const mounted = await renderWorkspace();
   const button = mounted.query<HTMLButtonElement>('button[title="New query"]');
   assert.ok(button, "the SQL page offers New query");
@@ -185,7 +185,8 @@ test("New query in the SQL workspace still defaults to .sql", async () => {
   mounted.flush();
   const input = mounted.query<HTMLInputElement>(".draft-input");
   assert.ok(input, "the draft form opens");
-  assert.equal(input.placeholder, "name.sql");
+  assert.equal(input.placeholder, "name");
+  assert.equal(mounted.query(".draft-suffix")?.textContent, ".sql");
   mounted.unmount();
 });
 

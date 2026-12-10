@@ -10,6 +10,8 @@ import {
   isSameFolder,
   moveTargets,
   nameError,
+  normalizeQueryName,
+  queryBaseName,
   subtreeFor,
   toggleExpanded,
   visibleRows,
@@ -292,4 +294,52 @@ test("the subtree filter keeps one workspace's rows and drops the fixed folder i
 test("an empty subtree is an empty list", () => {
   assert.deepEqual(filterBySubtree([folder("SQL"), folder("Python")], "SQL"), []);
   assert.deepEqual(filterBySubtree([], "Python"), []);
+});
+
+test("a typed draft ends up carrying the explorer's extension", () => {
+  assert.equal(normalizeQueryName("informe", "sql"), "informe.sql");
+  assert.equal(normalizeQueryName("informe.sql", "sql"), "informe.sql", "never doubled");
+  assert.equal(normalizeQueryName("informe.py", "sql"), "informe.sql");
+  assert.equal(normalizeQueryName("informe.2024", "sql"), "informe.2024.sql");
+  assert.equal(normalizeQueryName("informe", "py"), "informe.py");
+  assert.equal(normalizeQueryName("informe.py", "py"), "informe.py");
+  assert.equal(normalizeQueryName("informe.sql", "py"), "informe.py");
+  assert.equal(normalizeQueryName("informe.2024", "py"), "informe.2024.py");
+  assert.equal(normalizeQueryName("  informe  ", "sql"), "informe.sql", "trimmed");
+  assert.equal(normalizeQueryName("", "sql"), "", "an empty draft stays empty for nameError");
+  assert.equal(normalizeQueryName(".", "sql"), ".", "unusable names are left for nameError");
+  assert.equal(normalizeQueryName("..", "py"), "..", "same for the other unusable name");
+  assert.equal(normalizeQueryName("informe.SQL", "sql"), "informe.SQL", "the typed case is kept");
+  assert.equal(
+    normalizeQueryName("informe.PY", "sql"),
+    "informe.sql",
+    "case does not keep the other explorer's extension",
+  );
+});
+
+test("the rename field starts from the name without its extension", () => {
+  assert.equal(queryBaseName("informe.sql"), "informe");
+  assert.equal(queryBaseName("informe.py"), "informe");
+  assert.equal(queryBaseName("informe.2024.sql"), "informe.2024");
+  assert.equal(queryBaseName("informe"), "informe");
+  assert.equal(queryBaseName("daily.SQL"), "daily");
+});
+
+test("the duplicate check runs on the final normalized name", () => {
+  const siblings = [query("informe.sql", "SQL/informe.sql")];
+  assert.match(
+    nameError(normalizeQueryName("informe", "sql"), "query", siblings, "sql")!,
+    /already exists/,
+    "creating informe over an existing informe.sql is refused",
+  );
+  assert.equal(
+    nameError(normalizeQueryName("otro", "sql"), "query", siblings, "sql"),
+    null,
+    "a free name still passes",
+  );
+  assert.equal(
+    nameError(normalizeQueryName("informe.sql", "py"), "query", siblings, "py"),
+    null,
+    "in Python the same draft becomes informe.py, which is free here",
+  );
 });

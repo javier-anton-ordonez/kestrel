@@ -5,6 +5,12 @@
   // under `SQL/` or `Python/`, so every row, name and move target below lives
   // inside this workspace's subtree.
   //
+  // The dialog is where a name is born, and the explorer owns its extension
+  // (KES-90): the field asks for the name only, the fixed suffix sits next to
+  // it, and `normalizeQueryName` puts this workspace's extension on whatever
+  // is typed — in create and in rename alike, so no dialog can produce a file
+  // its own explorer would not list.
+  //
   // What the panel shows is decided in `../queryTree`: the backend answers a flat
   // list of relative paths, and nesting, order, what is open and what a name may
   // be are presentation, so they are tested there without a disk. This component
@@ -34,6 +40,8 @@
     isSameFolder,
     moveTargets,
     nameError,
+    normalizeQueryName,
+    queryBaseName,
     subtreeFor,
     toggleExpanded,
     visibleRows,
@@ -100,14 +108,29 @@
   );
   const rows = $derived(visibleRows(tree));
   const selectedRow = $derived(rows.find((row) => row.path === selected) ?? null);
+  const draftFinalName = $derived(
+    draft === null
+      ? ""
+      : draft.kind === "query"
+        ? normalizeQueryName(draft.name, defaultExtension)
+        : draft.name.trim(),
+  );
+  const draftSiblings = $derived.by(() => {
+    if (draft === null) return [];
+    const current = draft;
+    const siblings = siblingsOf(current.mode === "create" ? current.parent : parentOf(current.path));
+    return current.mode === "rename"
+      ? siblings.filter((node) => node.path !== current.path)
+      : siblings;
+  });
   const draftError = $derived(
     draft === null
       ? null
       : nameError(
-          draft.name,
+          draftFinalName,
           draft.kind,
-          siblingsOf(draft.mode === "create" ? draft.parent : parentOf(draft.path)),
-          draft.kind === "query" ? extensionOf(draft.name) ?? defaultExtension : undefined,
+          draftSiblings,
+          draft.kind === "query" ? defaultExtension : undefined,
         ),
   );
   const targets = $derived(selected === null ? [] : moveTargets(tree, selected));
@@ -115,12 +138,6 @@
   function parentOf(path: string): string {
     const cut = path.lastIndexOf("/");
     return cut < 0 ? "" : path.slice(0, cut);
-  }
-
-  /** The extension a typed name carries, so the rule matches what will be saved. */
-  function extensionOf(name: string): string | undefined {
-    const cut = name.lastIndexOf(".");
-    return cut < 0 ? undefined : name.slice(cut + 1).toLowerCase();
   }
 
   function siblingsOf(parent: string): QueryNode[] {
@@ -178,12 +195,18 @@
   }
 
   function startRename(row: TreeRow) {
-    draft = { mode: "rename", kind: row.kind, parent: "", path: row.path, name: row.name };
+    draft = {
+      mode: "rename",
+      kind: row.kind,
+      parent: "",
+      path: row.path,
+      name: row.kind === "query" ? queryBaseName(row.name) : row.name,
+    };
   }
 
   async function commitDraft() {
     if (draft === null || draftError !== null || busy) return;
-    const name = draft.name.trim();
+    const name = draftFinalName;
     busy = true;
     error = null;
     try {
@@ -329,9 +352,12 @@
         type="text"
         bind:this={draftInput}
         bind:value={draft.name}
-        placeholder={draft.kind === "query" ? `name.${defaultExtension}` : "folder name"}
+        placeholder={draft.kind === "query" ? "name" : "folder name"}
         aria-label={draft.mode === "create" ? "New name" : "New name for the rename"}
       />
+      {#if draft.kind === "query"}
+        <span class="draft-suffix">.{defaultExtension}</span>
+      {/if}
       <button class="btn btn-primary" type="submit" disabled={draftError !== null || busy}>
         {draft.mode === "create" ? "Create" : "Rename"}
       </button>
@@ -559,6 +585,12 @@
     flex: 1;
     width: auto;
     min-width: 80px;
+  }
+
+  .draft-suffix {
+    color: var(--text-muted);
+    font-family: var(--font-code);
+    font-size: var(--font-size-body);
   }
 
   .draft-error {

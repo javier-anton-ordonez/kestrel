@@ -242,6 +242,39 @@ export function nameError(
   return clash ? `${trimmed} already exists here` : null;
 }
 
+/**
+ * The final name of a query draft, with this explorer's extension fixed on it.
+ *
+ * The dialog asks for the name only because the explorer owns the extension:
+ * a plain `informe` becomes `informe.sql`, a typed `informe.sql` is kept as it
+ * is, and a typed `informe.py` — a file this explorer would never list and the
+ * store would rehome to the other workspace — is corrected to `informe.sql`.
+ * Every other dot belongs to the name and survives: `informe.2024` becomes
+ * `informe.2024.sql`. An empty draft stays empty and `.`/`..` are left alone,
+ * so `nameError` still reports them with its own words.
+ */
+export function normalizeQueryName(name: string, extension: "sql" | "py"): string {
+  const trimmed = name.trim();
+  if (trimmed === "") return "";
+  if (trimmed === "." || trimmed === "..") return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower.endsWith(`.${extension}`)) return trimmed;
+  const other = extension === "sql" ? "py" : "sql";
+  if (lower.endsWith(`.${other}`)) return `${trimmed.slice(0, -(other.length + 1))}.${extension}`;
+  return `${trimmed}.${extension}`;
+}
+
+/**
+ * The name the rename field starts from: the saved name without its extension,
+ * so the user types the name and the explorer keeps owning the suffix.
+ */
+export function queryBaseName(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".sql")) return name.slice(0, -".sql".length);
+  if (lower.endsWith(".py")) return name.slice(0, -".py".length);
+  return name;
+}
+
 /** The relative path a new node would have under `parent`. */
 export function childPath(parent: string, name: string): string {
   const clean = cleanParent(parent);
