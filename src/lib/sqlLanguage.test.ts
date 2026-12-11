@@ -406,3 +406,38 @@ test("two tables' same-named columns are told apart by their qualified label", (
   const labels = completionAt("select * from a_t, b_t", 9, TIE_SCHEMA).map((offer) => offer.label);
   assert.deepEqual(labels.slice(0, 2), ["a_t.id", "b_t.id"]);
 });
+
+test("a `;` inside a literal does not end the statement, so the selection list opens after it", () => {
+  const text = "select 'a;b', ";
+  assert.equal(completionOpensAt(text, 14, false), true);
+  const labels = completionAt(text, 14, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(labels.slice(0, 6), [
+    "users.age",
+    "audit_log.created",
+    "users.email",
+    "users.id",
+    "orders.placed",
+    "orders.total",
+  ]);
+});
+
+test("a later statement does not feed the selection list of the one holding the caret", () => {
+  const labels = completionAt("select ; select b from orders", 7, SELECT_SCHEMA).map(
+    (offer) => offer.label,
+  );
+  assert.deepEqual(labels.slice(0, 6), [
+    "users.age",
+    "audit_log.created",
+    "users.email",
+    "users.id",
+    "orders.placed",
+    "orders.total",
+  ]);
+});
+
+test("a real `;` ends the statement, and the next SELECT's list uses its own tables", () => {
+  const text = "select ; select b from orders";
+  assert.equal(completionOpensAt(text, 16, false), true);
+  const labels = completionAt(text, 16, SELECT_SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(labels.slice(0, 2), ["orders.placed", "orders.total"]);
+});

@@ -183,13 +183,36 @@ export function insideLiteral(text: string, offset: number): boolean {
   return token !== null && (token.kind === "string" || token.kind === "comment");
 }
 
+/** The statement holding the caret, and the caret's offset inside that slice. */
+interface StatementSlice {
+  text: string;
+  caret: number;
+}
+
 /**
- * Where the statement holding `caret` begins: right after the last `;` before
- * it, or at the start of the buffer when there is none.
+ * The statement holding `caret`: from right after the previous `;` to the next
+ * one, or to the end of the buffer when none follows.
+ *
+ * Both ends are read from the tokeniser, not from the raw character, so a `;`
+ * written inside a literal or a comment — part of that token, never a token of
+ * its own — neither starts a statement nor closes the one being written. The
+ * slice stops at the following `;` because only the statement under the caret
+ * is being typed: a statement written later in the buffer must not feed its
+ * tables or columns into this one's completion.
  */
-function statementStart(text: string, caret: number): number {
-  const semi = text.slice(0, caret).lastIndexOf(";");
-  return semi === -1 ? 0 : semi + 1;
+function statementAt(text: string, caret: number): StatementSlice {
+  let start = 0;
+  let end = text.length;
+  for (const token of tokenize(text)) {
+    if (token.kind !== "punctuation" || token.text !== ";") continue;
+    if (token.start < caret) {
+      start = token.start + 1;
+      continue;
+    }
+    end = token.start;
+    break;
+  }
+  return { text: text.slice(start, end), caret: caret - start };
 }
 
 function parenDepth(tokens: readonly SqlToken[], upto: number): number {
@@ -212,9 +235,9 @@ function parenDepth(tokens: readonly SqlToken[], upto: number): number {
  * been typed yet.
  */
 function inSelectList(text: string, caret: number): boolean {
-  const start = statementStart(text, caret);
-  const offset = caret - start;
-  const tokens = tokenize(text.slice(start));
+  const statement = statementAt(text, caret);
+  const tokens = tokenize(statement.text);
+  const offset = statement.caret;
   const first = tokens.find((token) => token.kind === "keyword");
   if (first?.text.toLowerCase() !== "select") return false;
   const depth = parenDepth(tokens, offset);
@@ -342,8 +365,7 @@ function statementTables(statement: string): string[] {
  * table at all, every column of the schema in that same order.
  */
 function selectListColumns(text: string, caret: number, schema: SchemaTree | null): Completion[] {
-  const statement = text.slice(statementStart(text, caret));
-  const tables = statementTables(statement);
+  const tables = statementTables(statementAt(text, caret).text);
   const objects = schema?.objects ?? [];
   const named =
     tables.length === 0
