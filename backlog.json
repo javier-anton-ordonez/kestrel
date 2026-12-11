@@ -1774,9 +1774,9 @@
       "id": "KES-93",
       "nombre": "Popup SQL: la frontera de sentencia ignora literales y el buffer multissentencia",
       "descripcion": "NBs 1 y 2 de la revision de KES-91 (reviewer, 2026-12-11), no bloqueantes para KES-91 pero reales:\n\n(1) statementStart (src/lib/sqlLanguage.ts:190-193) usa lastIndexOf(\";\") a pelo y no se salta los literales: completionOpensAt(\"select 'a;b', \", 14, false) devuelve false cuando el diseño dice que la lista de SELECT debe abrir ahi (teclear una palabra lo reabre por la regla de palabra, pero el instante tras el espacio no abre).\n\n(2) La sentencia se lee hasta el fin del buffer, asi que el texto de una sentencia posterior se filtra: en `select ; select b from orders` con el cursor en 7, el popup de la lista del primer SELECT ofrece primero las columnas de orders. El diseño literal (\"desde el ultimo ; hasta el fin\") no contemplaba buffers con varias sentencias; el pm decidio ficharlo aparte en vez de redefinir KES-91.\n\nArreglo esperado: la frontera de sentencia debe (a) ignorar `;` dentro de literales y (a futuro) comentarios, y (b) delimitar la sentencia ACTUAL (desde el ; anterior no contenido en literal hasta el siguiente ; o el fin), de modo que una sentencia posterior no alimente la lista de la anterior. Sin cambios en el resto de posiciones (KES-73/56/91 intactos).",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P2",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-11",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
