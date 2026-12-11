@@ -338,3 +338,71 @@ test("the keywords follow the columns, so typing f still brings up from", () => 
   const typed = completionAt("select f from users", 8, SELECT_SCHEMA).map((offer) => offer.label);
   assert.equal(typed[0], "from");
 });
+
+test("a comma list reads past each table's bare alias, so the table after it is named too", () => {
+  const labels = completionAt("select * from users u, orders o", 9, SELECT_SCHEMA).map(
+    (offer) => offer.label,
+  );
+  assert.deepEqual(labels.slice(0, 5), [
+    "users.age",
+    "users.email",
+    "users.id",
+    "orders.placed",
+    "orders.total",
+  ]);
+});
+
+test("a comma list reads past an `as` alias too", () => {
+  const labels = completionAt("select * from users as u, orders as o", 9, SELECT_SCHEMA).map(
+    (offer) => offer.label,
+  );
+  assert.deepEqual(labels.slice(0, 5), [
+    "users.age",
+    "users.email",
+    "users.id",
+    "orders.placed",
+    "orders.total",
+  ]);
+});
+
+test("a table after an aliased one is still named by the comma list", () => {
+  const labels = completionAt("select * from users, orders o, audit_log", 9, SELECT_SCHEMA).map(
+    (offer) => offer.label,
+  );
+  assert.deepEqual(labels.slice(0, 6), [
+    "users.age",
+    "audit_log.created",
+    "users.email",
+    "users.id",
+    "orders.placed",
+    "orders.total",
+  ]);
+  assert.ok(labels.indexOf("audit_log.created") < labels.indexOf("select"));
+});
+
+const TIE_SCHEMA: SchemaTree = {
+  database: "shop",
+  objects: [
+    {
+      name: "b_t",
+      kind: "table",
+      columns: [{ name: "id", dataType: "INTEGER", nullable: false, binary: false }],
+      primaryKey: ["id"],
+      foreignKeys: [],
+      indexes: [],
+    },
+    {
+      name: "a_t",
+      kind: "table",
+      columns: [{ name: "id", dataType: "INTEGER", nullable: false, binary: false }],
+      primaryKey: ["id"],
+      foreignKeys: [],
+      indexes: [],
+    },
+  ],
+};
+
+test("two tables' same-named columns are told apart by their qualified label", () => {
+  const labels = completionAt("select * from a_t, b_t", 9, TIE_SCHEMA).map((offer) => offer.label);
+  assert.deepEqual(labels.slice(0, 2), ["a_t.id", "b_t.id"]);
+});

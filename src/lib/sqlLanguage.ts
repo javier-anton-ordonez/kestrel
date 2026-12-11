@@ -292,6 +292,22 @@ function tableNameAt(
 }
 
 /**
+ * The index of the optional table alias after `end` — a bare identifier or
+ * `as identifier` — or `end` itself when no alias follows, so a comma list
+ * keeps walking instead of stopping at the first table's alias.
+ */
+function skipAlias(tokens: readonly SqlToken[], end: number): number {
+  const at = skipTrivia(tokens, end + 1);
+  const token = tokens[at];
+  if (token?.kind === "identifier") return at;
+  if (token?.kind === "keyword" && token.text.toLowerCase() === "as") {
+    const name = skipTrivia(tokens, at + 1);
+    if (tokens[name]?.kind === "identifier") return name;
+  }
+  return end;
+}
+
+/**
  * The tables the statement names, wherever it names them: after `from` or
  * `join`, in a comma list, before the caret or after it.
  */
@@ -306,14 +322,14 @@ function statementTables(statement: string): string[] {
     const first = tableNameAt(tokens, index + 1);
     if (first === null) continue;
     names.push(first.name);
-    let cursor = first.end;
+    let cursor = skipAlias(tokens, first.end);
     while (true) {
       const comma = skipTrivia(tokens, cursor + 1);
       if (tokens[comma]?.text !== ",") break;
       const next = tableNameAt(tokens, comma + 1);
       if (next === null) break;
       names.push(next.name);
-      cursor = next.end;
+      cursor = skipAlias(tokens, next.end);
     }
     index = cursor;
   }
