@@ -1810,7 +1810,7 @@
     {
       "id": "KES-95",
       "nombre": "Popup de completado SQL scrolleable con la lista completa",
-      "descripcion": "El popup de completado recorta la lista a POPUP_MAX (8) y el resto no se ve nunca (por ejemplo select/from quedan fuera tras el ranking). Debe poder recorrerse entera.\nPeticion del usuario 2026-12-12 (verbatim): \"Y otra cosa que quiero que me des en el pop up que sea scroleable por que ahora me das un numero limitado de palabras alfabeticamente pero por ejemplo nunca veo select from y otras alternativas mas comunes.\" \n\nDecision del pm: el popup mantiene una altura maxima con scroll (rueda del raton incluida), la lista de ofertas deja de recortarse a 8 (cap razonable, p. ej. 50), y las flechas de seleccion recorren TODA la lista desplazandola para mantener visible la opcion activa. Tab/Enter/Escape y el resto del contrato del popup no cambian.",
+      "descripcion": "El popup de completado recorta la lista a POPUP_MAX (8) y el resto no se ve nunca (por ejemplo select/from quedan fuera tras el ranking). Debe poder recorrerse entera.\nPeticion del usuario 2026-12-12 (verbatim): \"Y otra cosa que quiero que me des en el pop up que sea scroleable por que ahora me das un numero limitado de palabras alfabeticamente pero por ejemplo nunca veo select from y otras alternativas mas comunes.\" \n\nDecision del pm: el popup mantiene una altura maxima con scroll (rueda del raton incluida), la lista de ofertas deja de recortarse a 8 (cap razonable, p. ej. 50), y las flechas de seleccion recorren TODA la lista desplazandola para mantener visible la opcion activa. Tab/Enter/Escape y el resto del contrato del popup no cambian.\n\nEVIDENCIA DEL USUARIO 2026-12-12 (captura): el popup muestra SOLO 8 valores (\"Vale, 8 valores; el máximo es 8\") y al hacer scroll hacia abajo no muestra mas. Confirma el tope en codigo: `src/lib/components/CodeEditor.svelte:76` -> `const POPUP_MAX = 8;` consumido en la linea 188. Es exactamente el defecto de este ticket.",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -1822,6 +1822,41 @@
         "La rueda del raton desplaza la lista sin cambiar la seleccion; elegir con clic sigue funcionando.",
         "Tab/Enter/Escape y el resto del contrato del popup (ghost, indent, KES-56/73/91) no cambian.",
         "Tests: componente cubriendo lista larga, recorrido completo con flechas y scroll-into-view; gates npm test, npm run build, npm run check:ts, npm run check; cargo fmt --check (no deberia tocar Rust). Cero comentarios en cuerpos; backlog canonico."
+      ]
+    },
+    {
+      "id": "KES-96",
+      "nombre": "Spike: LSP real de SQL para la seccion de completado",
+      "descripcion": "Sustituir el motor de completado SQL inventado en casa por un LSP real de SQL ya probado, empezando por un spike que elija el motor con evidencia.\n\nPeticion del usuario 2026-12-12 (verbatim): \"en el kes-91 sigue fallando, usemos un lsp real de sql para esta seccion que ya sepamos que funcione en vez de uno inventado por nosotros\".\nKES-91 ya va por la ronda 3 de codigo casero y el check visual del usuario sigue fallando: este ticket sustituye el enfoque - la seccion de completado SQL debe apoyarse en un LSP real de SQL ya probado, no en el ranking/tokenizer propios.\n\nDECISIONES DEL PM:\n1. Es un SPIKE primero: no se promete un motor concreto hasta probarlo. Candidatos a evaluar (no exhaustivo): sqls (Go, LSP de SQL con soporte MySQL/Postgres), sql-language-server (npm), sqlfluff-ls, tree-sitter-sql + LSP generico, o el LSP del cliente que ya distribuya el ecosistema de cada motor (p. ej. MariaDB/MySQL plugin). Se descarta cualquier cosa que exija red obligatoria en runtime.\n2. Cobertura minima exigible: MySQL/MariaDB y SQLite (los motores SQL de Kestrel v1). Redis NO es SQL: su completado sigue siendo el modulo propio; el LSP solo para la seccion SQL.\n3. Integracion probable: el cliente LSP vive en el backend Rust (proceso hijo, stdio) y el frontend consume un comando Tauri de completado/hover; alternativamente WASM en el frontend. El spike decide.\n4. El modulo actual `sqlLanguage.ts` NO se borra en el spike: sigue siendo el fallback y el que cubre KES-73/91/93/56. El LSP se enchefa detras del mismo contrato de ofertas del popup (labels, fantasma, teclas) para que KES-95 (scroll) y el ranking sigan aplicandose.\n5. Si tras el spike NINGUN candidato funciona offline con los motores de v1, el resultado del spike es \"no viable\" documentado en docs/ y el ticket se cierra sin cambiar codigo; la alternativa sigue siendo arreglar KES-91 en casa.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Spike documentado en docs/ (ADR o nota): al menos 3 candidatos evaluados con sus pros/contras (offline, MySQL/MariaDB, SQLite, licencia, proceso hijo vs WASM, coste de integracion) y uno elegido con evidencia de una prueba real en esta maquina.",
+        "Prueba de concepto: el candidato elegido responde completado real contra una sentencia tipica (p. ej. `SELECT ... FROM ... WHERE ...`) y su respuesta llega al popup con labels, fantasma y teclas (Tab/Enter/Escape) sin regresiones de KES-73/91/93/56.",
+        "El cliente LSP no exige red en runtime y su proceso hijo se gestiona desde el backend (arranque, caida y limpieza al cerrar la conexion/la app); un LSP caido degrada al modulo actual sin romper el editor.",
+        "Redis queda fuera (no es SQL): su completado sigue siendo el modulo propio, sin cambios.",
+        "Si el spike concluye que ningun candidato es viable offline, se documenta en docs/ con la razon y el ticket se cierra sin tocar codigo (criterio alternativo, excluyente con los demas).",
+        "El modulo sqlLanguage.ts sigue existiendo como fallback durante todo el trabajo; cero comentarios en cuerpos; backlog canonico."
+      ]
+    },
+    {
+      "id": "KES-97",
+      "nombre": "Integrar el LSP de SQL elegido en el spike",
+      "descripcion": "Implementacion del LSP elegido en KES-96 detras del contrato actual de completado del editor (mismo popup, mismas teclas, mismo fallback). Depende de KES-96.",
+      "estado": "Todo",
+      "prioridad": "P1",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "El completado SQL del editor sale del LSP elegido en KES-96 cuando esta vivo, y cae al modulo actual cuando no lo esta (sin error visible, sin romper el editor).",
+        "Contrato del popup intacto: labels, fantasma, Tab/Enter/Escape, indent; KES-73 (buffer vacio/FROM/JOIN), KES-91 (lista de SELECT), KES-93 (frontera de sentencia) y KES-56 (punto) siguen verdes; KES-95 (scroll) aplica igual.",
+        "Proceso LSP gestionado desde el backend: arranque perezoso al abrir un editor SQL, caida detectada y degradacion limpia, fin al cerrar conexion/app sin zombies.",
+        "Tests: unidad del adaptador LSP<->popup con un falso LSP (sin red, sin proceso real) y prueba de degradacion; gates npm test, npm run build, npm run check:ts, npm run check; baseline cargo completa (build, test, clippy -D warnings, fmt --check).",
+        "Cero comentarios en cuerpos de funcion; backlog canonico."
       ]
     }
   ]
