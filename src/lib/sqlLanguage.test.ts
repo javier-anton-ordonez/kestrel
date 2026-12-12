@@ -441,3 +441,19 @@ test("a real `;` ends the statement, and the next SELECT's list uses its own tab
   const labels = completionAt(text, 16, SELECT_SCHEMA).map((offer) => offer.label);
   assert.deepEqual(labels.slice(0, 2), ["orders.placed", "orders.total"]);
 });
+
+test("a previous real `;` starts a new statement, so its tables do not feed the current one", () => {
+  const text = "select * from users; select ";
+  assert.equal(completionOpensAt(text, text.length, false), true);
+  assert.deepEqual(completionAt(text, text.length, SELECT_SCHEMA).map((o) => o.label).slice(0, 4), [
+    "users.age", "audit_log.created", "users.email", "users.id",
+  ]);
+});
+
+test("a `;` inside a literal after the caret does not cut the statement short", () => {
+  const text = "select 'x;y' from orders";
+  assert.equal(completionOpensAt(text, 7, false), true);
+  assert.deepEqual(completionAt(text, 7, SELECT_SCHEMA).map((o) => o.label).slice(0, 2), [
+    "orders.placed", "orders.total",
+  ]);
+});
