@@ -1828,9 +1828,9 @@
       "id": "KES-96",
       "nombre": "Spike: LSP real de SQL para la seccion de completado",
       "descripcion": "Sustituir el motor de completado SQL inventado en casa por un LSP real de SQL ya probado, empezando por un spike que elija el motor con evidencia.\n\nPeticion del usuario 2026-12-12 (verbatim): \"en el kes-91 sigue fallando, usemos un lsp real de sql para esta seccion que ya sepamos que funcione en vez de uno inventado por nosotros\".\nKES-91 ya va por la ronda 3 de codigo casero y el check visual del usuario sigue fallando: este ticket sustituye el enfoque - la seccion de completado SQL debe apoyarse en un LSP real de SQL ya probado, no en el ranking/tokenizer propios.\n\nDECISIONES DEL PM:\n1. Es un SPIKE primero: no se promete un motor concreto hasta probarlo. Candidatos a evaluar (no exhaustivo): sqls (Go, LSP de SQL con soporte MySQL/Postgres), sql-language-server (npm), sqlfluff-ls, tree-sitter-sql + LSP generico, o el LSP del cliente que ya distribuya el ecosistema de cada motor (p. ej. MariaDB/MySQL plugin). Se descarta cualquier cosa que exija red obligatoria en runtime.\n2. Cobertura minima exigible: MySQL/MariaDB y SQLite (los motores SQL de Kestrel v1). Redis NO es SQL: su completado sigue siendo el modulo propio; el LSP solo para la seccion SQL.\n3. Integracion probable: el cliente LSP vive en el backend Rust (proceso hijo, stdio) y el frontend consume un comando Tauri de completado/hover; alternativamente WASM en el frontend. El spike decide.\n4. El modulo actual `sqlLanguage.ts` NO se borra en el spike: sigue siendo el fallback y el que cubre KES-73/91/93/56. El LSP se enchefa detras del mismo contrato de ofertas del popup (labels, fantasma, teclas) para que KES-95 (scroll) y el ranking sigan aplicandose.\n5. Si tras el spike NINGUN candidato funciona offline con los motores de v1, el resultado del spike es \"no viable\" documentado en docs/ y el ticket se cierra sin cambiar codigo; la alternativa sigue siendo arreglar KES-91 en casa.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-12",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
