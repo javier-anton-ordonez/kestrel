@@ -56,7 +56,7 @@
     ghostText,
     layerPieces,
   } from "../editorGhost";
-  import { mergeCompletions, serverCompletions } from "../lspCompletion";
+  import { popupOffers, serverCompletions } from "../lspCompletion";
   import { markUnderlined, underlineRanges } from "../lspDiagnostics";
   import { fromLspPosition, toLspPosition } from "../lspPositions";
   import { lspStatusText } from "../lspStatus";
@@ -181,9 +181,8 @@
   const offers = $derived<Completion[]>(
     !inserting(vim) || !opens
       ? []
-      : mergeCompletions(
-          lspServer,
-          lspOwn,
+      : popupOffers(
+          { alive: lspStatusState?.state === "running", server: lspServer, own: lspOwn },
           language.completionAt(text, caret, schema),
           POPUP_MAX,
         ),
@@ -356,7 +355,10 @@
    * kept for a panel that no longer shows it is a process nobody asked for. The
    * close is cleanup, so a refusal is swallowed; and this body runs on a change of
    * document, never on a teardown, which is what keeps the unmount path's close
-   * the only one for the document on screen.
+   * the only one for the document on screen. The two completion lists go with
+   * it as well: an offer that belongs to the document that just left is not an
+   * offer for the one now on screen, and while the server is alive its list is
+   * the whole popup.
    */
   $effect(() => {
     const target = lspDocument;
@@ -367,6 +369,8 @@
       return;
     }
     diagnostics = [];
+    lspServer = [];
+    lspOwn = [];
     void lspClose(previous.language, previous.uri).catch(() => undefined);
     if (target !== null && target.language !== previous.language) {
       void lspStop(previous.language).catch(() => undefined);

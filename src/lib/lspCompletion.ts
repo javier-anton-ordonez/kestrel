@@ -12,6 +12,11 @@
  * The vocabulary is the editor's, so the translation is lossy on purpose: a
  * kind the popup cannot tell apart collapses into the closest one it has, and
  * an item nobody classified is offered rather than dropped.
+ *
+ * Whether the three sources that can fill the list — what the server knows
+ * about this document, what Kestrel knows about the connection, and the static
+ * names kept as a floor — are fused at all is `popupOffers`' decision: the
+ * server speaks alone while it is alive, and the other two are the fallback.
  */
 import type { Completion } from "./editorLanguage.ts";
 
@@ -104,4 +109,26 @@ export function mergeCompletions(
     }
   }
   return merged;
+}
+
+/**
+ * The box's list out of the status the backend reports and the sources it
+ * carries: the popup is a thin layer over the language server (the nvim model).
+ *
+ * While the server is alive and answered with items, its list *is* the offer —
+ * in its order, capped by the box, with neither Kestrel's own source nor the
+ * language floor mixed in — because a server that is connected to the database
+ * knows better than either. The moment it is not alive, or its own database
+ * connection leaves it answering nothing, the two sources that were the whole
+ * list before it existed take over: that is the fallback, not an error.
+ */
+export function popupOffers(
+  sources: { alive: boolean; server: Completion[]; own: Completion[] },
+  floor: Completion[],
+  max: number,
+): Completion[] {
+  if (sources.alive && sources.server.length > 0) {
+    return mergeCompletions(sources.server, [], [], max);
+  }
+  return mergeCompletions([], sources.own, floor, max);
 }

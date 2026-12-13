@@ -849,7 +849,7 @@ mod tests {
     fn a_discovered_command_and_an_override_both_become_the_same_launch() {
         let discovered = ServerCommand {
             program: PathBuf::from("/opt/venv/bin/pylsp"),
-            args: vec!["-v"],
+            args: vec!["-v".to_string()],
         };
         let spec = ServerSpec {
             program: "/opt/venv/bin/pylsp".to_string(),

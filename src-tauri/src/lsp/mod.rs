@@ -30,6 +30,8 @@
 //!   Its core takes an injected event sink and no `AppHandle`, so the whole
 //!   contract is testable with no app running; only the command layer is Tauri's.
 //! - [`utils`]: the SQL keyword vocabulary.
+//! - [`sqls_config`]: the generated `sqls.yml` the SQL server reads for the
+//!   active connection (KES-97).
 //!
 //! The contract — framing, discovery order, the override, the lifecycle, the
 //! honesty rule and the v1 scope — is `docs/adr-014-lsp-client.md`.
@@ -42,5 +44,6 @@ pub mod framing;
 pub mod kestrel_api;
 pub mod lsp_conf;
 pub mod schema;
+pub mod sqls_config;
 pub mod state;
 pub mod utils;

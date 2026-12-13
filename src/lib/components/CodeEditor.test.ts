@@ -851,9 +851,9 @@ test("a change of language ends the server of the language left behind", async (
   );
 });
 
-test("the popup fuses the server's completions ahead of the language's own", async () => {
+test("while the LSP is alive the popup paints only what the server offers", async () => {
   const commands: string[] = [];
-  const running = { state: "running", server: "pyright" };
+  const running = { state: "running", server: "sqls" };
   installBridge((command: string) => {
     commands.push(command);
     if (command === "lsp_open") return running;
@@ -869,7 +869,135 @@ test("the popup fuses the server's completions ahead of the language's own", asy
   const editor = render("ord", SELECT, undefined, { language: "sql", uri: "file:///q.sql" });
   placeCaret(editor, 3);
   await settle(editor, () => offerLabels(editor)[0] === "order_items");
-  assert.deepEqual(offerLabels(editor), ["order_items", "orders", "select"]);
+  assert.deepEqual(
+    offerLabels(editor),
+    ["order_items"],
+    "the server decides what is offered: no fusion with Kestrel's own list",
+  );
   editor.unmount();
   await settle(editor, () => commands.includes("lsp_stop"));
+});
+
+test("the LSP's offers carry the ghost, and Tab takes it into the buffer", async () => {
+  const commands: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "sqls" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    commands.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return {
+        status: running,
+        own: [{ label: "zz_own", kind: 6 }],
+        server: [
+          { label: "users", kind: 7, detail: "table" },
+          { label: "user_id", kind: 5, detail: 'column from "users"' },
+        ],
+      };
+    }
+    return null;
+  });
+  const text = "SELECT * FROM ";
+  const editor = render(text, sqlLanguage, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  }, SCHEMA);
+  placeCaret(editor, text.length);
+  await settle(editor, () => offerLabels(editor).includes("user_id"));
+  assert.deepEqual(offerLabels(editor), ["users", "user_id"]);
+  assert.equal(ghost(editor), "users");
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(inputOf(editor).value, "SELECT * FROM users");
+  assert.equal(ghost(editor), null);
+  editor.unmount();
+  await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+test("Enter takes the row the arrows landed on, and Escape closes the box untouched", async () => {
+  const commands: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "sqls" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    commands.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      return {
+        status: running,
+        own: [],
+        server: [
+          { label: "users", kind: 7, detail: "table" },
+          { label: "user_id", kind: 5, detail: 'column from "users"' },
+        ],
+      };
+    }
+    return null;
+  });
+  const text = "SELECT * FROM ";
+  const editor = render(text, sqlLanguage, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  }, SCHEMA);
+  placeCaret(editor, text.length);
+  await settle(editor, () => offerLabels(editor).includes("user_id"));
+  assert.equal(press(editor, "ArrowDown"), true);
+  assert.equal(press(editor, "Enter"), true);
+  assert.equal(inputOf(editor).value, "SELECT * FROM user_id");
+  assert.equal(press(editor, "Escape"), true);
+  assert.equal(popup(editor), null, "Escape closes the box without touching the text");
+  assert.equal(inputOf(editor).value, "SELECT * FROM user_id");
+  editor.unmount();
+  await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+test("with the server gone the popup falls back to the language's own module", async () => {
+  const commands: { command: string; args: Record<string, unknown> }[] = [];
+  const gone = { state: "gone", server: "sqls", reason: "db worker: connection refused" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    commands.push({ command, args });
+    if (command === "lsp_open") return gone;
+    if (command === "lsp_completion") return { status: gone, own: [], server: [] };
+    return null;
+  });
+  const text = "SELECT * FROM ";
+  const editor = render(text, sqlLanguage, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  }, SCHEMA);
+  placeCaret(editor, text.length);
+  await settle(editor, () =>
+    commands.some((call) => call.command === "lsp_completion") &&
+    editor.target.querySelector(".code-editor__lsp")?.textContent?.startsWith("LSP: server gone") ===
+      true,
+  );
+  assert.deepEqual(offerLabels(editor), ["orders", "customers", "active_orders"]);
+  assert.equal(ghost(editor), "orders");
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(inputOf(editor).value, "SELECT * FROM orders");
+  editor.unmount();
+  await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+test("an LSP whose own database connection is down keeps the caret on the module", async () => {
+  const commands: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "sqls" };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    commands.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") return { status: running, own: [], server: [] };
+    return null;
+  });
+  const text = "SELECT * FROM ";
+  const editor = render(text, sqlLanguage, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  }, SCHEMA);
+  placeCaret(editor, text.length);
+  await settle(editor, () => commands.some((call) => call.command === "lsp_completion"));
+  assert.deepEqual(offerLabels(editor), ["orders", "customers", "active_orders"]);
+  assert.equal(ghost(editor), "orders");
+  assert.equal(
+    editor.target.querySelector(".code-editor__lsp")?.textContent,
+    "LSP: sqls",
+    "an empty answer is not a failure to report",
+  );
+  editor.unmount();
+  await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
 });

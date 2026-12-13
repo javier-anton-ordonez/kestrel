@@ -350,11 +350,15 @@ fn the_bridge_runs_a_server_through_the_override_and_leaves_no_child() {
 #[test]
 fn binding_a_sqlite_file_fills_the_cache_and_sql_completion_offers_the_table() {
     let dir = TempDir::new();
+    let config = TempDir::new();
     let path = dir.path().join("kestrel-lsp-bridge.db");
     let seed = rusqlite::Connection::open(&path).expect("abrir la base semilla");
     seed.execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);")
         .expect("sembrar la base");
     drop(seed);
+
+    let _serial = serial_env();
+    let _config = ConfigDirGuard::set(config.path());
 
     let bridge = LspBridge::silent();
     bridge.bind(Some(sqlite_binding("lsp-bridge-test", &path)));

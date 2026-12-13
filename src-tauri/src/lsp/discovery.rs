@@ -24,6 +24,9 @@ struct Candidate {
     args: &'static [&'static str],
 }
 
+/// The binary name of the SQL server chosen in KES-96 (`docs/adr-015-sql-lsp.md`).
+const SQLS_PROGRAM: &str = "sqls";
+
 const PYLSP: Candidate = Candidate {
     program: "pylsp",
     args: &[],
@@ -34,9 +37,9 @@ const PYRIGHT: Candidate = Candidate {
     args: &["--stdio"],
 };
 
-const SQL_LANGUAGE_SERVER: Candidate = Candidate {
-    program: "sql-language-server",
-    args: &["up", "--method", "stdio"],
+const SQLS: Candidate = Candidate {
+    program: SQLS_PROGRAM,
+    args: &[],
 };
 
 /// The languages Kestrel looks an external server up for.
@@ -64,17 +67,22 @@ impl Language {
     fn candidates(self) -> &'static [Candidate] {
         match self {
             Language::Python => &[PYLSP, PYRIGHT],
-            Language::Sql => &[SQL_LANGUAGE_SERVER],
+            Language::Sql => &[SQLS],
         }
     }
 }
 
 /// A launch to run: the resolved binary and the arguments that make it speak
 /// the protocol over its stdio instead of starting a service.
+///
+/// The arguments are owned strings, not static ones: `sqls` takes a `-config`
+/// path that only exists once the active connection has been bound, so the
+/// bridge builds that argument when it plans the launch (KES-97,
+/// `docs/adr-015-sql-lsp.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerCommand {
     pub program: PathBuf,
-    pub args: Vec<&'static str>,
+    pub args: Vec<String>,
 }
 
 /// The first candidate of `language` present on `path`, or `None` when there is
@@ -95,7 +103,11 @@ pub fn discover(language: Language, path: &str) -> Option<ServerCommand> {
             if is_executable_file(&program) {
                 return Some(ServerCommand {
                     program,
-                    args: candidate.args.to_vec(),
+                    args: candidate
+                        .args
+                        .iter()
+                        .map(|arg| (*arg).to_string())
+                        .collect(),
                 });
             }
         }
@@ -149,7 +161,7 @@ mod tests {
 
         let command = discover(Language::Python, &path_of(&[dir.path()])).expect("found");
         assert_eq!(command.program, dir.path().join("pylsp"));
-        assert_eq!(command.args, Vec::<&str>::new());
+        assert_eq!(command.args, Vec::<String>::new());
     }
 
     #[test]
@@ -159,7 +171,7 @@ mod tests {
 
         let command = discover(Language::Python, &path_of(&[dir.path()])).expect("found");
         assert_eq!(command.program, dir.path().join("pyright-langserver"));
-        assert_eq!(command.args, vec!["--stdio"]);
+        assert_eq!(command.args, vec!["--stdio".to_string()]);
     }
 
     #[test]
@@ -204,13 +216,24 @@ mod tests {
     }
 
     #[test]
-    fn sql_looks_for_sql_language_server_in_stdio_mode() {
+    fn sql_looks_for_sqls_with_no_arguments_of_its_own() {
         let dir = TempDir::new("lsp-discovery-sql");
-        put(dir.path(), "sql-language-server", 0o755);
+        put(dir.path(), "sqls", 0o755);
 
         let command = discover(Language::Sql, &path_of(&[dir.path()])).expect("found");
-        assert_eq!(command.program, dir.path().join("sql-language-server"));
-        assert_eq!(command.args, vec!["up", "--method", "stdio"]);
+        assert_eq!(command.program, dir.path().join("sqls"));
+        assert!(
+            command.args.is_empty(),
+            "the -config argument is built by plan()"
+        );
+    }
+
+    #[test]
+    fn sql_language_server_is_no_longer_a_candidate() {
+        let dir = TempDir::new("lsp-discovery-old-sql");
+        put(dir.path(), "sql-language-server", 0o755);
+
+        assert_eq!(discover(Language::Sql, &path_of(&[dir.path()])), None);
     }
 
     #[test]

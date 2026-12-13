@@ -26,6 +26,7 @@
 //! which is why [`LspReply`] keeps them apart.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -42,8 +43,10 @@ use super::client::{
 use super::discovery::{self, Language};
 use super::lsp_conf;
 use super::schema;
+use super::sqls_config;
 use super::state::{ActiveConnection, ConnectionBinding, LspState, SchemaSnapshot};
 use super::{completion, kestrel_api};
+use crate::config::ConnectionEntry;
 
 /// How the status line should paint the language server of a language.
 ///
@@ -196,6 +199,21 @@ struct Slot {
     failure: Option<FailedStart>,
 }
 
+/// What a SQL server launch can take from the generated `sqls.yml`: the file of
+/// the active connection, the reason there is none, or nothing to configure.
+///
+/// The file is a second copy of the connection's credential, so it exists only
+/// while the connection it describes is bound: [`LspBridge::bind`] writes it,
+/// and [`LspBridge::stop_all`] — a connection change and the app's closing hook
+/// — takes it away with everything else it ends (`sqls_config`, KES-97,
+/// `docs/adr-015-sql-lsp.md`).
+#[derive(Debug, Clone)]
+enum SqlsConfig {
+    Missing,
+    Ready(PathBuf),
+    Unusable(String),
+}
+
 impl Plan {
     /// The state of a language with no session: `Stopped` when there is something
     /// to start (lazily, so nothing has been started yet), `NoServer` when there
@@ -225,6 +243,7 @@ impl Plan {
 pub struct LspBridge {
     state: Arc<LspState>,
     slots: Arc<Mutex<HashMap<Language, Slot>>>,
+    sqls: Mutex<SqlsConfig>,
     sink: EventSink,
     start_options: StartOptions,
     /// Where every new start takes its generation from: one bridge-wide counter,
@@ -247,6 +266,7 @@ impl LspBridge {
         Self {
             state: Arc::new(LspState::new()),
             slots: Arc::new(Mutex::new(HashMap::new())),
+            sqls: Mutex::new(SqlsConfig::Missing),
             sink,
             start_options,
             generations: Arc::new(AtomicU64::new(0)),
@@ -284,7 +304,7 @@ impl LspBridge {
                 return failure.status();
             }
         }
-        plan(language).status()
+        self.plan(language).status()
     }
 
     /// Open (or re-open) `uri` in the server of `language` and answer where it is.
@@ -299,7 +319,7 @@ impl LspBridge {
     /// what §7 forbids. The text always reaches a live server: on a first sight
     /// of the document as `didOpen`, and as a full `didChange` afterwards (§7).
     pub fn open(&self, language: Language, uri: &str, text: &str) -> LspStatus {
-        let plan = plan(language);
+        let plan = self.plan(language);
         let (launch, server, generation) = {
             let mut slots = self.slots.lock().expect("poisoned lock");
             if let Some(slot) = slots.get(&language) {
@@ -556,15 +576,36 @@ impl LspBridge {
             key: key.clone(),
             engine,
         };
-        let Some(version) = self.state.set_active_connection(active) else {
+        let version = self.state.set_active_connection(active);
+        let entry = binding.connection;
+        let Some(version) = version else {
+            self.install_sqls(&entry);
             return;
         };
         self.stop_all();
+        self.install_sqls(&entry);
         let state = Arc::clone(&self.state);
-        let entry = binding.connection;
         tauri::async_runtime::spawn(async move {
             schema::refresh_schema(&state, key, version, entry).await;
         });
+    }
+
+    /// Put `sqls`' config file on disk for `entry` and remember what a launch
+    /// can take from it.
+    ///
+    /// The file is rewritten on every bind, so what it describes — including the
+    /// credential inside it — is always the connection active now, and it is
+    /// removed first so an engine with no SQL server (Redis) or an entry that
+    /// cannot be rendered leaves no credential of the previous connection
+    /// behind.
+    fn install_sqls(&self, entry: &ConnectionEntry) {
+        sqls_config::remove();
+        let config = match sqls_config::generate(entry) {
+            Ok(Some(path)) => SqlsConfig::Ready(path),
+            Ok(None) => SqlsConfig::Missing,
+            Err(reason) => SqlsConfig::Unusable(reason),
+        };
+        *self.sqls.lock().expect("poisoned lock") = config;
     }
 
     /// What the completion source reads: the cache, whether it is still loading
@@ -653,6 +694,11 @@ impl LspBridge {
     /// (`client::LspClient::shutdown`). A remembered failure goes with the
     /// sessions: the connection that follows, or the app that follows, is a new
     /// reason to try the server again.
+    ///
+    /// The generated `sqls.yml` goes with them: the credential it holds belongs
+    /// to the connection these sessions served, so the next `bind` writes the
+    /// file of the connection that follows and the app that follows leaves no
+    /// copy on disk at all (KES-97).
     pub fn stop_all(&self) {
         let languages: Vec<Language> = self
             .slots
@@ -664,6 +710,8 @@ impl LspBridge {
         for language in languages {
             self.stop(language);
         }
+        sqls_config::remove();
+        *self.sqls.lock().expect("poisoned lock") = SqlsConfig::Missing;
     }
 
     /// A status of a call that failed while a session exists: the server is named
@@ -734,6 +782,76 @@ impl LspBridge {
     fn emit(&self, event: BridgeEvent) {
         (self.sink)(event);
     }
+
+    /// What to run for `language`: the user's override first, PATH discovery after it.
+    ///
+    /// The override wins when it names a server for the language. A file that is
+    /// there but unusable is not silence — its complaint travels in `note` and is
+    /// shown by the status line (§8) — and discovery still answers, so a broken
+    /// override does not cost the user the server they do have.
+    ///
+    /// The SQL server carries one more condition on top of being found: the
+    /// generated `sqls.yml` of the active connection ([`SqlsConfig`]). `sqls`
+    /// keeps its own database connection, so without that file there is nothing
+    /// it could complete against and nothing is launched — an engine with no SQL
+    /// server (Redis), no connection bound yet, or an entry that cannot name its
+    /// database all land there, and the editor keeps answering from Kestrel's
+    /// own source.
+    ///
+    /// The plan **reads** the environment and never writes it: the override file
+    /// is read, the PATH is read through [`crate::python::path_env`], and no
+    /// variable is touched. The only lock on that way is the shared PATH lock,
+    /// which the PATH accessor takes under `cargo test` (KES-55).
+    fn plan(&self, language: Language) -> Plan {
+        let mut note = None;
+        match lsp_conf::read(&lsp_conf::override_path()) {
+            Ok(Some(override_file)) => {
+                if let Some(spec) = override_file.server_for(language) {
+                    return Plan {
+                        launch: Some(ServerLaunch::from(spec)),
+                        server: Some(spec.program.clone()),
+                        note: None,
+                    };
+                }
+            }
+            Ok(None) => {}
+            Err(reason) => note = Some(reason),
+        }
+        let Some(mut command) = discovery::discover(language, &process_path()) else {
+            return Plan {
+                launch: None,
+                server: None,
+                note,
+            };
+        };
+        if language == Language::Sql {
+            match self.sqls.lock().expect("poisoned lock").clone() {
+                SqlsConfig::Ready(path) => {
+                    command.args.push("-config".to_string());
+                    command.args.push(path.display().to_string());
+                }
+                SqlsConfig::Unusable(reason) => {
+                    return Plan {
+                        launch: None,
+                        server: None,
+                        note: Some(with_note(reason, &note)),
+                    };
+                }
+                SqlsConfig::Missing => {
+                    return Plan {
+                        launch: None,
+                        server: None,
+                        note,
+                    };
+                }
+            }
+        }
+        Plan {
+            launch: Some(ServerLaunch::from(&command)),
+            server: Some(command.program.display().to_string()),
+            note,
+        }
+    }
 }
 
 /// The process PATH as discovery wants it: the single accessor
@@ -747,46 +865,6 @@ fn process_path() -> String {
     crate::python::path_env()
         .and_then(|path| path.into_string().ok())
         .unwrap_or_default()
-}
-
-/// What to run for `language`: the user's override first, PATH discovery after it.
-///
-/// The override wins when it names a server for the language. A file that is
-/// there but unusable is not silence — its complaint travels in `note` and is
-/// shown by the status line (§8) — and discovery still answers, so a broken
-/// override does not cost the user the server they do have.
-///
-/// The plan **reads** the environment and never writes it: the override file
-/// is read, the PATH is read through [`crate::python::path_env`], and no
-/// variable is touched. The only lock on that way is the shared PATH lock,
-/// which the PATH accessor takes under `cargo test` (KES-55).
-fn plan(language: Language) -> Plan {
-    let mut note = None;
-    match lsp_conf::read(&lsp_conf::override_path()) {
-        Ok(Some(override_file)) => {
-            if let Some(spec) = override_file.server_for(language) {
-                return Plan {
-                    launch: Some(ServerLaunch::from(spec)),
-                    server: Some(spec.program.clone()),
-                    note: None,
-                };
-            }
-        }
-        Ok(None) => {}
-        Err(reason) => note = Some(reason),
-    }
-    match discovery::discover(language, &process_path()) {
-        Some(command) => Plan {
-            launch: Some(ServerLaunch::from(&command)),
-            server: Some(command.program.display().to_string()),
-            note,
-        },
-        None => Plan {
-            launch: None,
-            server: None,
-            note,
-        },
-    }
 }
 
 /// The reason a degraded status line shows: what happened, plus the override's
@@ -984,7 +1062,7 @@ mod tests {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
         }
 
-        let plan = plan(Language::Python);
+        let plan = LspBridge::silent().plan(Language::Python);
         let launch = plan.launch.expect("the override launches");
         assert_eq!(
             launch.program,
@@ -1006,7 +1084,7 @@ mod tests {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
         }
 
-        let plan = plan(Language::Python);
+        let plan = LspBridge::silent().plan(Language::Python);
         assert_eq!(
             plan.launch.expect("discovery launches").program,
             path.path().join("pylsp")
@@ -1030,7 +1108,7 @@ mod tests {
             std::env::set_var("KESTREL_CONFIG_DIR", config.path());
         }
 
-        let plan = plan(Language::Python);
+        let plan = LspBridge::silent().plan(Language::Python);
         assert_eq!(
             plan.launch.expect("discovery launches").program,
             path.path().join("pylsp")
@@ -1160,6 +1238,12 @@ mod tests {
     #[test]
     fn unbinding_clears_the_active_connection() {
         let dir = TempDir::new("lsp-bridge-unbind");
+        let config = TempDir::new("lsp-bridge-unbind-config");
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
         let bridge = LspBridge::silent();
 
         bridge.bind(Some(sqlite_binding(
@@ -1173,6 +1257,138 @@ mod tests {
         assert_eq!(snapshot.engine, None);
         assert!(snapshot.cache.is_none());
         assert!(!snapshot.loading);
+    }
+
+    fn redis_binding(id: &str) -> ConnectionBinding {
+        ConnectionBinding {
+            connection: ConnectionEntry {
+                id: id.to_string(),
+                name: "lsp bridge redis test".to_string(),
+                engine: EngineKind::Redis,
+                host: "127.0.0.1".to_string(),
+                port: Some(6379),
+                username: None,
+                password: None,
+                database: None,
+                path: None,
+            },
+            catalog: None,
+            schema: None,
+        }
+    }
+
+    fn mode(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .expect("el fichero existe")
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    #[test]
+    fn sql_launch_carries_the_generated_config_of_the_active_connection() {
+        let config = TempDir::new("lsp-bridge-sqls");
+        let path = TempDir::new("lsp-bridge-sqls-path");
+        let db = TempDir::new("lsp-bridge-sqls-db");
+        write_executable(&path.path().join("sqls"));
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::set(path.path().as_os_str());
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
+        let bridge = LspBridge::silent();
+
+        assert_eq!(
+            bridge.status(Language::Sql).state,
+            LspStatusState::NoServer,
+            "sin conexión atada no hay sqls que lanzar: no hay nada que completar"
+        );
+
+        let database = db.path().join("shop.db");
+        bridge.bind(Some(sqlite_binding(
+            "kes97-sqls",
+            &database.display().to_string(),
+        )));
+
+        let file = sqls_config::path_in(config.path());
+        let body = std::fs::read_to_string(&file).expect("sqls.yml se genera al atar");
+        assert!(body.contains("driver: sqlite3"), "{body}");
+        assert!(body.contains(&database.display().to_string()), "{body}");
+        assert_eq!(mode(&file), 0o600, "la credencial es del dueño");
+
+        let plan = bridge.plan(Language::Sql);
+        let launch = plan.launch.expect("con la conexión atada, sqls se lanza");
+        assert_eq!(launch.program, path.path().join("sqls"));
+        assert_eq!(
+            launch.args,
+            vec![
+                std::ffi::OsString::from("-config"),
+                std::ffi::OsString::from(file.display().to_string()),
+            ],
+            "el -config lo construye plan(), no el override (KES-97)"
+        );
+        assert_eq!(bridge.status(Language::Sql).state, LspStatusState::Stopped);
+
+        bridge.bind(None);
+        assert!(
+            !file.exists(),
+            "al desatar la conexión se borra el fichero con la credencial"
+        );
+        assert_eq!(bridge.status(Language::Sql).state, LspStatusState::NoServer);
+    }
+
+    #[test]
+    fn redis_keeps_the_sql_server_out_and_takes_the_previous_config_with_it() {
+        let config = TempDir::new("lsp-bridge-sqls-redis");
+        let path = TempDir::new("lsp-bridge-sqls-redis-path");
+        let db = TempDir::new("lsp-bridge-sqls-redis-db");
+        write_executable(&path.path().join("sqls"));
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::set(path.path().as_os_str());
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
+        let bridge = LspBridge::silent();
+        let file = sqls_config::path_in(config.path());
+
+        bridge.bind(Some(sqlite_binding(
+            "kes97-before-redis",
+            &db.path().join("shop.db").display().to_string(),
+        )));
+        assert!(file.exists());
+
+        bridge.bind(Some(redis_binding("kes97-redis")));
+        assert!(
+            !file.exists(),
+            "Redis no tiene servidor SQL: la credencial de la conexión anterior no se queda"
+        );
+        assert_eq!(bridge.status(Language::Sql).state, LspStatusState::NoServer);
+        bridge.bind(None);
+    }
+
+    #[test]
+    fn a_connection_that_cannot_name_its_database_reports_it_instead_of_launching() {
+        let config = TempDir::new("lsp-bridge-sqls-unusable");
+        let path = TempDir::new("lsp-bridge-sqls-unusable-path");
+        write_executable(&path.path().join("sqls"));
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        let _path = crate::python::PathGuard::set(path.path().as_os_str());
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
+        let bridge = LspBridge::silent();
+
+        bridge.bind(Some(sqlite_binding("kes97-unusable", "")));
+        let plan = bridge.plan(Language::Sql);
+        assert!(plan.launch.is_none(), "sin fichero no hay lanzamiento");
+        let note = plan.note.expect("lo que falta se explica");
+        assert!(note.contains("database path"), "{note}");
+        assert!(!sqls_config::path_in(config.path()).exists());
+        bridge.bind(None);
     }
 
     #[test]
