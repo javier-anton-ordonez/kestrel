@@ -1839,6 +1839,22 @@
         "Tests: unidad del adaptador LSP<->popup con un falso LSP (sin red, sin proceso real) y prueba de degradacion; gates npm test, npm run build, npm run check:ts, npm run check; baseline cargo completa (build, test, clippy -D warnings, fmt --check).",
         "Cero comentarios en cuerpos de funcion; backlog canonico."
       ]
+    },
+    {
+      "id": "KES-98",
+      "nombre": "Seleccion del editor SQL ilegible (azul oscuro sobre gris)",
+      "descripcion": "El color de seleccion del editor tapa el texto seleccionado en vez de marcarlo.\n\nPeticion del usuario 2026-12-13 (verbatim): \"el colo que usa para marcar las palabras que se han marcado, es muy orcuro es un azul sobre gris muy feo que no deja ver la palabra\".\nLocalizacion del pm: `src/lib/components/CodeEditor.svelte:759` -> `.code-editor__layer--input::selection { background: var(--accent-pressed); }` con `--accent-pressed: #1745b8` (app.css:35) es un azul OSCURO sobre la superficie gris del editor y opaca el texto de la capa de resaltado. El `::selection` global de `app.css:119` usa `rgba(40,104,246,0.28)` (mas claro) — decidir si se unifican. Nota: el input del editor tiene `color: transparent` (el texto visible vive en la capa `--highlight`), asi que cualquier `background` de seleccion que quede por encima de esa capa tapa la palabra: revisar el stacking ademas del color.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Seleccionar texto en el editor SQL deja la palabra perfectamente legible: el background de seleccion contrasta con el texto de la capa `--highlight` sin opacarlo (revisar stacking, no solo el color).",
+        "El tono elegido es consistente con la paleta de la app (superficie gris, `--accent*`) y no un azul oscuro sobre gris; si se unifica con el `::selection` global de app.css, ambos quedan coherentes.",
+        "La seleccion en el resto de la app (inputs, tablas, textos) sigue legible — si se toca el `::selection` global, comprobarlo.",
+        "Tests: gates npm test, npm run build, npm run check:ts, npm run check; cargo fmt --check (no deberia tocar Rust). Cero comentarios en cuerpos; backlog canonico."
+      ]
     }
   ]
 }
