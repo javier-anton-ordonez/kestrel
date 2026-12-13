@@ -72,6 +72,12 @@ Agents live in `.opencode/agents/`. Roles:
 - **git-manager**: repo mechanics (branches, push, PRs) and GitHub issue triage handed to `pm` for `backlog.json`.
 - **meta**: harness maintainer. **Only** authorized to edit `AGENTS.md`, `.opencode/agents/*` and harness config.
 
+**Dead subagent → relaunch from scratch.** When a subagent dies mid-task — credit limit (`Free usage limit reached`), crash, lost session, any cause — the relaunching agent (normally `pm`) must **not** estimate where it left off and continue from there. Instead:
+
+- **Discard the partial report** of the dead subagent (if one exists): it is an interrupted run, not a verified resume point, and treating it as one skips steps silently.
+- **Write a new, complete prompt from the beginning**: same as a fresh spawn — ticket id, acceptance criteria, baseline commands — never a "continue from step N" prompt.
+- **Verify repo evidence first**: if the task could have left traces (commits, files, branches), check them with `git status` / `git log` before relaunching so the fresh run doesn't duplicate work — but trust only what is actually in the repo. No evidenced progress in the repo = assume zero progress, no exceptions.
+
 Any GitHub→backlog intake (only if a remote is configured later) is unidirectional and goes through `pm` — never into a third-party tracker.
 
 **`.opencode/agents/<role>.md` is the single source of truth for a role.** Do not duplicate a role as an OpenCode *skill*: `.agents/skills/` and `.claude/skills/` are auto-discovered project sources (the ID comes from the path, not the frontmatter `name`), so a copy there is loaded and advertised to the model as a second, parallel definition of that role — and it rots silently, since nothing derives it from the agent. A skill is for reusable *task* knowledge (how to cut a release, how to run a migration), not for re-describing a role that already has an agent. If a duplicate of an existing role shows up, that is drift: report it to `meta` (or `@meta`) instead of editing it.
