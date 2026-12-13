@@ -198,4 +198,4 @@ popup offers (14):
   tablas; **no ofrece columnas** en WHERE ni en la lista del SELECT (el parser
   de contexto que arreglaria esto esta commiteado en `release` desde
   2026-09-27 pero **sin publicar**: el ultimo npm sigue siendo 1.7.1 de
-  2024-11-14 y el ultimo tag de GitHub es v1.7.0 de 2023 sin assets).
+  2024-11-14; la ultima Release de GitHub es v1.7.0 de 2023 sin assets y el tag v1.7.1 (2024-11-14) existe sin Release asociada).
