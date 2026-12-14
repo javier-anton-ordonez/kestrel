@@ -8,7 +8,7 @@
  * instead of covering what the user is typing.
  *
  * `CodeEditor.svelte` reports the caret's line, how far the text has scrolled,
- * how many rows the box is offering and how tall the visible area is, and paints
+ * how many rows the box shows at once and how tall the visible area is, and paints
  * the answer; the arithmetic that turns those into a place lives here, where it
  * can be checked without a webview.
  *
@@ -41,7 +41,7 @@ export interface PopupFrame {
   caretLine: number;
   /** How far the text has scrolled up, in pixels. */
   scrollTop: number;
-  /** How many rows the box is offering. */
+  /** How many rows the box shows at once; the offers beyond them scroll beneath. */
   rows: number;
   /** The visible height of the text area, in pixels; `Infinity` while unmeasured. */
   viewportHeight: number;

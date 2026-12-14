@@ -5,6 +5,13 @@
 // splices the ghost at the caret and applies the placement it is given. The
 // caret's pixel position, the overlay's alignment and the box's real position on
 // screen stay manual verification.
+//
+// The harness injects no stylesheet either — a component's `<style>` never
+// reaches the document here — so what the box declares in CSS is checked by
+// reading the rule out of the source, and what it does at runtime is checked
+// through the DOM the harness does have: the height it caps itself to, the rows
+// it renders, the `scrollIntoView` it asks for and the scroll position it keeps.
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadComponent, mountComponent, setInvoke } from "../testing/componentHarness.ts";
@@ -16,6 +23,7 @@ import type { SchemaTree } from "../types.ts";
 import {
   EDITOR_LINE_HEIGHT,
   POPUP_GAP,
+  POPUP_ROW_HEIGHT,
   caretTop,
   popupHeight,
 } from "../editorPopup.ts";
@@ -61,6 +69,9 @@ const SELECT_OR_SET: EditorLanguage = languageOf([
 ]);
 const EIGHT: EditorLanguage = languageOf(
   Array.from({ length: 8 }, (_, index) => ({ label: `name${index}`, kind: "column" as const })),
+);
+const SIXTY: EditorLanguage = languageOf(
+  Array.from({ length: 60 }, (_, index) => ({ label: `name${index}`, kind: "column" as const })),
 );
 
 const SCHEMA: SchemaTree = {
@@ -177,6 +188,51 @@ function offerLabels(editor: Editor): string[] {
   return editor
     .queryAll(".code-editor__offer-label")
     .map((element) => element.textContent ?? "");
+}
+
+function offerRows(editor: Editor): HTMLElement[] {
+  return editor.queryAll<HTMLElement>(".code-editor__offer");
+}
+
+function activeOfferLabel(editor: Editor): string {
+  return editor.query(".code-editor__offer.is-active .code-editor__offer-label")?.textContent ?? "";
+}
+
+/**
+ * Record every `scrollIntoView` the DOM answers to, on the prototype that
+ * defines it — the one a row reaches by inheritance — so a test can see which
+ * row the component asked to bring into view, as its label. The original
+ * method goes back on `restore`, which every caller runs in a `finally`: the
+ * patch belongs to one test, not to the suite.
+ *
+ * The rows are compared by label, never as elements: formatting a happy-dom
+ * element into an assertion message walks getters that do not terminate, and a
+ * failing assertion would hang the suite instead of reporting.
+ */
+function spyOnScrollIntoView(): {
+  calls: { label: string; block: unknown }[];
+  restore: () => void;
+} {
+  let prototype: object | null = Object.getPrototypeOf(document.createElement("div"));
+  while (prototype !== null && !Object.prototype.hasOwnProperty.call(prototype, "scrollIntoView")) {
+    prototype = Object.getPrototypeOf(prototype);
+  }
+  assert.ok(prototype !== null, "the DOM answers scrollIntoView");
+  const target = prototype as { scrollIntoView?: (options?: unknown) => void };
+  const original = target.scrollIntoView;
+  const calls: { label: string; block: unknown }[] = [];
+  target.scrollIntoView = function (this: Element, options?: unknown) {
+    calls.push({
+      label: this.querySelector(".code-editor__offer-label")?.textContent ?? "",
+      block: (options as { block?: unknown } | undefined)?.block,
+    });
+  };
+  return {
+    calls,
+    restore: () => {
+      target.scrollIntoView = original;
+    },
+  };
 }
 
 /** The shape the event module reads a listener's callback out of. */
@@ -522,6 +578,106 @@ test("the box starts under the caret's own line and is as tall as its rows", () 
     `${caretTop(1, 0) + EDITOR_LINE_HEIGHT + POPUP_GAP}px`,
   );
   assert.equal((box as HTMLElement).style.maxHeight, `${popupHeight(8)}px`);
+  editor.unmount();
+});
+
+test("the box holds fifty offers behind a window of eight rows", () => {
+  const editor = render("name", SIXTY);
+  placeCaret(editor, 4);
+  const box = popup(editor);
+  assert.ok(box, "the popup opens on a word under the caret");
+  assert.equal(
+    offerLabels(editor).length,
+    50,
+    "the cap bounds the list, not the rows the reader can reach",
+  );
+  assert.equal(
+    (box as HTMLElement).style.maxHeight,
+    `${popupHeight(8)}px`,
+    "the window stays eight rows tall whatever the list holds",
+  );
+  editor.unmount();
+});
+
+test("the box scrolls its list instead of growing over the editor", () => {
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const rule = source.match(/\.code-editor__popup\s*\{[^}]*\}/);
+  assert.ok(rule, "the popup keeps a rule of its own");
+  assert.match(
+    rule[0],
+    /overflow-y:\s*auto/,
+    "what the height leaves out has to be reachable by scrolling",
+  );
+});
+
+test("the arrows walk the whole list and bring the row they land on into view", () => {
+  const editor = render("name", SIXTY);
+  placeCaret(editor, 4);
+  assert.ok(popup(editor), "the popup opens on a word under the caret");
+  const spy = spyOnScrollIntoView();
+  try {
+    for (let step = 0; step < 9; step += 1) {
+      assert.equal(press(editor, "ArrowDown"), true);
+    }
+    assert.ok(offerRows(editor)[9], "the ninth row is in the list");
+    assert.equal(
+      activeOfferLabel(editor),
+      "name9",
+      "the selection leaves the eight rows the window shows",
+    );
+    assert.equal(
+      spy.calls.at(-1)?.label,
+      "name9",
+      "the row past the window is the one asked to stay in view",
+    );
+    assert.equal(
+      spy.calls.at(-1)?.block,
+      "nearest",
+      "the ask is nearest: a row already in view is left where it is",
+    );
+
+    for (let step = 0; step < 40; step += 1) {
+      assert.equal(press(editor, "ArrowDown"), true);
+    }
+    assert.equal(activeOfferLabel(editor), "name49", "the last offer is reachable");
+    assert.equal(spy.calls.at(-1)?.label, "name49", "the last row is brought into view");
+    assert.equal(press(editor, "ArrowDown"), true);
+    assert.equal(activeOfferLabel(editor), "name0", "the walk still wraps at the end");
+  } finally {
+    spy.restore();
+  }
+  editor.unmount();
+});
+
+test("the wheel scrolls the list without moving the selection", () => {
+  const editor = render("name", SIXTY);
+  placeCaret(editor, 4);
+  const box = popup(editor) as HTMLElement | null;
+  assert.ok(box, "the popup opens on a word under the caret");
+  const before = activeOfferLabel(editor);
+  const wheel = new (domWindow(editor).Event)("wheel", { bubbles: true, cancelable: true });
+  box.dispatchEvent(wheel);
+  editor.flush();
+  assert.equal(wheel.defaultPrevented, false, "the wheel belongs to the box's own scroll");
+  assert.equal(activeOfferLabel(editor), before, "scrolling never moves the selection");
+  box.scrollTop = 5 * POPUP_ROW_HEIGHT;
+  editor.flush();
+  assert.equal(box.scrollTop, 5 * POPUP_ROW_HEIGHT, "the box keeps the scroll the wheel gave it");
+  assert.equal(activeOfferLabel(editor), before, "the selection follows the keys alone");
+  editor.unmount();
+});
+
+test("a row past the window is taken by a click like any other", () => {
+  const editor = render("name", SIXTY);
+  placeCaret(editor, 4);
+  const rows = offerRows(editor);
+  assert.equal(rows.length, 50);
+  rows[12]?.dispatchEvent(
+    new (domWindow(editor).MouseEvent)("mousedown", { bubbles: true, cancelable: true }),
+  );
+  editor.flush();
+  assert.equal(inputOf(editor).value, "name12");
+  assert.equal(ghost(editor), null);
   editor.unmount();
 });
 

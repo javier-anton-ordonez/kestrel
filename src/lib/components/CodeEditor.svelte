@@ -30,6 +30,12 @@
   The rules behind the key table and the keyboard's way out are in
   `docs/adr-013-editor-vim-core.md`.
 
+  The box shows a fixed window of its list — eight rows, the height it has
+  always had — while it holds up to fifty offers and scrolls the rest under
+  them: the wheel moves the list without touching the selection, the arrows walk
+  the whole of it and the row they land on is asked to stay in view, so the cap
+  bounds the list and never what the reader can reach.
+
   The editor can also be one document of a language server, which is the `lsp`
   prop's decision and not this component's: the prop names the document, and what
   the component does with it is tell the server what the text and the caret are,
@@ -73,7 +79,12 @@
   import type { SchemaTree } from "../types";
 
   const GUTTER_WIDTH = 44;
-  const POPUP_MAX = 8;
+
+  /** The most offers the box holds: a bound on the list, never on what is reachable. */
+  const POPUP_LIMIT = 50;
+
+  /** How many rows of the list are on screen at once; the rest scroll under them. */
+  const POPUP_VISIBLE_ROWS = 8;
 
   /**
    * How long the editor waits before telling the language server about the
@@ -125,6 +136,7 @@
   let active = $state(0);
   let input: HTMLTextAreaElement | undefined = $state();
   let frame: HTMLDivElement | undefined = $state();
+  let popupBox: HTMLDivElement | undefined = $state();
   let vim = $state<VimState>(initialVimState());
   let lspStatusState = $state<LspStatus | null>(null);
   let lspServer = $state<Completion[]>([]);
@@ -184,7 +196,7 @@
       : popupOffers(
           { alive: lspStatusState?.state === "running", server: lspServer, own: lspOwn },
           language.completionAt(text, caret, schema),
-          POPUP_MAX,
+          POPUP_LIMIT,
         ),
   );
 
@@ -197,7 +209,12 @@
   const lspText = $derived(lspDocument === null ? null : lspStatusText(lspStatusState));
   const diagnosticLines = $derived(shownDiagnostics(text, diagnostics));
   const placement = $derived(
-    placePopup({ caretLine, scrollTop, rows: offers.length, viewportHeight: frameHeight() }),
+    placePopup({
+      caretLine,
+      scrollTop,
+      rows: Math.min(offers.length, POPUP_VISIBLE_ROWS),
+      viewportHeight: frameHeight(),
+    }),
   );
 
   /**
@@ -446,6 +463,20 @@
     active = 0;
   });
 
+  /**
+   * The row the selection sits on stays inside the window: the arrows walk a
+   * list longer than the box shows, and a selection scrolled out of sight is a
+   * selection the reader cannot see. `nearest` leaves a row that is already
+   * visible where it is, so opening the box never moves it.
+   */
+  $effect(() => {
+    const box = popupBox;
+    const index = active;
+    if (box === undefined || index >= offers.length) return;
+    const row = box.querySelector<HTMLElement>(".code-editor__offer.is-active");
+    row?.scrollIntoView({ block: "nearest" });
+  });
+
   function edited() {
     if (input === undefined) return;
     caret = input.selectionStart;
@@ -629,6 +660,7 @@
     {#if offers.length > 0}
       <div
         class="code-editor__popup"
+        bind:this={popupBox}
         style:top={`${placement.top}px`}
         style:max-height={`${placement.maxHeight}px`}
         role="listbox"
