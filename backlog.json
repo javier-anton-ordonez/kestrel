@@ -1876,6 +1876,24 @@
         "NB-12: el test lspSqlFlow:88-92 (fixture contra si mismo) se sustituye por una comparacion real con el transcript o se elimina.",
         "Baseline completa cargo (build, test, clippy -D warnings, fmt) + frontend (npm test, build, check:ts, check); cero comentarios en cuerpos; backlog canonico. Sin cambios de comportamiento visible: el popup y la degradacion de KES-97 siguen identicos."
       ]
+    },
+    {
+      "id": "KES-100",
+      "nombre": "Highlighter: SELECT con fondo azul (seleccion fantasma o estilo opaco)",
+      "descripcion": "El editor SQL pinta `SELECT` con un fondo azul solido en lugar del color de keyword (morado #c792ea). Peticion del usuario 2026-12-14 (verbatim): \"ahi un ejemplo y prueba de como esta mal el hightlighter del editor\" (captura: fichero SQL/name.sql, linea `SELECT users.id from users;` — SELECT en blanco sobre azul, `from` en su color, resto normal), y confirmacion del usuario: el fallo es \"SELECT con fondo azul raro ... y eso pasa sin haber seleccionado nada\".\n\nDiagnostico previo del pm (sin tocar codigo): NINGUN token tiene background en el componente (`.code-token--*` solo declara `color`; no hay highlight de busqueda, no hay marcado de sentencia ejecutada, el unico `background` sobre codigo es `.code-editor__layer--input::selection { background: var(--accent-pressed) }` (CodeEditor.svelte:795-797) con `--accent-pressed: #1745b8` (app.css:35), opaco: tapa el color del token de abajo y el texto seleccionado se pinta blanco por el UA). Es decir, el azul SOLO puede salir de ahi. Hipotesis a descartar/confirmar en la reproduccion: (H1) algo deja una seleccion de 0..6 sin que el usuario seleccione (candidatos: paths de apertura de fichero, aceptacion de completado — `accept()` colapsa el caret, revisar el resto); (H2) hay seleccion real (doble clic) y el problema es el estilo: opaco y de un azul que \"no deja ver la palabra\" (relacion directa con KES-98, que ya ficha ese mismo color de seleccion); (H3) el highlight layer y el input layer se desalinean y lo que se ve como fondo es otra cosa — descartado por inspeccion, pero verificar en runtime.\n\nRelacion: KES-98 (color de seleccion ilegible) puede ser EL MISMO defecto visto desde otro angulo: si la reproducccion muestra que siempre hay seleccion y el malestar es el color, se cierra este por duplicado de KES-98 y KES-98 se enriquece con esta captura; si hay seleccion fantasma, este ticket es el fix y KES-98 queda subsumido. El pm decidira al cerrar.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Reproduccion documentada: abrir un fichero SQL guardado sin interaccion y comprobar si `SELECT` lleva fondo azul; si no aparece, reproducir el escenario de la captura (aceptar completado, ejecutar, cambiar de fichero, etc.) y aislar que deja la seleccion 0..6. El informe incluye el paso exacto que lo provoca (o la demostracion de que no hay seleccion y el color viene de otro sitio).",
+        "Fix del mecanismo real encontrado en la reproduccion: o bien ninguna seleccion programmatica/inesperada queda al abrir/aceptar/ejecutar, o bien el estilo de seleccion del editor usa un azul translucido que deja ver el color del keyword por debajo (decision de diseno del pm: translucido, tipo `rgba(accent, 0.35)`, nunca opaco).",
+        "El keyword `SELECT` se ve morado (#c792ea) en el estado normal sin seleccion; con seleccion, la palabra sigue siendo legible (no blanco sobre azul solido).",
+        "Relacion con KES-98 resuelta sin solapamiento: si el fix de este ticket arregla tambien el color de seleccion, KES-98 se cierra por duplicado con nota; si no, quedan independientes y este no toca el color, solo la seleccion fantasma.",
+        "Sin regresiones: el resto de colores de tokens (strings, numeros, comentarios, identificadores), el contrato del popup (KES-95 scroll, KES-97 orden LSP), Tab/Enter/Escape y los tests existentes siguen verdes; `contrast.test.ts` (WCAG AA de los colores de sintaxis) sigue en verde si se toca algun color.",
+        "Tests: al menos uno que falle en rojo antes del fix (seleccion fantasma simulada o asercion del estilo de seleccion), gates npm test, npm run build, npm run check:ts, npm run check; cargo fmt --check (no deberia tocar Rust). Cero comentarios en cuerpos; backlog canonico."
+      ]
     }
   ]
 }
