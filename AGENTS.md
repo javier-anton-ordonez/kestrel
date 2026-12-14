@@ -72,11 +72,16 @@ Agents live in `.opencode/agents/`. Roles:
 - **git-manager**: repo mechanics (branches, push, PRs) and GitHub issue triage handed to `pm` for `backlog.json`.
 - **meta**: harness maintainer. **Only** authorized to edit `AGENTS.md`, `.opencode/agents/*` and harness config.
 
-**Dead subagent → relaunch from scratch.** When a subagent dies mid-task — credit limit (`Free usage limit reached`), crash, lost session, any cause — the relaunching agent (normally `pm`) must **not** estimate where it left off and continue from there. Instead:
+**Dead subagent → resume from its stop point, or relaunch from scratch.** When a subagent dies mid-task — credit limit (`Free usage limit reached`), crash, lost session, any cause — the relaunching agent (normally `pm`) must **not estimate** where it left off on its own. Pick the branch by how clear the history of the run is:
 
-- **Discard the partial report** of the dead subagent (if one exists): it is an interrupted run, not a verified resume point, and treating it as one skips steps silently.
-- **Write a new, complete prompt from the beginning**: same as a fresh spawn — ticket id, acceptance criteria, baseline commands — never a "continue from step N" prompt.
-- **Verify repo evidence first**: if the task could have left traces (commits, files, branches), check them with `git status` / `git log` before relaunching so the fresh run doesn't duplicate work — but trust only what is actually in the repo. No evidenced progress in the repo = assume zero progress, no exceptions.
+- **Clear history of the stop point** — a partial report, or verifiable traces, stating which gates it ran and with what numbers, what it restored, and what it was doing when it died: **continue from that exact pending step.**
+  - **Paste that history into a new prompt**: what was already done with its results, what was restored, and the step it died on. Never a bare "continue where you left off" — the pasted history is what makes the resume safe, not the old session.
+  - **Verify the repo against the history first**: `git status` / `git log`, and that everything it claimed to restore is actually restored (revert present, scratch files gone, branch state as claimed). Where the repo contradicts the history, that point is unknown → treat it under the from-scratch branch below.
+  - Resume exactly at the pending step; do not redo the steps the history shows as done.
+- **No clear history of what it left** — no usable partial report, or one that cannot be matched to repo state: **relaunch from scratch.**
+  - **Discard the partial report** (if one exists): it is an interrupted run, not a verified resume point, and treating it as one skips steps silently.
+  - **Write a new, complete prompt from the beginning**: same as a fresh spawn — ticket id, acceptance criteria, baseline commands — never a "continue from step N" prompt.
+  - **Verify repo evidence first**: if the task could have left traces (commits, files, branches), check them with `git status` / `git log` before relaunching so the fresh run doesn't duplicate work — but trust only what is actually in the repo. No evidenced progress in the repo = assume zero progress, no exceptions.
 
 Any GitHub→backlog intake (only if a remote is configured later) is unidirectional and goes through `pm` — never into a third-party tracker.
 
