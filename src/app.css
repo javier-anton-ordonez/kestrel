@@ -89,6 +89,11 @@
   /* Focus ring (spec §6) */
   --focus-ring: 0 0 0 2px rgba(40, 104, 246, 0.16);
 
+  /* Text selection — the single source behind both consumers (the global
+     ::selection and the editor's own layer). Translucent on purpose: an opaque
+     fill hides the glyphs it marks. */
+  --selection-background: rgba(40, 104, 246, 0.35);
+
   --transition: 120ms ease;
 }
 
@@ -117,7 +122,7 @@ body {
 }
 
 ::selection {
-  background: rgba(40, 104, 246, 0.28);
+  background: var(--selection-background);
 }
 
 /* Form controls take their typography from the UA stylesheet, so without this

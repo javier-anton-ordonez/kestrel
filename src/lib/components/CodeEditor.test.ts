@@ -1243,9 +1243,15 @@ test("the vim keys keep the caret collapsed: the core never opens a selection of
 
 test("the selection painted over the code is translucent, so the keyword below stays visible", () => {
   const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../../app.css", import.meta.url), "utf8");
   const rule = source.match(/\.code-editor__layer--input::selection\s*\{[^}]*\}/);
   assert.ok(rule, "the editor declares the selection drawn over its own text");
-  const background = /background:\s*([^;]+);/.exec(rule[0])?.[1]?.trim() ?? "";
+  const declared = /background:\s*([^;]+);/.exec(rule[0])?.[1]?.trim() ?? "";
+  const reference = /var\((--[a-zA-Z0-9-]+)\)/.exec(declared)?.[1];
+  const background =
+    reference === undefined
+      ? declared
+      : (new RegExp(`${reference}\\s*:\\s*([^;]+);`).exec(app)?.[1]?.trim() ?? "");
   const alpha = /rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)/.exec(background)?.[1];
   assert.ok(alpha !== undefined, `the selection states its own alpha: ${background}`);
   assert.ok(
@@ -1256,5 +1262,26 @@ test("the selection painted over the code is translucent, so the keyword below s
     rule[0],
     /color:\s*transparent/,
     "the selected glyphs belong to the highlight layer below",
+  );
+});
+
+test("the editor and the rest of the app paint selection from one source at 0.35", () => {
+  const app = readFileSync(new URL("../../app.css", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const token = /--selection-background\s*:\s*([^;]+);/.exec(app)?.[1]?.trim() ?? "";
+  assert.ok(token, "the palette declares the selection colour exactly once, as a token");
+  const alpha = /rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)/.exec(token)?.[1];
+  assert.equal(alpha, "0.35", `the alpha the user approved for the editor: ${token}`);
+  const global = /::selection\s*\{[^}]*\}/.exec(app)?.[0] ?? "";
+  assert.match(
+    global,
+    /background:\s*var\(--selection-background\)/,
+    "the global selection reads the token instead of carrying its own literal",
+  );
+  const editor = /\.code-editor__layer--input::selection\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(
+    editor,
+    /background:\s*var\(--selection-background\)/,
+    "the editor reads the same token, so the two cannot drift apart again",
   );
 });

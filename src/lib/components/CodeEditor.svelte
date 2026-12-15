@@ -793,7 +793,7 @@
   }
 
   .code-editor__layer--input::selection {
-    background: rgba(40, 104, 246, 0.35);
+    background: var(--selection-background);
     color: transparent;
   }
 
