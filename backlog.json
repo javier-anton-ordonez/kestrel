@@ -1860,9 +1860,9 @@
       "id": "KES-99",
       "nombre": "Retoques post-KES-97 (NBs baratos del reviewer)",
       "descripcion": "Ninguno de los NBs bloqueo KES-97, pero este ticket recoge los baratos: docs y tests, sin cambiar comportamiento visible del producto.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P2",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-15",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
