@@ -36,6 +36,7 @@ interface EditorProps {
   label: string;
   hint: string;
   onText: (next: string, caret: number) => void;
+  onRun: (onlyLine: number | null) => void;
   lsp?: { language: string; uri: string } | null;
 }
 
@@ -113,6 +114,7 @@ function render(
       if (editor !== null) editor.props.text = next;
       seen?.push(next);
     },
+    onRun: () => {},
   };
   if (lsp !== undefined) props.lsp = lsp;
   editor = mountComponent<EditorProps>(Editor, props);
@@ -1156,4 +1158,103 @@ test("an LSP whose own database connection is down keeps the caret on the module
   );
   editor.unmount();
   await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+test("a document opened with no interaction carries no selection over its first word", () => {
+  const editor = render("SELECT users.id from users;");
+  const input = inputOf(editor);
+  assert.equal(
+    input.selectionStart,
+    input.selectionEnd,
+    "the caret is collapsed on open, so no selection covers the first word",
+  );
+  editor.unmount();
+});
+
+test("another document arriving collapses the selection the previous one left behind", () => {
+  const editor = render("SELECT 1");
+  const input = inputOf(editor);
+  input.setSelectionRange(0, 6);
+  editor.props.text = "SELECT users.id from users;";
+  editor.flush();
+  assert.equal(input.value, "SELECT users.id from users;", "the new document reaches the textarea");
+  assert.equal(input.selectionStart, 0);
+  assert.equal(input.selectionEnd, 0);
+  editor.unmount();
+});
+
+test("accepting a completion collapses the caret instead of leaving a range over the word", () => {
+  const seen: string[] = [];
+  const editor = render("sel", SELECT, seen);
+  placeCaret(editor, 3);
+  assert.equal(press(editor, "Tab"), true);
+  assert.equal(inputOf(editor).selectionStart, 6);
+  assert.equal(inputOf(editor).selectionEnd, 6);
+
+  const enterSeen: string[] = [];
+  const second = render("sel", SELECT, enterSeen);
+  placeCaret(second, 3);
+  assert.equal(press(second, "Enter"), true);
+  assert.equal(inputOf(second).selectionStart, 6);
+  assert.equal(inputOf(second).selectionEnd, 6);
+  editor.unmount();
+  second.unmount();
+});
+
+test("running the script from the keyboard leaves the selection where the reader left it", () => {
+  const editor = render("SELECT users.id from users;");
+  placeCaret(editor, 0);
+  const input = inputOf(editor);
+  const event = new (domWindow(editor).KeyboardEvent)("keydown", {
+    key: "Enter",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  input.dispatchEvent(event);
+  editor.flush();
+  assert.equal(event.defaultPrevented, true, "Ctrl+Enter is the run shortcut");
+  assert.equal(input.selectionStart, 0);
+  assert.equal(input.selectionEnd, 0);
+  editor.unmount();
+});
+
+test("the vim keys keep the caret collapsed: the core never opens a selection of its own", () => {
+  const editor = render("SELECT users.id from users;");
+  placeCaret(editor, 0);
+  press(editor, "Escape");
+  press(editor, "w");
+  const afterMotion = inputOf(editor);
+  assert.equal(
+    afterMotion.selectionStart,
+    afterMotion.selectionEnd,
+    "a motion lands on a caret",
+  );
+  press(editor, "i");
+  assert.equal(press(editor, "Tab"), true);
+  const afterTab = inputOf(editor);
+  assert.equal(
+    afterTab.selectionStart,
+    afterTab.selectionEnd,
+    "indenting a collapsed caret keeps it collapsed",
+  );
+  editor.unmount();
+});
+
+test("the selection painted over the code is translucent, so the keyword below stays visible", () => {
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const rule = source.match(/\.code-editor__layer--input::selection\s*\{[^}]*\}/);
+  assert.ok(rule, "the editor declares the selection drawn over its own text");
+  const background = /background:\s*([^;]+);/.exec(rule[0])?.[1]?.trim() ?? "";
+  const alpha = /rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)/.exec(background)?.[1];
+  assert.ok(alpha !== undefined, `the selection states its own alpha: ${background}`);
+  assert.ok(
+    Number(alpha) > 0 && Number(alpha) < 1,
+    "an opaque fill hides the keyword underneath it",
+  );
+  assert.match(
+    rule[0],
+    /color:\s*transparent/,
+    "the selected glyphs belong to the highlight layer below",
+  );
 });

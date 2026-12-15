@@ -793,7 +793,8 @@
   }
 
   .code-editor__layer--input::selection {
-    background: var(--accent-pressed);
+    background: rgba(40, 104, 246, 0.35);
+    color: transparent;
   }
 
   .code-token--keyword {
