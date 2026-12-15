@@ -1844,9 +1844,9 @@
       "id": "KES-98",
       "nombre": "Seleccion del editor SQL ilegible (azul oscuro sobre gris)",
       "descripcion": "El color de seleccion del editor tapa el texto seleccionado en vez de marcarlo.\n\nPeticion del usuario 2026-12-13 (verbatim): \"el colo que usa para marcar las palabras que se han marcado, es muy orcuro es un azul sobre gris muy feo que no deja ver la palabra\".\nLocalizacion del pm: `src/lib/components/CodeEditor.svelte:759` -> `.code-editor__layer--input::selection { background: var(--accent-pressed); }` con `--accent-pressed: #1745b8` (app.css:35) es un azul OSCURO sobre la superficie gris del editor y opaca el texto de la capa de resaltado. El `::selection` global de `app.css:119` usa `rgba(40,104,246,0.28)` (mas claro) — decidir si se unifican. Nota: el input del editor tiene `color: transparent` (el texto visible vive en la capa `--highlight`), asi que cualquier `background` de seleccion que quede por encima de esa capa tapa la palabra: revisar el stacking ademas del color.\n\nREDUCCION PM 2026-12-15 tras KES-100 (NB-3 del reviewer): su criterio 1 (seleccion legible sobre la capa highlight) queda SATISFECHO por el fix de KES-100 (CodeEditor.svelte:796 ahora `rgba(40,104,246,0.35)` + `color: transparent`). Lo que queda de este ticket es SOLO el residuo: unificar con el `::selection` global de app.css:119 (`rgba(40,104,246,0.28)`) para que editor y app compartan el mismo alfa, y verificar el resto de la app (no solo el editor SQL) con la seleccion legible. Si al usuario le basta con el fix del editor, el pm lo cierra; no se cierra en limpio ahora porque ese residuo es real.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P2",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-15",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
