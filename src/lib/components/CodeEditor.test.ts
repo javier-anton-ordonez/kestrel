@@ -956,6 +956,53 @@ test("another document arriving through the prop drops the diagnostics of the on
   await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
 });
 
+test("the offers of the document left behind never paint over the next one", async () => {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
+  const running = { state: "running", server: "sqls" };
+  let answerOfDocumentB: (reply: unknown) => void = () => {};
+  const pendingB = new Promise((resolve) => {
+    answerOfDocumentB = resolve;
+  });
+  installBridge((command: string, args: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "lsp_open") return running;
+    if (command === "lsp_completion") {
+      if (args.uri === "kestrel://sql/b.sql") return pendingB;
+      return {
+        status: running,
+        own: [],
+        server: [{ label: "order_items", kind: 6 }],
+      };
+    }
+    return null;
+  });
+  const editor = render("ord", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  placeCaret(editor, 3);
+  await settle(editor, () => offerLabels(editor).includes("order_items"));
+
+  editor.props.lsp = { language: "sql", uri: "kestrel://sql/b.sql" };
+  editor.flush();
+  assert.equal(
+    offerLabels(editor).includes("order_items"),
+    false,
+    "while the new document has not answered, the old one's offers are not on screen",
+  );
+
+  answerOfDocumentB({
+    status: running,
+    own: [],
+    server: [{ label: "billing_items", kind: 6 }],
+  });
+  await settle(editor, () => offerLabels(editor).includes("billing_items"));
+  assert.deepEqual(offerLabels(editor), ["billing_items"]);
+
+  editor.unmount();
+  await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
+});
+
 test("a change of language ends the server of the language left behind", async () => {
   const calls: { command: string; args: Record<string, unknown> }[] = [];
   const running = { state: "running", server: "pyright" };

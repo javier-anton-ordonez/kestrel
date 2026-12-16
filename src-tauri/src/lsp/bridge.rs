@@ -597,15 +597,18 @@ impl LspBridge {
     /// credential inside it — is always the connection active now, and it is
     /// removed first so an engine with no SQL server (Redis) or an entry that
     /// cannot be rendered leaves no credential of the previous connection
-    /// behind.
+    /// behind. The file and the state change while holding the `sqls` lock —
+    /// [`Self::stop_all`] takes it the same way — so a plan never reads a
+    /// `Ready` for a file that is already gone, and no other lock is held
+    /// underneath it (the order everywhere is slots → sqls, never the reverse).
     fn install_sqls(&self, entry: &ConnectionEntry) {
+        let mut installed = self.sqls.lock().expect("poisoned lock");
         sqls_config::remove();
-        let config = match sqls_config::generate(entry) {
+        *installed = match sqls_config::generate(entry) {
             Ok(Some(path)) => SqlsConfig::Ready(path),
             Ok(None) => SqlsConfig::Missing,
             Err(reason) => SqlsConfig::Unusable(reason),
         };
-        *self.sqls.lock().expect("poisoned lock") = config;
     }
 
     /// What the completion source reads: the cache, whether it is still loading
@@ -698,7 +701,9 @@ impl LspBridge {
     /// The generated `sqls.yml` goes with them: the credential it holds belongs
     /// to the connection these sessions served, so the next `bind` writes the
     /// file of the connection that follows and the app that follows leaves no
-    /// copy on disk at all (KES-97).
+    /// copy on disk at all (KES-97). The file goes and the state is reset under
+    /// the same `sqls` lock [`Self::install_sqls`] holds, so file and state
+    /// cannot be left disagreeing by a bind racing this call.
     pub fn stop_all(&self) {
         let languages: Vec<Language> = self
             .slots
@@ -710,8 +715,9 @@ impl LspBridge {
         for language in languages {
             self.stop(language);
         }
+        let mut config = self.sqls.lock().expect("poisoned lock");
         sqls_config::remove();
-        *self.sqls.lock().expect("poisoned lock") = SqlsConfig::Missing;
+        *config = SqlsConfig::Missing;
     }
 
     /// A status of a call that failed while a session exists: the server is named
@@ -1389,6 +1395,30 @@ mod tests {
         assert!(note.contains("database path"), "{note}");
         assert!(!sqls_config::path_in(config.path()).exists());
         bridge.bind(None);
+    }
+
+    #[test]
+    fn stop_all_takes_the_config_file_off_the_disk_without_a_rebind_around_it() {
+        let config = TempDir::new("lsp-bridge-stop-all-file");
+        let _serial = serial_env();
+        let _env = EnvGuard::capture(&["KESTREL_CONFIG_DIR"]);
+        unsafe {
+            std::env::set_var("KESTREL_CONFIG_DIR", config.path());
+        }
+        let bridge = LspBridge::silent();
+        let file = sqls_config::path_in(config.path());
+        std::fs::write(
+            &file,
+            "connections:\n  - alias: kestrel\n    driver: sqlite3\n",
+        )
+        .expect("el sqls.yml esta en disco");
+
+        bridge.stop_all();
+
+        assert!(
+            !file.exists(),
+            "stop_all solo se lleva el sqls.yml: sin bind(None) de por medio"
+        );
     }
 
     #[test]

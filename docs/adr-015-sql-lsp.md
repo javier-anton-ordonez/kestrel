@@ -64,15 +64,24 @@ Because the DSN is a second copy of the password:
   connection active now;
 - it is **deleted on unbind and in `stop_all`** — the connection change and the
   app's closing hook (`lib.rs` `ExitRequested`) — so leaving the connection or
-  the app takes the credential off the disk.
+  the app takes the credential off the disk;
+- a **crash or a `SIGKILL`** skips both of those deletions — the closing hook
+  never runs — so the file stays on disk, still `0600`, holding one credential
+  for a connection that is no longer bound, until the next `bind` regenerates or
+  removes it. The weaker copy is the other one: `connections.json` is written
+  through the umask (`0644`), readable by every account on the machine.
 
 The rationale lives in the `sqls_config` module header.
 
 ### 4. Degradation: no config, no launch; anything else, the fallback answers
 
-`plan` launches `sqls` **only** when the generated config is ready. No bound
-connection, Redis, or an entry that cannot name its database all plan
-`NoServer`, and the editor keeps answering from Kestrel's own source. Once the
+**On the discovery path**, `plan` launches `sqls` **only** when the generated
+config is ready: no bound connection, Redis, or an entry that cannot name its
+database all plan `NoServer`, and the editor keeps answering from Kestrel's own
+source. The user's override (`lsp.json`, §2) is not on that path: when it names
+a server, `plan` returns it as it stands, so the override can launch `sqls`
+**without `-config`** — Kestrel writes neither the override nor its arguments,
+and a launch without Kestrel's config is the user's own file speaking. Once the
 server is running, a dead binary or a dead process surfaces as `Gone` on the
 status line (ADR-014 §7/§8, already implemented), and a healthy `sqls` whose own
 database is down answers an empty list or an error, which the bridge turns into

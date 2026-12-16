@@ -29,11 +29,6 @@ use crate::config::{ConnectionEntry, EngineKind};
 /// The file's name inside the Kestrel config dir.
 pub const FILE_NAME: &str = "sqls.yml";
 
-/// `<config dir>/sqls.yml` — where [`generate`] writes.
-pub fn config_path() -> PathBuf {
-    path_in(&crate::config::kestrel_config_dir())
-}
-
 /// The same file inside `dir`.
 pub fn path_in(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
@@ -274,6 +269,27 @@ mod tests {
         assert!(body.contains("/tmp/two.db"), "{body}");
         assert!(!body.contains("/tmp/one.db"), "{body}");
         assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn regenerating_over_a_world_readable_leftover_restores_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("sqls-config-reprotect");
+        let path = path_in(dir.path());
+        std::fs::write(&path, "connections: []\n").expect("el fichero previo se escribe");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+            .expect("permisos laxos");
+        assert_eq!(mode(&path), 0o644);
+
+        let mut connection = entry(EngineKind::Sqlite);
+        connection.path = Some("/tmp/shop.db".to_string());
+        generate_in(dir.path(), &connection).expect("regenera");
+
+        assert_eq!(
+            mode(&path),
+            0o600,
+            "regenerar sobre un 0644 ajeno vuelve a cerrar el fichero al dueno"
+        );
     }
 
     #[test]

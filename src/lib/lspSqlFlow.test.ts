@@ -1,11 +1,16 @@
 // KES-97: the SQL popup as a layer over a real LSP, with the LSP faked.
 //
-// The responses replayed here are the ones `sqls` sent during the KES-96 spike
-// (docs/spike-kes-96-evidence/transcript.md): kinds 5/7, the detail strings,
-// the empty list and the JSON-RPC error. No network and no process: what is
-// checked is the seam from a wire response to the popup's offers —
-// `serverCompletions` translates the payload, `popupOffers` decides who is
-// speaking while the server is alive and who answers once it is not.
+// The kinds (5/7) and the detail strings the fixtures replay are the ones
+// `sqls` sent during the KES-96 spike (docs/spike-kes-96-evidence/transcript.md),
+// and the handshake fixture is compared against that transcript below. The
+// spike transcript never shows a server answering with an empty list or with a
+// JSON-RPC error: those are the adapter's other two routes — what the bridge
+// turns into `server: []` — and here they come from fixtures of their own. No
+// network and no process: what is checked is the seam from a wire response to
+// the popup's offers — `serverCompletions` translates the payload,
+// `popupOffers` decides who is speaking while the server is alive and who
+// answers once it is not.
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -24,8 +29,15 @@ const fakeLsp = {
         textDocumentSync: 1,
         hoverProvider: true,
         completionProvider: { triggerCharacters: ["(", "."] },
+        signatureHelpProvider: {
+          triggerCharacters: ["(", ","],
+          retriggerCharacters: ["(", ","],
+        },
         definitionProvider: true,
+        codeActionProvider: true,
         documentFormattingProvider: true,
+        documentRangeFormattingProvider: true,
+        renameProvider: true,
       },
     },
   },
@@ -85,10 +97,21 @@ function offersOf(
   return popupOffers({ alive, server: serverCompletions(resultOf(response)), own }, floor(), max);
 }
 
-test("the fake session opens with the handshake sqls answered in the spike", () => {
-  const { capabilities } = fakeLsp.initialize.result;
-  assert.equal(capabilities.textDocumentSync, 1);
-  assert.deepEqual(capabilities.completionProvider.triggerCharacters, ["(", "."]);
+/** The handshake `sqls` answered in the spike, read off its transcript. */
+function spikeCapabilities(): Record<string, unknown> {
+  const transcript = readFileSync(
+    new URL("../../docs/spike-kes-96-evidence/transcript.md", import.meta.url),
+    "utf8",
+  );
+  const marker = "initialize: capabilities = ";
+  const start = transcript.indexOf(marker);
+  assert.notEqual(start, -1, "the spike transcript records sqls' handshake");
+  const json = transcript.slice(start + marker.length).split("\n")[0] ?? "";
+  return JSON.parse(json) as Record<string, unknown>;
+}
+
+test("the fixture's handshake is the one sqls answered in the spike transcript", () => {
+  assert.deepEqual(fakeLsp.initialize.result.capabilities, spikeCapabilities());
 });
 
 test("columns arrive as the popup's members and tables as its helpers", () => {
