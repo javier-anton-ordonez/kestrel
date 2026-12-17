@@ -1892,6 +1892,25 @@
         "Si el mecanismo elegido incluye artefacto (script o paso de release), es ejecutable y queda verificado al menos una vez en esta maquina, con su salida documentada; nada pide red en runtime al usuario final si se eligio go install/script de distribucion local.",
         "Baseline completa verde: cargo build/test/clippy -D warnings/fmt --check (los tests live ignorados siguen ignorados), npm test, npm run build, npm run check:ts, npm run check. Cero comentarios en cuerpos; backlog canonico."
       ]
+    },
+    {
+      "id": "KES-102",
+      "nombre": "Retroques baratos: NBs residuales de KES-97/KES-101",
+      "descripcion": "Como KES-99 pero para los NBs que quedaron sin fichar de las revisiones de KES-97 y KES-101. Sin cambio visible salvo NB-10.\n\n1) NB-10 (KES-97): el `reason` de NoServer/Gone no llega a la linea de estado visible del editor SQL — hoy el usuario no puede saber por que el LSP no esta vivo. Decision del pm: el reason se muestra en la linea de estado del editor (o tooltip) cuando el estado es NoServer con nota o Gone; sin ruido cuando todo va bien; si el motivo es \"no configurado\" se comunica sin alarmismo.\n2) NB-1 (KES-101): sqls_mysql_live.rs:264/267 pega el sqls.yml COMPLETO (con dataSourceName y password) en el panic del assert, contradiciendo la politica del propio fichero (\"a panic may echo the endpoint but never the credentials\"). Fix: assert solo de las partes sin credenciales (driver, host:port/db, user) — la password ya la prueba la propia conexion viva.\n3) NB-6 (KES-97): sqls_config::generate_in no hace create_dir_all del config dir (solo los tests de discovery lo usan) — si el config dir no existe, generate falla. Fix: create_dir_all best-effort antes de escribir + test.\n4) NB-4 (KES-101): el pin v0.2.48 vive solo en ADR-015 y en el string del panic de sqls_on_path; ningun test lo pinna. Fix: test que lee ADR-015 y el string y afirma que coinciden con la version pineada (patron NB-12 de KES-99 con el transcript).\n5) NB-7 (KES-101): ConfigDirGuard de lsp_sqls.rs muta KESTREL_CONFIG_DIR sin la disciplina serial_env() que usa bridge.rs. Fix: mutex local o doc que fije el contrato para un futuro tercer test.\n6) NB-3/NB-5 (KES-101): micro-redacciones del ADR-015/adr-002: \"la sexta\" ambiguo (connections_e2e tambien lee la URL), \"MIT is what permits that redistribution path\" (MIT importa para el bundling rechazado, no para apuntar a un repo), y la version citada es `sqls version Version:0.2.48, Revision:HEAD`.\n\nNB-9 (censo de cabeceras con id de ticket) NO va aqui: es harness, al meta. NB-2 (early-return sin sqls) y NB-6-de-KES-101 (residuo del contenedor, ya dropeado por el pm) eran de conciencia/entorno, sin accion.",
+      "estado": "Todo",
+      "prioridad": "P2",
+      "fecha_inicio": null,
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "NB-10: con el LSP NoServer(con nota)/Gone, el reason visible se muestra en el editor SQL (linea de estado o equivalente); con el LSP vivo o NoServer sin nota, sin ruido nuevo. Cubierto por test del frontend.",
+        "NB-1: en los asserts de sqls_mysql_live.rs nunca aparece la password en el mensaje de panic; la sensibilidad del assert sigue intacta (mutacion de driver/host la cae).",
+        "NB-6: generate_in crea el config dir si falta (create_dir_all best-effort) con test que lo pina (dir inexistente -> se crea -> fichero 0600 escrito).",
+        "NB-4: test que pinna la coherencia version pineada ADR-015 <-> string de sqls_on_path (mutacion de uno de los dos lo cae).",
+        "NB-7: ConfigDirGuard con la misma disciplina de exclusion mutua que serial_env(), o doc de contrato que deje claro por que no hace falta hoy.",
+        "NB-3/NB-5: micro-redacciones aplicadas y coherencia ADR-015 <-> adr-002 §4 <-> cabecera del test verificada.",
+        "Baseline completa verde: cargo build/test/clippy -D warnings/fmt --check, npm test, npm run build, npm run check:ts, npm run check. Cero comentarios en cuerpos; backlog canonico."
+      ]
     }
   ]
 }
