@@ -1915,9 +1915,9 @@
       "id": "KES-103",
       "nombre": "Barra de estado del editor SQL estetica (INSERT, atajos y LSP legibles)",
       "descripcion": "Peticion del usuario 2026-12-17 (verbatim): \"Recuerda que esta seccion [captura] hay que hacerla mas estetica\". La captura muestra la barra inferior del editor: badge INSERT + el texto de atajos + el estado LSP pegados en un UNO parrafo que se estira y parte a dos lineas, con la razon cruda del LSP (\"server gone - textDocument/completion was refused ... unknown node type *ast.FunctionLiteral, value \\\"LIMIT(1000)\\\" ...\") impresa completa en el flujo.\n\nDiagnostico del pm: src/lib/components/CodeEditor.svelte:706-707 pinta `<span class=code-editor__lsp>{lspText}</span>` junto al badge y a la ayuda en el mismo flujo; `lspStatusText` (src/lib/lspStatus.ts) devuelve la razon entera para `gone` y ignora el `reason` de `noServer`/`stopped` (NB-10, movido aqui desde KES-102).\n\nDECISIONES DEL PM:\n1. Composicion: la barra deja de ser un parrafo unico — zonas separadas (modo/badge a la izquierda, atajos, estado LSP a la derecha o en su propia zona) con truncado de una linea; nada de saltos a dos lineas por defecto.\n2. El estado LSP se pinta COMPACTO (p. ej. `LSP: sqls` con indicador de color/estado); el reason largo va a un tooltip/title o panel expandible, nunca entero en el flujo. El motivo legible resumido si acaso.\n3. NB-10 incluido: el `reason` de `noServer`/`stopped` (nota del backend) tambien llega a la linea, en el mismo formato compacto; sin ruido cuando el LSP esta vivo o no hay nada que decir.\n4. Sin cambio de logica: lspStatusText sigue pura y testeable; el contrato de teclas y el popup no se tocan.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-17",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lspStatusText } from "./lspStatus.ts";
+import { lspStatusDetail, lspStatusText } from "./lspStatus.ts";
 
 test("nothing reported yet is no line at all", () => {
   assert.equal(lspStatusText(null), null);
@@ -38,4 +38,45 @@ test("a gone state with no reason drops the reason", () => {
 
 test("nothing to start at all is its own line", () => {
   assert.equal(lspStatusText({ state: "noServer" }), "LSP: no language server found");
+});
+
+test("a stopped state carries the note the backend attached", () => {
+  assert.equal(
+    lspStatusText({ state: "stopped", server: "sqls", reason: "config dir missing" }),
+    "LSP: sqls not started — config dir missing",
+  );
+});
+
+test("a state with no server carries the note the backend attached", () => {
+  assert.equal(
+    lspStatusText({ state: "noServer", reason: "sqls is not on PATH" }),
+    "LSP: no language server found — sqls is not on PATH",
+  );
+});
+
+const REFUSED =
+  'textDocument/completion was refused by the language server (code 0): failed parse table info, unknown node type *ast.FunctionLiteral, value "LIMIT(1000)" in "users, LIMIT(1000)"';
+
+test("the painted line never carries the whole dump of a long reason", () => {
+  assert.equal(
+    lspStatusText({ state: "gone", server: "sqls", reason: REFUSED }),
+    "LSP: server gone — textDocument/completion was refused by the…",
+  );
+});
+
+test("the tooltip carries the whole line when the state carries a note", () => {
+  assert.equal(
+    lspStatusDetail({ state: "gone", server: "sqls", reason: REFUSED }),
+    `LSP: server gone — ${REFUSED}`,
+  );
+  assert.equal(
+    lspStatusDetail({ state: "stopped", server: "sqls", reason: "config dir missing" }),
+    "LSP: sqls not started — config dir missing",
+  );
+});
+
+test("a line with no note asks for no tooltip", () => {
+  assert.equal(lspStatusDetail(null), null);
+  assert.equal(lspStatusDetail({ state: "running", server: "sqls" }), null);
+  assert.equal(lspStatusDetail({ state: "gone", server: "sqls" }), null);
 });

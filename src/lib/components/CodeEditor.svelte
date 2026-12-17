@@ -65,7 +65,7 @@
   import { popupOffers, serverCompletions } from "../lspCompletion";
   import { markUnderlined, underlineRanges } from "../lspDiagnostics";
   import { fromLspPosition, toLspPosition } from "../lspPositions";
-  import { lspStatusText } from "../lspStatus";
+  import { lspStatusDetail, lspStatusText } from "../lspStatus";
   import { placePopup } from "../editorPopup";
   import {
     initialVimState,
@@ -207,6 +207,7 @@
   );
   const lspDocument = $derived(lsp ?? null);
   const lspText = $derived(lspDocument === null ? null : lspStatusText(lspStatusState));
+  const lspDetail = $derived(lspDocument === null ? null : lspStatusDetail(lspStatusState));
   const diagnosticLines = $derived(shownDiagnostics(text, diagnostics));
   const placement = $derived(
     placePopup({
@@ -702,9 +703,13 @@
   <span class="code-editor__mode" class:is-insert={inserting(vim)} role="status" aria-live="polite"
     >{status}</span
   >
-  {hint}
+  <span class="code-editor__keys" title={hint}>{hint}</span>
   {#if lspText !== null}
-    <span class="code-editor__lsp">{lspText}</span>
+    <span
+      class="code-editor__lsp"
+      class:is-error={lspStatusState?.state === "gone"}
+      title={lspDetail}>{lspText}</span
+    >
   {/if}
 </p>
 
@@ -877,14 +882,37 @@
   }
 
   .code-editor__hint {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
     margin: 6px 0 0;
+    overflow: hidden;
     color: var(--text-muted);
     font-size: var(--font-size-body);
+    white-space: nowrap;
+  }
+
+  .code-editor__keys {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .code-editor__lsp {
-    margin-left: 8px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-family: var(--font-code);
+  }
+
+  .code-editor__lsp.is-error {
+    color: var(--error-text);
   }
 
   .code-editor__diagnostics {

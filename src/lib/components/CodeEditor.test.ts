@@ -813,6 +813,11 @@ test("with a language-server prop the editor opens the document, paints its stat
     .map((call) => call.args.event);
   assert.deepEqual(events, ["lsp://status", "lsp://diagnostics"]);
   assert.equal(editor.target.querySelector(".code-editor__lsp")?.textContent, "LSP: pyright");
+  assert.equal(
+    editor.target.querySelector(".code-editor__lsp")?.getAttribute("title"),
+    null,
+    "a line with nothing hidden carries no tooltip",
+  );
 
   editor.unmount();
   await settle(editor, () => calls.some((call) => call.command === "lsp_stop"));
@@ -1178,6 +1183,53 @@ test("with the server gone the popup falls back to the language's own module", a
   assert.equal(inputOf(editor).value, "SELECT * FROM orders");
   editor.unmount();
   await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+const REFUSED =
+  'textDocument/completion was refused by the language server (code 0): failed parse table info, unknown node type *ast.FunctionLiteral, value "LIMIT(1000)" in "users, LIMIT(1000)"';
+
+test("the status line splits into zones and keeps the raw LSP note behind a tooltip", async () => {
+  const commands: { command: string; args: Record<string, unknown> }[] = [];
+  const gone = { state: "gone", server: "sqls", reason: REFUSED };
+  installBridge((command: string, args: Record<string, unknown>) => {
+    commands.push({ command, args });
+    if (command === "lsp_open") return gone;
+    if (command === "lsp_completion") return { status: gone, own: [], server: [] };
+    return null;
+  });
+  const editor = render("SELECT 1", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  await settle(editor, () => commands.some((call) => call.command === "lsp_open"));
+
+  const line = editor.target.querySelector(".code-editor__hint");
+  assert.ok(line, "the status line is there");
+  const mode = line.querySelector(".code-editor__mode");
+  const keys = line.querySelector(".code-editor__keys");
+  const lsp = line.querySelector(".code-editor__lsp");
+  assert.ok(mode && keys && lsp, "mode, shortcuts and LSP are three sibling zones");
+  assert.equal(keys.textContent, "hint", "the shortcut hint keeps its own zone");
+  assert.equal(
+    (lsp.textContent ?? "").includes("LIMIT(1000)"),
+    false,
+    "the bar never prints the whole dump",
+  );
+  assert.equal(lsp.getAttribute("title"), `LSP: server gone — ${REFUSED}`);
+  editor.unmount();
+  await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+test("the status line keeps one line per zone, ellipsized instead of wrapped", () => {
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const line = /\.code-editor__hint\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(line, /display:\s*flex/, "the line lays its zones side by side");
+  assert.match(line, /white-space:\s*nowrap/, "no zone wraps to a second line");
+  const keys = /\.code-editor__keys\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(keys, /text-overflow:\s*ellipsis/, "the shortcuts ellipsize instead of growing");
+  const lsp = /\.code-editor__lsp\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(lsp, /text-overflow:\s*ellipsis/, "the LSP zone ellipsizes instead of growing");
+  assert.match(lsp, /max-width:\s*45%/, "the LSP zone cannot crowd the shortcuts out");
 });
 
 test("an LSP whose own database connection is down keeps the caret on the module", async () => {
