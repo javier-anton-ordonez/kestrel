@@ -1879,9 +1879,9 @@
       "id": "KES-101",
       "nombre": "Prueba live de sqls con MySQL/MariaDB en docker y empaquetado de sqls para release",
       "descripcion": "NB-13 del reviewer de KES-97: quedaron pendientes dos cosas que KES-97 no cubrio — (a) probar el camino completo del LSP contra un MySQL/MariaDB REAL (hoy todo el coverage live esta en row_editing/data_grid/connections_e2e, ninguno pasa por sqls) y (b) decidir y documentar como viaja el binario sqls en un release.\n\nDECISIONES DEL PM:\n1. La prueba live sigue el patron existente del repo: test #[ignore] opt-in con KESTREL_TEST_MYSQL_URL, receta docker kestrel-mysql-test (y kestrel-mariadb-test en 3308) documentada en docs/adr-002-connectors.md §4, baseline verde sin tocarla (un cargo test normal no debe ejecutarla).\n2. Lo que se prueba EN VIVO es lo que antes solo se probo con fixtures/falso: que el sqls de verdad arranca con el sqls.yml de Kestrel, conecta su db worker al MySQL real (DSN go-sql-driver) y devuelve completado con el esquema vivo (tablas/columnas reales del contenedor), ademas del camino de degradacion si la BD esta caida.\n3. Em paquetado: decision documentada en ADR-015 (§ nueva) — el binario NO se incrusta en el binario de la app; mecanismo a elegir y justificar entre: (a) download a la primera ejecucion con version pineada + checksum, (b) script de release que incluya el sqls descargado junto al bundle, (c) instrucciones de go install para compilar desde fuente. La version se pinea (hoy v0.2.48) y la licencia MIT del sqls queda anotada. Si hay un artefacto de release (script/CI), que sea reproducible sin red en runtime para el usuario final salvo la decision elegida explícitamente.\n4. docker run es una regla ask del harness: el tester puede necesitar aprobacion para levantar el contenedor; si no hay docker disponible, documentarlo y cubrir lo que se pueda.",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P2",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-17",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
