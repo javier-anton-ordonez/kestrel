@@ -137,7 +137,16 @@ docker logs kestrel-mariadb-test 2>&1 | grep -m1 "ready for connections"
 `schema_mysql_live`, `data_grid_mysql_live`, `data_grid_mysql_ordering_facts` y
 `row_editing_mysql_live`) leen una sola variable, `KESTREL_TEST_MYSQL_URL`; el
 mismo DSN sirve para MySQL y para MariaDB, porque el test habla el protocolo
-comun.
+comun. La sexta, `sqls_mysql_live` (KES-101), lee la misma variable y ademas
+exige `sqls` en el `PATH` — la instalacion pineada de
+`docs/adr-015-sql-lsp.md` § Packaging:
+
+```bash
+# sqls contra el MySQL vivo (KES-101) — 1 test
+PATH=$PATH:$HOME/go/bin \
+KESTREL_TEST_MYSQL_URL=mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test \
+  cargo test --test sqls_mysql_live -- --ignored
+```
 
 **Los tests live son `#[ignore]`** (igual que los de `connections_e2e`). Un
 `cargo test` normal no los ejecuta y los cuenta como *ignored*, nunca como

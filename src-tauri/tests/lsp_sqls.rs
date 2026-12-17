@@ -8,17 +8,28 @@
 //! en `SELECT * FROM ` devuelve la tabla de la base con su `kind` de tabla.
 //!
 //! Si `sqls` no está en el `PATH` el test se omite en silencio (se imprime el
-//! motivo y se sale): es un binario que el usuario instala con `go install`,
-//! no un requisito de la suite. La degradación —sin servidor, o con la base del
-//! servidor caída— la cubren los tests de la lib y del frontend.
+//! motivo y se sale): es un binario que el usuario instala con el `go install`
+//! pineado de `docs/adr-015-sql-lsp.md` (§ Packaging), no un requisito de la
+//! suite.
 //!
 //! El cliente es el de producción (`lsp::client::LspClient`) y el fichero de
 //! configuración lo escribe el módulo de producción (`lsp::sqls_config`), así
 //! que este test también pisa el camino real de arranque de KES-97.
+//!
+//! El segundo test es la degradación con la **base del servidor caída** (KES-101):
+//! `sqls` sano con un DSN que apunta a un puerto sin nadie, que es el estado que
+//! el usuario ve cuando el MySQL se apaga por debajo. Un contenedor parado es un
+//! estado no determinista de montar, así que aquí se fija el DSN muerto en su
+//! lugar: la aserción es que el editor no se cuelga, que la lista del servidor
+//! queda vacía y que la fuente propia de Kestrel sigue respondiendo — lo que el
+//! popup convierte en el fallback a `sqlLanguage.ts`, cubierto en
+//! `src/lib/lspSqlFlow.test.ts`. El camino completo contra MySQL **real** vive
+//! en `tests/sqls_mysql_live.rs`.
 
 use std::{
     ffi::OsString,
     fs,
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -26,9 +37,11 @@ use std::{
 use kestrel_lib::{
     config::{ConnectionEntry, EngineKind},
     lsp::{
+        bridge::{LspBridge, LspStatusState},
         client::{LspClient, ServerLaunch, StartOptions},
         discovery::{self, Language},
         sqls_config,
+        state::ConnectionBinding,
     },
 };
 
@@ -124,4 +137,109 @@ fn sqls_completes_against_the_bound_sqlite_database() {
 
     let _ = client.shutdown();
     let _ = events;
+}
+
+/// Fija `KESTREL_CONFIG_DIR` y lo restaura al salir: el `sqls.yml` de la
+/// degradación tiene que caer en el árbol temporal del test, no en el perfil de
+/// la máquina (donde un `lsp.json` ajeno mandaría sobre la discovery).
+struct ConfigDirGuard {
+    saved: Option<std::ffi::OsString>,
+}
+
+impl ConfigDirGuard {
+    fn set(path: &Path) -> Self {
+        let saved = std::env::var_os("KESTREL_CONFIG_DIR");
+        unsafe { std::env::set_var("KESTREL_CONFIG_DIR", path) };
+        Self { saved }
+    }
+}
+
+impl Drop for ConfigDirGuard {
+    fn drop(&mut self) {
+        match &self.saved {
+            Some(value) => unsafe { std::env::set_var("KESTREL_CONFIG_DIR", value) },
+            None => unsafe { std::env::remove_var("KESTREL_CONFIG_DIR") },
+        }
+    }
+}
+
+/// Un puerto de `127.0.0.1` que acaba de quedarse sin nadie detrás: el DSN
+/// apunta ahí y la conexión del servidor muere en `connection refused`, sin
+/// contenedor y sin esperas.
+fn closed_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("un puerto libre en localhost");
+    let port = listener
+        .local_addr()
+        .expect("la dirección del puerto")
+        .port();
+    drop(listener);
+    assert!(
+        TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "el puerto {port} sigue libre tras soltarlo"
+    );
+    port
+}
+
+#[test]
+fn a_dead_database_dsn_answers_empty_and_the_editor_keeps_completing() {
+    let path = std::env::var("PATH").unwrap_or_default();
+    if discovery::discover(Language::Sql, &path).is_none() {
+        eprintln!("sqls no está en el PATH: test de degradación omitido");
+        return;
+    }
+
+    let config = TempDir::new("dead-dsn");
+    let _config = ConfigDirGuard::set(config.path());
+    let port = closed_port();
+
+    let bridge = LspBridge::silent();
+    bridge.bind(Some(ConnectionBinding {
+        connection: ConnectionEntry {
+            id: "kes101-dead-dsn".to_string(),
+            name: "KES-101 DSN muerto".to_string(),
+            engine: EngineKind::MySql,
+            host: "127.0.0.1".to_string(),
+            port: Some(port),
+            username: Some("kestrel".to_string()),
+            password: Some("kestrel".to_string()),
+            database: Some("kestrel_test".to_string()),
+            path: None,
+        },
+        catalog: None,
+        schema: None,
+    }));
+
+    let generated =
+        fs::read_to_string(config.path().join("sqls.yml")).expect("el sqls.yml generado");
+    assert!(
+        generated.contains(&format!("tcp(127.0.0.1:{port})")),
+        "el DSN del puerto muerto: {generated}"
+    );
+
+    let uri = "file:///kes101/dead.sql";
+    let status = bridge.open(Language::Sql, uri, "SELECT * FROM ");
+    assert_eq!(
+        status.state,
+        LspStatusState::Running,
+        "la caída de la base no mata el proceso: {status:?}"
+    );
+
+    let reply = bridge.completion(Language::Sql, uri, "SELECT * FROM ", 0, 14);
+    assert!(
+        reply.server.is_empty(),
+        "sin base no hay items del servidor: {:?}",
+        reply.server
+    );
+    assert!(
+        !reply.own.is_empty(),
+        "la fuente propia de Kestrel sigue respondiendo: {:?}",
+        reply.own.iter().map(|item| &item.label).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        reply.status.state,
+        LspStatusState::Running,
+        "el proceso sigue sano con la base caída: {reply:?}"
+    );
+
+    bridge.stop_all();
 }

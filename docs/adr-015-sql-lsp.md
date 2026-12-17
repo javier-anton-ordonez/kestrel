@@ -1,8 +1,8 @@
 # ADR-015 — `sqls` as Kestrel's SQL language server (KES-97)
 
 **Status:** accepted (chosen with evidence by the KES-96 spike, integrated by KES-97)
-**Date:** 2026-12-13
-**Ticket:** KES-97 — client side of [ADR-014](./adr-014-lsp-client.md); spike: [spike-kes-96-sql-lsp.md](./spike-kes-96-sql-lsp.md)
+**Date:** 2026-12-13 (§ Packaging added by KES-101, 2026-12-17)
+**Ticket:** KES-97 — client side of [ADR-014](./adr-014-lsp-client.md); spike: [spike-kes-96-sql-lsp.md](./spike-kes-96-sql-lsp.md); packaging and the live MySQL suite: KES-101
 
 ## Context
 
@@ -99,6 +99,48 @@ take over (`mergeCompletions` with `server: []`). Labels, ghost, Tab/Enter/
 Escape and the indent contract are untouched; the proprietary ranking
 (KES-73/91/93/56) is what the fallback path keeps serving.
 
+## Packaging
+
+**Decision: a pinned `go install`, never an artifact inside Kestrel's binary.**
+`sqls` reaches the user's machine through the Go toolchain, at install time —
+not at app runtime, and not bundled in the release:
+
+```sh
+go install github.com/sqls-server/sqls@v0.2.48
+```
+
+- **Pinned version `v0.2.48`** — the version the KES-96 spike verified
+  end to end. `@latest` is not a version: two installs a year apart must speak
+  the same protocol, or a "green" integration run proves nothing about what the
+  user has.
+- **License MIT** ([sqls-server/sqls](https://github.com/sqls-server/sqls)):
+  noted here because a release ships *instructions to obtain* sqls, and MIT is
+  what permits that redistribution path.
+- **Verified on this machine** (KES-101, 2026-12-17): with Go 1.27.4,
+  `go install github.com/sqls-server/sqls@v0.2.48` exits 0 and produces the
+  43,732,360-byte binary at `~/go/bin/sqls`, which reports
+  `sqls version Version:0.2.48` — the same binary the `#[ignore]`d live suite
+  drives (`tests/sqls_mysql_live.rs`).
+- **Runtime stays offline:** once installed, the only socket `sqls` opens is
+  the connection to the user's own database (§1 discovery finds it on the
+  `PATH`; a shell without `~/go/bin` needs the `PATH=$PATH:$HOME/go/bin` line
+  the live test's header documents).
+
+Alternatives rejected:
+
+- **(a) Download pinned + checksum at first run:** needs a hosting channel
+  (this repo has no configured remote yet), a network call from the app on
+  first use, and a checksum-distribution story to keep that download honest —
+  three moving parts to replace a toolchain the target audience already has.
+  Revisit only if a non-Go audience appears.
+- **(b) Release script bundling the binary next to the bundle:** 43.7 MB per
+  platform/arch built by CI that does not exist yet (no remote, no pipeline),
+  roughly doubling the bundle for a helper process — and a bundled copy goes
+  stale the moment the pinned version moves, silently diverging from §1.
+- **Embedding the binary inside Kestrel's:** rejected by the ticket — Kestrel
+  stays a single Rust binary that discovers `sqls` on the `PATH` (§1), with no
+  Go toolchain output unpacked from inside it.
+
 ## Consequences
 
 - Redis is untouched: no config, no server, its completion stays Kestrel's own.
@@ -110,6 +152,9 @@ Escape and the indent contract are untouched; the proprietary ranking
 - `tests/lsp_sqls.rs` runs the real `sqls` when it is on the PATH (skips with a
   message when it is not): generated config → `initialize` → `didOpen` →
   `completion` returning a table with `kind` 7. No network.
-- Still open, not decided here: a live MySQL/MariaDB test (docker, pending) and
-  how the release ships the 43.7 MB binary (goreleaser, packaging decision for
-  the PM).
+- KES-101 closed the two items this ADR left open: `tests/sqls_mysql_live.rs`
+  drives the whole path against the real MySQL of ADR-002 §4 (`#[ignore]`d and
+  opt-in, so the baseline never counts it as passed), its dead-DSN twin in
+  `tests/lsp_sqls.rs` pins the database-down degradation deterministically, and
+  § Packaging decides how `sqls` reaches a release: pinned `go install`, no
+  bundled artifact.
