@@ -120,9 +120,8 @@ the exit is explicit and always available:
 - `Escape` never leaves the editor *and* never closes the workspace: it goes back
   to normal mode.
 
-The shortcut line under the editor says which mode is active and what `Tab`
-does, and the mode is written as a word (`INSERT`, `NORMAL`) — not signalled by
-colour alone.
+The status line under the editor says which mode is active, and the mode is
+written as a word (`INSERT`, `NORMAL`) — not signalled by colour alone.
 
 ### 5. Reuse, not restatement
 
@@ -231,7 +230,7 @@ KES-54):
   when the frame may not have been laid out yet.
 - The ghost's look, and the right-shift of the rest of the caret's line while it
   is visible.
-- The mode badge's rendering and the shortcut line's wrapping at the real
+- The mode badge's rendering and the status line's wrapping at the real
   window's width.
 - Real `Tab`/`Shift+Tab` traversal across the workspace's controls, including the
   wrap at both ends of the tab order: `happy-dom` gives the focus to a `[hidden]`
