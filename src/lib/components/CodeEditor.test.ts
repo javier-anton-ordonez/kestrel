@@ -34,7 +34,6 @@ interface EditorProps {
   schema: SchemaTree | null;
   running: boolean;
   label: string;
-  hint: string;
   onText: (next: string, caret: number) => void;
   onRun: (onlyLine: number | null) => void;
   lsp?: { language: string; uri: string } | null;
@@ -109,7 +108,6 @@ function render(
     schema,
     running: false,
     label: "SQL script",
-    hint: "hint",
     onText: (next) => {
       if (editor !== null) editor.props.text = next;
       seen?.push(next);
@@ -1206,10 +1204,9 @@ test("the status line splits into zones and keeps the raw LSP note behind a tool
   const line = editor.target.querySelector(".code-editor__hint");
   assert.ok(line, "the status line is there");
   const mode = line.querySelector(".code-editor__mode");
-  const keys = line.querySelector(".code-editor__keys");
   const lsp = line.querySelector(".code-editor__lsp");
-  assert.ok(mode && keys && lsp, "mode, shortcuts and LSP are three sibling zones");
-  assert.equal(keys.textContent, "hint", "the shortcut hint keeps its own zone");
+  assert.ok(mode && lsp, "mode and LSP are the two sibling zones");
+  assert.equal(line.querySelector(".code-editor__keys"), null, "no shortcut zone renders");
   assert.equal(
     (lsp.textContent ?? "").includes("LIMIT(1000)"),
     false,
@@ -1226,11 +1223,44 @@ test("the status line keeps one line per zone, ellipsized instead of wrapped", (
   assert.match(line, /display:\s*flex/, "the line lays its zones side by side");
   assert.match(line, /flex-shrink:\s*0/, "the column cannot squash the bar out of its own height");
   assert.match(line, /white-space:\s*nowrap/, "no zone wraps to a second line");
-  const keys = /\.code-editor__keys\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
-  assert.match(keys, /text-overflow:\s*ellipsis/, "the shortcuts ellipsize instead of growing");
   const lsp = /\.code-editor__lsp\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
   assert.match(lsp, /text-overflow:\s*ellipsis/, "the LSP zone ellipsizes instead of growing");
-  assert.match(lsp, /max-width:\s*45%/, "the LSP zone cannot crowd the shortcuts out");
+  assert.match(lsp, /max-width:\s*45%/, "the LSP zone cannot crowd the mode badge out");
+});
+
+test("the status line carries no shortcut line, only the mode badge and the LSP zone", async () => {
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /code-editor__keys/, "no shortcut zone is declared or drawn");
+  assert.doesNotMatch(source, /\bhint\s*:/, "the component takes no shortcut line prop");
+  for (const name of ["QueryWorkspace.svelte", "PythonWorkspace.svelte"]) {
+    const workspace = readFileSync(new URL(`./workspaces/${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(workspace, /^\s*hint=/m, `${name} feeds no shortcut line`);
+    assert.doesNotMatch(
+      workspace,
+      /runs the script/,
+      `${name} no longer carries the shortcut phrase`,
+    );
+  }
+
+  const commands: { command: string; args: Record<string, unknown> }[] = [];
+  installBridge((command: string, args: Record<string, unknown>) => {
+    commands.push({ command, args });
+    if (command === "lsp_open") return { state: "running", server: "sqls" };
+    return null;
+  });
+  const editor = render("SELECT 1", SELECT, undefined, {
+    language: "sql",
+    uri: "kestrel://sql/a.sql",
+  });
+  await settle(editor, () => commands.some((call) => call.command === "lsp_open"));
+
+  const line = editor.target.querySelector(".code-editor__hint");
+  assert.ok(line, "the status line is there");
+  assert.ok(line.querySelector(".code-editor__mode"), "the mode badge stays");
+  assert.ok(line.querySelector(".code-editor__lsp"), "the LSP zone stays");
+  assert.equal(line.querySelector(".code-editor__keys"), null, "no shortcut zone renders");
+  editor.unmount();
+  await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
 });
 
 test("an LSP whose own database connection is down keeps the caret on the module", async () => {

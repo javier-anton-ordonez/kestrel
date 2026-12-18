@@ -196,7 +196,6 @@
           <CodeEditor
             language={pythonLanguageFor(connection.engine)}
             label="Python script"
-            hint="Ctrl/⌘+Enter runs the script, Ctrl/⌘+S saves it. Tab indents while inserting and moves the focus out of the editor in normal mode."
             text={open.content}
             {schema}
             {running}

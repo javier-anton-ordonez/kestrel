@@ -105,7 +105,6 @@
     schema,
     running,
     label,
-    hint,
     onText,
     onRun,
     onSave,
@@ -117,8 +116,6 @@
     running: boolean;
     /** What the textarea is, for assistive tech: "SQL script", "Python script". */
     label: string;
-    /** The shortcut line drawn under the editor. */
-    hint: string;
     onText: (next: string, caret: number) => void;
     onRun: (onlyLine: number | null) => void;
     /** Ctrl/⌘+S, offered by workspaces that own a file to write. */
@@ -703,7 +700,6 @@
   <span class="code-editor__mode" class:is-insert={inserting(vim)} role="status" aria-live="polite"
     >{status}</span
   >
-  <span class="code-editor__keys" title={hint}>{hint}</span>
   {#if lspText !== null}
     <span
       class="code-editor__lsp"
@@ -885,20 +881,13 @@
     display: flex;
     flex-shrink: 0;
     align-items: baseline;
+    justify-content: space-between;
     gap: 8px;
     min-width: 0;
     margin: 6px 0 0;
     overflow: hidden;
     color: var(--text-muted);
     font-size: var(--font-size-body);
-    white-space: nowrap;
-  }
-
-  .code-editor__keys {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -931,7 +920,6 @@
 
   .code-editor__mode {
     display: inline-block;
-    margin-right: 6px;
     padding: 0 6px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
