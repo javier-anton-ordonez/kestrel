@@ -10,9 +10,9 @@
  *
  * The bar shows one line per zone, so a note is a budget, not a dump: the
  * painted text keeps the head of the note on a word boundary and the ellipsis,
- * while `lspStatusDetail` carries the whole line for the tooltip. The line is
- * complete as painted exactly when it carries no note — then there is no
- * detail to ask for and no tooltip to show.
+ * while `lspStatusDetail` carries the whole line for the tooltip — and only
+ * when the paint actually hides something. A note that fits the budget is
+ * drawn whole, so a short note and no note alike leave no detail to ask for.
  *
  * Pure by design: no Svelte, no Tauri, so the copy is checked without a webview.
  */
@@ -34,7 +34,9 @@ export function lspStatusText(status: LspStatus | null): string | null {
 export function lspStatusDetail(status: LspStatus | null): string | null {
   if (status === null) return null;
   const note = status.reason ?? null;
-  return note === null ? null : `${head(status)} — ${note}`;
+  if (note === null) return null;
+  const detail = `${head(status)} — ${note}`;
+  return detail === lspStatusText(status) ? null : detail;
 }
 
 function head(status: LspStatus): string {

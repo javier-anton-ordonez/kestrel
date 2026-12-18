@@ -1224,6 +1224,7 @@ test("the status line keeps one line per zone, ellipsized instead of wrapped", (
   const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
   const line = /\.code-editor__hint\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
   assert.match(line, /display:\s*flex/, "the line lays its zones side by side");
+  assert.match(line, /flex-shrink:\s*0/, "the column cannot squash the bar out of its own height");
   assert.match(line, /white-space:\s*nowrap/, "no zone wraps to a second line");
   const keys = /\.code-editor__keys\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
   assert.match(keys, /text-overflow:\s*ellipsis/, "the shortcuts ellipsize instead of growing");

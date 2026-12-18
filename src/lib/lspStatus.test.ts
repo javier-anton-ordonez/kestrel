@@ -64,19 +64,20 @@ test("the painted line never carries the whole dump of a long reason", () => {
   );
 });
 
-test("the tooltip carries the whole line when the state carries a note", () => {
+test("the tooltip carries the whole line when the state carries a long note", () => {
   assert.equal(
     lspStatusDetail({ state: "gone", server: "sqls", reason: REFUSED }),
     `LSP: server gone — ${REFUSED}`,
   );
-  assert.equal(
-    lspStatusDetail({ state: "stopped", server: "sqls", reason: "config dir missing" }),
-    "LSP: sqls not started — config dir missing",
-  );
 });
 
-test("a line with no note asks for no tooltip", () => {
+test("a line that is already complete as painted asks for no tooltip", () => {
   assert.equal(lspStatusDetail(null), null);
   assert.equal(lspStatusDetail({ state: "running", server: "sqls" }), null);
   assert.equal(lspStatusDetail({ state: "gone", server: "sqls" }), null);
+  assert.equal(
+    lspStatusDetail({ state: "stopped", server: "sqls", reason: "config dir missing" }),
+    null,
+    "a short note fits the budget, so a title would repeat the bar",
+  );
 });

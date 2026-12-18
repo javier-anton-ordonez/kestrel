@@ -883,6 +883,7 @@
 
   .code-editor__hint {
     display: flex;
+    flex-shrink: 0;
     align-items: baseline;
     gap: 8px;
     min-width: 0;
