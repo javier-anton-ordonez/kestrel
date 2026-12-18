@@ -1,7 +1,7 @@
 //! Optional live coverage for the whole `sqls` path against a real
 //! MySQL/MariaDB — KES-101 (`docs/adr-015-sql-lsp.md`, NB-13 of KES-97).
 //!
-//! These tests are `#[ignore]`d and opt-in — `cargo test` reports them as
+//! The live tests are `#[ignore]`d and opt-in — `cargo test` reports them as
 //! ignored, so a green baseline never stands for "the live coverage ran":
 //!
 //! ```sh
@@ -39,6 +39,11 @@
 //! (`a_dead_database_dsn_answers_empty_and_the_editor_keeps_completing`), and
 //! the popup falling back to `sqlLanguage.ts` on an empty server list is
 //! `src/lib/lspSqlFlow.test.ts`.
+//!
+//! The one test here that is **not** `#[ignore]`d,
+//! `the_generated_config_contract_never_reports_the_password`, needs no server:
+//! it pins the credential policy the asserts below must keep, so a green
+//! baseline still proves the panic messages are safe to paste.
 
 use std::{
     ffi::OsStr,
@@ -158,6 +163,35 @@ fn redact_password(url: &str) -> String {
     }
 }
 
+/// The generated body with every occurrence of the password replaced: the
+/// driver and the endpoint stay readable, the credential never does.
+fn mask_password(body: &str, password: &str) -> String {
+    if password.is_empty() {
+        body.to_string()
+    } else {
+        body.replace(password, "***")
+    }
+}
+
+/// What the live run demands of the generated `sqls.yml`: the `driver`, the
+/// user and the endpoint of `dsn`. `None` when the file carries all three, and
+/// otherwise the name of the part that is missing plus the body a panic may
+/// print — masked, so the message echoes the endpoint and never the password.
+fn config_mismatch(generated: &str, driver: &str, dsn: &str) -> Option<(&'static str, String)> {
+    let (credentials, endpoint) = dsn.split_once('@')?;
+    let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
+    let missing = if !generated.contains(&format!("driver: {driver}")) {
+        "driver"
+    } else if !generated.contains(&format!("dataSourceName: \"{user}:")) {
+        "user"
+    } else if !generated.contains(endpoint) {
+        "endpoint"
+    } else {
+        return None;
+    };
+    Some((missing, mask_password(generated, password)))
+}
+
 /// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
 /// the caller explicitly asked for instead of quietly counting as a pass.
 fn live_entry() -> ConnectionEntry {
@@ -261,11 +295,9 @@ fn sqls_completes_against_the_live_container_through_the_bridge() {
 
     let sqls_yml = config.path().join("sqls.yml");
     let generated = fs::read_to_string(&sqls_yml).expect("the generated sqls.yml is on disk");
-    assert!(generated.contains("driver: mysql"), "{generated}");
-    assert!(
-        generated.contains(&expected_dsn),
-        "the go-sql-driver DSN of the live endpoint: {generated}"
-    );
+    if let Some((part, masked)) = config_mismatch(&generated, "mysql", &expected_dsn) {
+        panic!("the generated sqls.yml has no {part}: {masked}");
+    }
 
     let uri = "file:///kes101/live.sql";
     let status = bridge.open(Language::Sql, uri, "SELECT * FROM ");
@@ -327,4 +359,32 @@ fn sqls_completes_against_the_live_container_through_the_bridge() {
     connector
         .execute(&format!("DROP TABLE {TABLE}"))
         .expect("drop table");
+}
+
+#[test]
+fn the_generated_config_contract_never_reports_the_password() {
+    let dsn = "kestrel:topsecret@tcp(127.0.0.1:3307)/kestrel_test";
+    let generated = format!(
+        "connections:\n  - alias: kestrel\n    driver: mysql\n    dataSourceName: \"{dsn}\"\n"
+    );
+
+    assert_eq!(config_mismatch(&generated, "mysql", dsn), None);
+
+    let (part, masked) = config_mismatch(
+        &generated.replace("driver: mysql", "driver: postgres"),
+        "mysql",
+        dsn,
+    )
+    .expect("un driver distinto cae");
+    assert_eq!(part, "driver");
+    assert!(!masked.contains("topsecret"), "{masked}");
+
+    let mutated = generated.replace("127.0.0.1:3307", "10.0.0.1:3306");
+    let (part, masked) = config_mismatch(&mutated, "mysql", dsn).expect("un endpoint distinto cae");
+    assert_eq!(part, "endpoint");
+    assert!(
+        masked.contains("driver: mysql") && masked.contains("tcp(10.0.0.1:3306)/kestrel_test"),
+        "{masked}"
+    );
+    assert!(!masked.contains("topsecret"), "{masked}");
 }

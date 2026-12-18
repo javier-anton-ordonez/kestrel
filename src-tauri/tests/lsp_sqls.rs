@@ -25,13 +25,20 @@
 //! popup convierte en el fallback a `sqlLanguage.ts`, cubierto en
 //! `src/lib/lspSqlFlow.test.ts`. El camino completo contra MySQL **real** vive
 //! en `tests/sqls_mysql_live.rs`.
+//!
+//! Un tercer test no arranca nada: fija la version pineada de
+//! `docs/adr-015-sql-lsp.md` contra el hint de instalacion de la suite live y
+//! contra la salida real del transcript de la spike, leyendo los tres ficheros.
 
 use std::{
     ffi::OsString,
     fs,
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use kestrel_lib::{
@@ -83,6 +90,7 @@ fn seed(database: &Path) {
 
 #[test]
 fn sqls_completes_against_the_bound_sqlite_database() {
+    let _serial = serial_env();
     let path = std::env::var("PATH").unwrap_or_default();
     let Some(command) = discovery::discover(Language::Sql, &path) else {
         eprintln!("sqls no está en el PATH: test de integración omitido");
@@ -139,9 +147,23 @@ fn sqls_completes_against_the_bound_sqlite_database() {
     let _ = events;
 }
 
+/// Serializa el acceso al entorno de este binario. Cada fichero de tests de
+/// integración es su propio proceso, así que este cerrojo no se comparte con
+/// `lsp_bridge.rs` ni con `sqls_mysql_live.rs`; pero aquí dentro
+/// [`ConfigDirGuard`] escribe `KESTREL_CONFIG_DIR` mientras el otro test lee el
+/// entorno (`PATH`, directorio temporal), y leer y escribir el entorno a la vez
+/// es un datarace — la razón de que `set_var` sea `unsafe`. Ambos tests toman
+/// el cerrojo, porque la exclusión mutua solo vale si las dos partes entran.
+static ENV: Mutex<()> = Mutex::new(());
+
+fn serial_env() -> MutexGuard<'static, ()> {
+    ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Fija `KESTREL_CONFIG_DIR` y lo restaura al salir: el `sqls.yml` de la
 /// degradación tiene que caer en el árbol temporal del test, no en el perfil de
-/// la máquina (donde un `lsp.json` ajeno mandaría sobre la discovery).
+/// la máquina (donde un `lsp.json` ajeno mandaría sobre la discovery). Solo se
+/// muta bajo [`serial_env`].
 struct ConfigDirGuard {
     saved: Option<std::ffi::OsString>,
 }
@@ -182,6 +204,7 @@ fn closed_port() -> u16 {
 
 #[test]
 fn a_dead_database_dsn_answers_empty_and_the_editor_keeps_completing() {
+    let _serial = serial_env();
     let path = std::env::var("PATH").unwrap_or_default();
     if discovery::discover(Language::Sql, &path).is_none() {
         eprintln!("sqls no está en el PATH: test de degradación omitido");
@@ -242,4 +265,69 @@ fn a_dead_database_dsn_answers_empty_and_the_editor_keeps_completing() {
     );
 
     bridge.stop_all();
+}
+
+/// La version que el hint de instalacion pinea (`sqls@vX.Y.Z`).
+fn sqls_install_version(text: &str) -> Option<String> {
+    let marker = "sqls@v";
+    let at = text.find(marker)?;
+    let rest = &text[at + marker.len()..];
+    let end = rest
+        .find(|char: char| !(char.is_ascii_digit() || char == '.'))
+        .unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+/// Los numeros con forma de version que el texto pinea: `vX.Y.Z` o
+/// `Version:X.Y.Z`. Los demas numeros con puntos (Go 1.27.4) no llevan marca
+/// y no cuentan.
+fn version_runs(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    for start in 0..bytes.len() {
+        let after = match bytes[start] {
+            b'v' => start + 1,
+            b'V' if bytes[start..].starts_with(b"Version:") => start + b"Version:".len(),
+            _ => continue,
+        };
+        let mut end = after;
+        while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+            end += 1;
+        }
+        let run = &bytes[after..end];
+        if run.iter().filter(|byte| **byte == b'.').count() >= 2 {
+            found.push(String::from_utf8_lossy(run).into_owned());
+        }
+    }
+    found
+}
+
+#[test]
+fn the_pinned_sqls_version_is_the_same_in_the_adr_and_in_the_live_hint() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let adr =
+        fs::read_to_string(manifest.join("../docs/adr-015-sql-lsp.md")).expect("ADR-015 se lee");
+    let live = fs::read_to_string(manifest.join("tests/sqls_mysql_live.rs"))
+        .expect("la suite live se lee");
+    let transcript =
+        fs::read_to_string(manifest.join("../docs/spike-kes-96-evidence/transcript.md"))
+            .expect("el transcript de la spike se lee");
+
+    let hinted = sqls_install_version(&live).expect("el hint de instalacion cita una version");
+    let pinned = version_runs(&adr);
+    assert!(!pinned.is_empty(), "ADR-015 cita la version pineada");
+    assert!(
+        pinned.iter().all(|version| version == &hinted),
+        "ADR-015 cita {pinned:?} y la suite live instala {hinted}"
+    );
+
+    let reported = format!("sqls version Version:{hinted}, Revision:HEAD");
+    assert!(
+        adr.contains(&reported),
+        "ADR-015 cita la salida real del binario: {reported}"
+    );
+    assert!(
+        transcript.contains(&reported),
+        "el transcript de la spike muestra {reported}"
+    );
 }

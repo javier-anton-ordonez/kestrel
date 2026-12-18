@@ -114,13 +114,14 @@ go install github.com/sqls-server/sqls@v0.2.48
   the same protocol, or a "green" integration run proves nothing about what the
   user has.
 - **License MIT** ([sqls-server/sqls](https://github.com/sqls-server/sqls)):
-  noted here because a release ships *instructions to obtain* sqls, and MIT is
-  what permits that redistribution path.
+  MIT is what would license the rejected bundling (b) — shipping `sqls` inside
+  the release redistributes MIT-licensed code. The chosen path only *names* a
+  repository to `go install` from, and naming a repository needs no license.
 - **Verified on this machine** (KES-101, 2026-12-17): with Go 1.27.4,
   `go install github.com/sqls-server/sqls@v0.2.48` exits 0 and produces the
   43,732,360-byte binary at `~/go/bin/sqls`, which reports
-  `sqls version Version:0.2.48` — the same binary the `#[ignore]`d live suite
-  drives (`tests/sqls_mysql_live.rs`).
+  `sqls version Version:0.2.48, Revision:HEAD` — the same binary the
+  `#[ignore]`d live suite drives (`tests/sqls_mysql_live.rs`).
 - **Runtime stays offline:** once installed, the only socket `sqls` opens is
   the connection to the user's own database (§1 discovery finds it on the
   `PATH`; a shell without `~/go/bin` needs the `PATH=$PATH:$HOME/go/bin` line

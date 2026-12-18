@@ -62,10 +62,13 @@ pub fn render(entry: &ConnectionEntry) -> Result<Option<String>, String> {
 ///
 /// `Ok(None)` means the engine needs no file. A file already there is
 /// overwritten, so what the file describes is always the connection active now.
+/// The directory itself is created when it is missing — best effort: the write
+/// below reports the real error if it still cannot land.
 pub fn generate_in(dir: &Path, entry: &ConnectionEntry) -> Result<Option<PathBuf>, String> {
     let Some(body) = render(entry)? else {
         return Ok(None);
     };
+    let _ = std::fs::create_dir_all(dir);
     let path = path_in(dir);
     write_private(&path, body.as_bytes())?;
     Ok(Some(path))
@@ -269,6 +272,28 @@ mod tests {
         assert!(body.contains("/tmp/two.db"), "{body}");
         assert!(!body.contains("/tmp/one.db"), "{body}");
         assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn generating_into_a_missing_config_dir_creates_it_owner_only() {
+        let root = TempDir::new("sqls-config-mkdir");
+        let dir = root.path().join("nested").join("config");
+        assert!(!dir.exists(), "el dir de config aun no existe");
+
+        let mut connection = entry(EngineKind::Sqlite);
+        connection.path = Some("/tmp/shop.db".to_string());
+        let path = generate_in(&dir, &connection)
+            .expect("escribe aunque el dir falte")
+            .expect("sqlite necesita fichero");
+
+        assert!(dir.is_dir(), "el dir de config se crea");
+        assert_eq!(path, path_in(&dir));
+        assert_eq!(mode(&path), 0o600);
+        assert!(
+            std::fs::read_to_string(&path)
+                .expect("lectura")
+                .contains("/tmp/shop.db")
+        );
     }
 
     #[test]

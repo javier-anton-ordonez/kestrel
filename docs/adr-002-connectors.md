@@ -133,13 +133,13 @@ docker logs kestrel-mysql-test 2>&1 | grep -m1 "ready for connections"
 docker logs kestrel-mariadb-test 2>&1 | grep -m1 "ready for connections"
 ```
 
-**Variable de entorno.** Las cinco suites live (`connector_mysql_live`,
+**Variable de entorno.** Siete ficheros de test leen una sola variable,
+`KESTREL_TEST_MYSQL_URL`: las cinco suites live (`connector_mysql_live`,
 `schema_mysql_live`, `data_grid_mysql_live`, `data_grid_mysql_ordering_facts` y
-`row_editing_mysql_live`) leen una sola variable, `KESTREL_TEST_MYSQL_URL`; el
-mismo DSN sirve para MySQL y para MariaDB, porque el test habla el protocolo
-comun. La sexta, `sqls_mysql_live` (KES-101), lee la misma variable y ademas
-exige `sqls` en el `PATH` — la instalacion pineada de
-`docs/adr-015-sql-lsp.md` § Packaging:
+`row_editing_mysql_live`), `connections_e2e` (mas abajo) y `sqls_mysql_live`
+(KES-101). El mismo DSN sirve para MySQL y para MariaDB, porque el test habla
+el protocolo comun. `sqls_mysql_live` ademas exige `sqls` en el `PATH` — la
+instalacion pineada de `docs/adr-015-sql-lsp.md` § Packaging:
 
 ```bash
 # sqls contra el MySQL vivo (KES-101) — 1 test
