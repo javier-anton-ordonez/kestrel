@@ -12,7 +12,8 @@
       "prioridades": [
         "P0",
         "P1",
-        "P2"
+        "P2",
+        "P3"
       ],
       "flujo": "Todo -> Doing (desarrollador) -> Review (reviewer) -> Done (tester verifica criterios antes de Done)",
       "fechas": "ISO 8601 (YYYY-MM-DD). 'commit' se rellena con el hash del commit/push que cierra la tarea.",
