@@ -263,6 +263,10 @@ fn a_dead_database_dsn_answers_empty_and_the_editor_keeps_completing() {
         LspStatusState::Running,
         "el proceso sigue sano con la base caída: {reply:?}"
     );
+    assert_eq!(
+        reply.status.reason, None,
+        "server vacío y petición rechazada se distinguen por la nota"
+    );
 
     bridge.stop_all();
 }

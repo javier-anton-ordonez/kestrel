@@ -9,7 +9,9 @@
 //! vivo dentro de su grupo, y la tira del reviewer sobre el arranque: un fallo
 //! se recuerda hasta un `stop`/`bind` explícito sin que `open` reintente, un
 //! arranque en vuelo no arranca un segundo servidor, y el `Exited` de una
-//! sesión vieja no pisa al `running` de la que la sustituyó.
+//! sesión vieja no pisa al `running` de la que la sustituyó. A una completion
+//! que el servidor vivo rechaza le queda la oferta vacía y el estado de la
+//! sesión que la rechazó, nunca `gone` (KES-104).
 //!
 //! El servidor es el fixture de `tests/fixtures/fake_lsp_server.py`, el mismo que
 //! usa `tests/lsp_client.rs`, y el criterio de huérfanos es el de
@@ -655,6 +657,71 @@ fn a_failed_start_stays_reported_and_is_not_retried_behind_the_editor() {
         bridge.status(Language::Python).state,
         LspStatusState::Stopped
     );
+}
+
+#[test]
+fn a_refused_completion_keeps_reporting_the_live_session_it_had() {
+    let dir = TempDir::new();
+    let config = TempDir::new();
+    let pidfile = dir.path().join("refuse.pid");
+    let reportfile = dir.path().join("refuse.report.json");
+    let _serial = serial_env();
+    let (_path_guard, program) = python3();
+    let override_file = serde_json::json!({
+        "version": 1,
+        "servers": {
+            "python": {
+                "program": program.display().to_string(),
+                "args": [
+                    fixture().display().to_string(),
+                    "refuse",
+                    pidfile.display().to_string(),
+                    reportfile.display().to_string(),
+                ],
+            }
+        }
+    });
+    fs::write(config.path().join("lsp.json"), override_file.to_string())
+        .expect("el override se escribe");
+    let _config = ConfigDirGuard::set(config.path());
+
+    let bridge = LspBridge::silent();
+    let uri = "file:///tmp/kes104-refuse.py";
+    let opened = bridge.open(Language::Python, uri, "import os\n");
+    assert_eq!(opened.state, LspStatusState::Running, "{opened:?}");
+    let pid = wait_for_pid(&pidfile);
+
+    let reply = bridge.completion(Language::Python, uri, "import os\n", 0, 3);
+    assert!(
+        !reply.own.is_empty(),
+        "la fuente propia sigue respondiendo: {:?}",
+        reply.own.iter().map(|item| &item.label).collect::<Vec<_>>()
+    );
+    assert!(
+        reply.server.is_empty(),
+        "la oferta del servidor queda vacia y el popup cae al modulo propio: {:?}",
+        reply.server
+    );
+    assert_eq!(
+        reply.status.state,
+        LspStatusState::Running,
+        "una peticion rechazada no declara muerta a una sesion viva: {:?}",
+        reply.status
+    );
+    let reason = reply
+        .status
+        .reason
+        .expect("la peticion rechazada viaja como nota del estado");
+    assert!(reason.contains("was refused"), "{reason}");
+    assert!(reason.contains("code 0"), "{reason}");
+    assert_eq!(
+        bridge.status(Language::Python).state,
+        LspStatusState::Running,
+        "la sesion sigue viva tras la peticion rechazada"
+    );
+
+    bridge.stop(Language::Python);
+    assert_process_is_gone(pid);
 }
 
 /// Un cerrojo de un solo uso: `hold` deja bloqueado a quien lo alcance hasta que

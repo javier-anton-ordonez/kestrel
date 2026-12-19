@@ -35,6 +35,10 @@ Modes:
   order against another start of the same language — the schedule a start in
   flight needs if a test is to force which one wins instead of hoping for it.
 - ``die``: writes one line on stderr and exits 3 at once.
+- ``refuse``: the same as ``normal``, but it answers ``textDocument/completion``
+  with a JSON-RPC ``error`` (code 0, the message ``sqls`` gives when its parser
+  chokes on the statement) instead of items, while the session stays alive — the
+  schedule of the KES-104 capture.
 
 The pid file is written before any protocol work, so the test can always find the
 process and check that it is really gone — in ``descendant`` and ``orphan`` it
@@ -53,6 +57,10 @@ DIAGNOSTIC_MESSAGE = "fake-kes51-diagnostic"
 COMPLETION_LABEL = "fake_kestrel_item"
 DIAGNOSTIC_SOURCE = "fake-lsp"
 STDERR_LINE = "fake-kes51-stderr: dying on purpose"
+REFUSED_COMPLETION_MESSAGE = (
+    'failed parse table info, unknown node type *ast.FunctionLiteral, '
+    'value "LIMIT(1000)" in "users, LIMIT(1000)"'
+)
 DESCENDANT_SECONDS = 300
 DIES_ALONE_CODE = 3
 
@@ -110,7 +118,7 @@ def write_report(reportfile, results):
         handle.write("\n")
 
 
-def serve(out, reportfile, dies_on=None):
+def serve(out, reportfile, dies_on=None, refuse_completion=False):
     results = {key: "sin respuesta" for key, _, _ in CHECKS}
     pending = {}
     counter = 0
@@ -174,17 +182,27 @@ def serve(out, reportfile, dies_on=None):
                 },
             )
         elif method == "textDocument/completion":
-            write_message(
-                out,
-                {
-                    "jsonrpc": "2.0",
-                    "id": message["id"],
-                    "result": {
-                        "isIncomplete": False,
-                        "items": [{"label": COMPLETION_LABEL, "kind": 3}],
+            if refuse_completion:
+                write_message(
+                    out,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": message["id"],
+                        "error": {"code": 0, "message": REFUSED_COMPLETION_MESSAGE},
                     },
-                },
-            )
+                )
+            else:
+                write_message(
+                    out,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": message["id"],
+                        "result": {
+                            "isIncomplete": False,
+                            "items": [{"label": COMPLETION_LABEL, "kind": 3}],
+                        },
+                    },
+                )
         elif method == "shutdown":
             write_message(out, {"jsonrpc": "2.0", "id": message["id"], "result": None})
         elif method == "exit":
@@ -241,6 +259,8 @@ def main(argv):
     if mode == "mute":
         mute()
         return 0
+    if mode == "refuse":
+        return serve(sys.stdout.buffer, reportfile, refuse_completion=True)
     return serve(sys.stdout.buffer, reportfile)
 
 

@@ -50,9 +50,12 @@ use crate::config::ConnectionEntry;
 
 /// How the status line should paint the language server of a language.
 ///
-/// `Running` is a live session, `Stopped` a server that is on the machine but was
-/// not started yet (Kestrel starts lazily) or was ended, `Gone` one that died or
-/// failed to start, and `NoServer` the normal case of nothing to start at all.
+/// `Running` is a live session — carrying the refusal of the last request as
+/// its `reason` when the server rejected one without dying (KES-104) —, `Stopped`
+/// a server that is on the machine but was not started yet (Kestrel starts
+/// lazily) or was ended, `Gone` one that died or failed to start (a request the
+/// server refused is never a reason to paint it), and `NoServer` the normal case
+/// of nothing to start at all.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum LspStatusState {
@@ -140,11 +143,19 @@ struct Session {
 impl Session {
     /// What to say about a session that is up or that has already gone.
     fn described(&self) -> LspStatus {
+        self.described_with(None)
+    }
+
+    /// What to say about a session, plus the refusal of its last request when
+    /// the server rejected one: the session's own state holds, so a live child
+    /// reports `Running` with the refusal as its note and only a dead one
+    /// reports `Gone` — a refused request is not a death (KES-104).
+    fn described_with(&self, refusal: Option<String>) -> LspStatus {
         match self.client.status() {
             ClientStatus::Running => LspStatus {
                 state: LspStatusState::Running,
                 server: self.server.clone(),
-                reason: None,
+                reason: refusal,
             },
             ClientStatus::Gone { reason } => LspStatus {
                 state: LspStatusState::Gone,
@@ -447,8 +458,11 @@ impl LspBridge {
     /// Kestrel's own source answers always — SQL from the schema cache, Python
     /// from the `kestrel` helper and the `db` global — so the editor keeps
     /// completing with no server installed (§5, §8). The server is asked only when
-    /// there is one, and a server that refuses or goes quiet leaves its list empty
-    /// and its state degraded instead of failing the call.
+    /// there is one, and a server that refuses or goes quiet leaves its list
+    /// empty instead of failing the call; the status that comes back with that
+    /// empty list is the session's own — `Running` carrying the refusal as its
+    /// note while the child lives — so one rejected request never reports a live
+    /// session as `gone` (KES-104).
     pub fn completion(
         &self,
         language: Language,
@@ -720,20 +734,23 @@ impl LspBridge {
         *config = SqlsConfig::Missing;
     }
 
-    /// A status of a call that failed while a session exists: the server is named
-    /// as the session named it, and the reason is what the call said.
+    /// A status of a call that failed while a session exists: the session speaks
+    /// for itself — `Running` with the call's refusal as its note while the
+    /// child still answers, `Gone` with the death's own reason once it does not
+    /// — because `Gone` is reserved for a real death and a refused request is
+    /// not one (KES-104). With no session left to describe, the status of the
+    /// language answers instead.
     fn degraded(&self, language: Language, reason: String) -> LspStatus {
-        let server = self
-            .slots
-            .lock()
-            .expect("poisoned lock")
-            .get(&language)
-            .and_then(|slot| slot.session.as_ref())
-            .and_then(|session| session.server.clone());
-        LspStatus {
-            state: LspStatusState::Gone,
-            server,
-            reason: Some(reason),
+        let reported = {
+            let slots = self.slots.lock().expect("poisoned lock");
+            slots
+                .get(&language)
+                .and_then(|slot| slot.session.as_ref())
+                .map(|session| session.described_with(Some(reason)))
+        };
+        match reported {
+            Some(status) => status,
+            None => self.status(language),
         }
     }
 
