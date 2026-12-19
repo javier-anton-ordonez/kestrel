@@ -54,6 +54,8 @@ All work in this repository is tracked **in the repo** in [`backlog.json`](backl
 
 - Do not create a parallel tracker: if a task is not in `backlog.json`, it is not work yet — ask the `pm` to add it.
 - Before a task starts, its entry must have explicit acceptance criteria (the `pm` ensures this).
+- **Next ticket — the `pm` takes the most important first**: order by priority, highest first (`P0` > `P1` > `P2`, and `P3` if a ticket carries it); on a tie in priority, take the **oldest** ticket (lowest `KES-N` / earliest `fecha_inicio`). An explicit instruction from the user overrides this rule.
+- **Merge instead of create**: when the user brings something new that belongs in the backlog, the `pm` does **not** create a new ticket by default. First look among the **open** tickets for one that is similar or does similar things and **edit it** (widening `descripcion` / `criterios_aceptacion`); if no open ticket fits, look at the **closed** ones — if a similar one exists, **reopen it** (set `estado` back to `Todo`) and adjust its task text; only **create a new ticket** when **no** existing ticket (open or closed) is similar. Similarity is the `pm`'s judgement, and the user's explicit instruction always wins.
 
 ## Execution requirements
 
