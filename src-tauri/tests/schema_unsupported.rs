@@ -10,7 +10,7 @@
 //! minimal fake connector inherits the default.
 
 use kestrel_lib::db::{
-    Connector, ConnectorError, ConnectorMetadata, QueryResult,
+    Connector, ConnectorError, ConnectorMetadata, QueryWindow,
     schema::{UNSUPPORTED_MSG_PREFIX, unsupported_schema},
 };
 
@@ -27,8 +27,13 @@ impl Connector for NoSchemaEngine {
     fn list_objects(&mut self) -> Result<Vec<String>, ConnectorError> {
         unreachable!("no schema test touches list_objects")
     }
-    fn execute(&mut self, _query: &str) -> Result<QueryResult, ConnectorError> {
-        unreachable!("no schema test touches execute")
+    fn execute_window(
+        &mut self,
+        _query: &str,
+        _offset: u64,
+        _limit: u64,
+    ) -> Result<QueryWindow, ConnectorError> {
+        unreachable!("no schema test touches execute_window")
     }
 }
 

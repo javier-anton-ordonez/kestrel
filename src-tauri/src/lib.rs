@@ -74,6 +74,7 @@ pub fn run() {
             db::write::update_row,
             db::write::delete_rows,
             db::query::run_query,
+            db::query::run_query_page,
             history::list_history,
             history::delete_history_entry,
             db::redis_browser::scan_keys,

@@ -58,6 +58,16 @@ pub struct QueryResult {
     pub affected_rows: u64,
 }
 
+/// One bounded window of a statement's execution: its result as the window
+/// holds it, plus whether the engine has another row past that window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueryWindow {
+    pub result: QueryResult,
+    /// True when a row follows the last row of `result.rows`. Always false
+    /// for DML/DDL, which report affected rows instead of rows.
+    pub has_more: bool,
+}
+
 /// Maximum number of rows a single table-grid request may return.
 ///
 /// The frontend defaults to 500 rows and offers smaller/larger bounded choices.
@@ -391,8 +401,35 @@ pub trait Connector: Send {
     /// List top-level objects: tables (SQL engines) or keys (Redis, via SCAN).
     fn list_objects(&mut self) -> Result<Vec<String>, ConnectorError>;
 
-    /// Execute a query/command and return typed results.
-    fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError>;
+    /// Execute a query/command and return typed results, unbounded.
+    ///
+    /// This is the convenience shape for callers that want everything a
+    /// statement returns (tests, probes); the app's read path goes through
+    /// [`Connector::execute_window`], which is what bounds one answer.
+    fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError> {
+        self.execute_window(query, 0, u64::MAX)
+            .map(|window| window.result)
+    }
+
+    /// Execute `query` and keep only the rows of the `[offset, offset + limit)`
+    /// window, reporting whether a row follows it.
+    ///
+    /// The bound belongs to the driver, not to the SQL text: engines read at
+    /// most the rows of the window (plus the one that proves `has_more`)
+    /// instead of rewriting the statement with `LIMIT`/`OFFSET`, so a query
+    /// that already carries its own `LIMIT`, a CTE or a stored expression
+    /// keeps its exact meaning, and a DML statement is never given a `LIMIT`
+    /// it does not accept. DML/DDL keeps its contract anyway: no rows, the
+    /// affected count, `has_more == false`.
+    ///
+    /// `limit == u64::MAX` is the unbounded window [`Connector::execute`]
+    /// asks for.
+    fn execute_window(
+        &mut self,
+        query: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<QueryWindow, ConnectorError>;
 
     /// Return one bounded, sorted and filtered SQL table/view page.
     ///

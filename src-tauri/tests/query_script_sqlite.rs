@@ -6,12 +6,14 @@
 //! script runs statement by statement and stops at the first failure, that each
 //! result set is reported separately with the line it came from, and that a
 //! failing statement is named with its position instead of the whole script
-//! being rejected as one opaque error.
+//! being rejected as one opaque error. KES-70 adds the page bound: a read
+//! statement hands the UI at most one page of rows, and the following block is
+//! fetched through `run_query_page_script`.
 
 use std::path::{Path, PathBuf};
 
 use kestrel_lib::config::{ConnectionEntry, EngineKind};
-use kestrel_lib::db::run_query_script;
+use kestrel_lib::db::{TableCell, run_query_page_script, run_query_script};
 
 fn temp_db_path(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kestrel-it-query-{tag}-{}", std::process::id()));
@@ -234,4 +236,117 @@ fn sqlite_creates_the_database_file_when_it_is_missing() {
         "SQLite is embedded and creates the file on open, the way the Data workspace relies on"
     );
     cleanup(&path);
+}
+
+fn seed_many(path: &Path, rows: i64) {
+    std::fs::write(path, b"").expect("touch db file");
+    let script = format!(
+        "CREATE TABLE items (n INTEGER PRIMARY KEY);
+INSERT INTO items (n)
+WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < {rows})
+SELECT x FROM cnt;"
+    );
+    let run = run_query_script(&entry(path), &script, None).expect("seed runs");
+    assert!(
+        run.failure.is_none(),
+        "seeding must not fail: {:?}",
+        run.failure
+    );
+}
+
+#[test]
+fn a_select_delivers_at_most_one_page_of_rows() {
+    let path = temp_db_path("bounded");
+    seed_many(&path, 1500);
+
+    let run = run_query_script(&entry(&path), "SELECT n FROM items ORDER BY n", None)
+        .expect("script runs");
+
+    assert!(run.failure.is_none(), "no failure: {:?}", run.failure);
+    assert_eq!(run.sets.len(), 1);
+    let set = &run.sets[0];
+    assert_eq!(
+        set.rows.len(),
+        1000,
+        "a run hands the UI at most one page of rows"
+    );
+    assert_eq!(set.rows[0], vec![TableCell::Integer(1)]);
+    assert_eq!(set.rows[999], vec![TableCell::Integer(1000)]);
+    assert_eq!(set.offset, 0, "the first block starts at the top");
+    assert!(
+        set.has_more,
+        "the engine holds rows past the page, so the UI can offer the next arrow"
+    );
+    cleanup(&path);
+}
+
+#[test]
+fn the_following_block_arrives_through_the_page_command() {
+    let path = temp_db_path("page2");
+    seed_many(&path, 1500);
+
+    let run = run_query_page_script(&entry(&path), "SELECT n FROM items ORDER BY n", 1, 1000)
+        .expect("page runs");
+
+    assert!(run.failure.is_none(), "no failure: {:?}", run.failure);
+    assert_eq!(run.sets.len(), 1);
+    let set = &run.sets[0];
+    assert_eq!(set.offset, 1000, "the block names where it starts");
+    assert_eq!(
+        set.rows.len(),
+        500,
+        "the second block holds exactly the rows past the first page"
+    );
+    assert_eq!(set.rows[0], vec![TableCell::Integer(1001)]);
+    assert_eq!(set.rows[499], vec![TableCell::Integer(1500)]);
+    assert!(
+        !set.has_more,
+        "nothing follows the last row of a 1500-row answer"
+    );
+    cleanup(&path);
+}
+
+#[test]
+fn a_statement_within_one_page_reports_no_following_block() {
+    let path = temp_db_path("small");
+    seed_many(&path, 40);
+
+    let run = run_query_script(&entry(&path), "SELECT n FROM items ORDER BY n", None)
+        .expect("script runs");
+
+    let set = &run.sets[0];
+    assert_eq!(set.rows.len(), 40, "a short answer arrives whole");
+    assert!(
+        !set.has_more,
+        "a statement of at most one page behaves exactly as before"
+    );
+    cleanup(&path);
+}
+
+#[ignore = "requires the 1M-row bench file target/bench_1m.sqlite (tools/bench/)"]
+#[test]
+fn the_million_row_bench_table_delivers_one_page_and_then_the_next() {
+    let bench = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/bench_1m.sqlite");
+    assert!(bench.exists(), "bench file missing: {}", bench.display());
+
+    let started = std::time::Instant::now();
+    let run = run_query_script(&entry(&bench), "SELECT * FROM bench_users", None)
+        .expect("first page runs");
+    let first_page = started.elapsed();
+    assert!(run.failure.is_none(), "no failure: {:?}", run.failure);
+    let set = &run.sets[0];
+    assert_eq!(
+        set.rows.len(),
+        1000,
+        "a 1M-row table hands over exactly one page"
+    );
+    assert!(set.has_more, "a million rows follow the first page");
+    eprintln!("first page of SELECT * over 1,000,000 rows: {first_page:?}");
+
+    let next = run_query_page_script(&entry(&bench), "SELECT * FROM bench_users", 1, 1000)
+        .expect("second page runs");
+    let set = &next.sets[0];
+    assert_eq!(set.offset, 1000);
+    assert_eq!(set.rows.len(), 1000, "the second block is a full page too");
+    assert!(set.has_more, "the table is nowhere near its end");
 }

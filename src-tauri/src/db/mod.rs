@@ -18,9 +18,9 @@ pub mod write;
 pub use connector::{
     Cell, ColumnFilter, ConnectionConfig, Connector, ConnectorError, ConnectorMetadata,
     FilterOperator, MAX_TABLE_FILTER_CHARS, MAX_TABLE_FILTERS, MAX_TABLE_PAGE_SIZE, QueryResult,
-    TableCell, TablePage, TablePageRequest, TableSort, connect,
+    QueryWindow, TableCell, TablePage, TablePageRequest, TableSort, connect,
 };
-pub use query::{QueryFailure, QueryRun, QuerySet, run_query_script};
+pub use query::{QueryFailure, QueryRun, QuerySet, run_query_page_script, run_query_script};
 pub use schema::{
     SchemaColumn, SchemaForeignKey, SchemaIndex, SchemaObject, SchemaObjectKind, SchemaTree,
 };

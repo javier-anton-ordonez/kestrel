@@ -12,7 +12,9 @@
 
 use redis::{Client, Connection, Value as RedisValue};
 
-use super::connector::{Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult};
+use super::connector::{
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, QueryWindow,
+};
 use super::redis_browser::REDIS_PAGE_DEFAULT;
 
 /// A live Redis connection to one logical database.
@@ -190,18 +192,24 @@ impl Connector for RedisConnector {
             .collect())
     }
 
-    fn execute(&mut self, command: &str) -> Result<QueryResult, ConnectorError> {
+    fn execute_window(
+        &mut self,
+        command: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<QueryWindow, ConnectorError> {
         let tokens = parse_command(command)?;
         let mut cmd = redis::Cmd::new();
         for token in &tokens {
             cmd.arg(token);
         }
         let reply: RedisValue = cmd.query(&mut self.conn)?;
-        query_result_from_reply(reply)
+        query_result_from_reply(reply, offset, limit)
     }
 }
 
-/// Project one reply into the shared result shape.
+/// Project one reply into the shared result shape, windowed to
+/// `[offset, offset + limit)` rows.
 ///
 /// Two cases carry a decision the UI depends on:
 ///
@@ -210,38 +218,68 @@ impl Connector for RedisConnector {
 /// - a **nil reply** is an empty list with the `result` column, so it renders
 ///   as "returned no rows" — distinct from a scalar reply, which has one row.
 ///   `QueryResult::default()` would instead render as "affected 0 rows".
-fn query_result_from_reply(reply: RedisValue) -> Result<QueryResult, ConnectorError> {
-    let single = |cell| QueryResult {
-        columns: vec!["result".to_string()],
-        rows: vec![vec![cell]],
-        affected_rows: 0,
+fn query_result_from_reply(
+    reply: RedisValue,
+    offset: u64,
+    limit: u64,
+) -> Result<QueryWindow, ConnectorError> {
+    let single = |cell| -> Result<QueryWindow, ConnectorError> {
+        Ok(QueryWindow {
+            result: QueryResult {
+                columns: vec!["result".to_string()],
+                rows: if offset == 0 {
+                    vec![vec![cell]]
+                } else {
+                    Vec::new()
+                },
+                affected_rows: 0,
+            },
+            has_more: false,
+        })
     };
     match reply {
-        RedisValue::Nil => Ok(QueryResult {
-            columns: vec!["result".to_string()],
-            rows: Vec::new(),
-            affected_rows: 0,
+        RedisValue::Nil => Ok(QueryWindow {
+            result: QueryResult {
+                columns: vec!["result".to_string()],
+                rows: Vec::new(),
+                affected_rows: 0,
+            },
+            has_more: false,
         }),
-        RedisValue::Array(items) | RedisValue::Set(items) => rows_from_items(items),
-        RedisValue::Push { data, .. } => rows_from_items(data),
-        RedisValue::Attribute { data, .. } => query_result_from_reply(*data),
+        RedisValue::Array(items) | RedisValue::Set(items) => rows_from_items(items, offset, limit),
+        RedisValue::Push { data, .. } => rows_from_items(data, offset, limit),
+        RedisValue::Attribute { data, .. } => query_result_from_reply(*data, offset, limit),
         RedisValue::ServerError(err) => Err(ConnectorError::Redis(err.into())),
-        other => Ok(single(cell_from_value(other))),
+        other => single(cell_from_value(other)),
     }
 }
 
-fn rows_from_items(items: Vec<RedisValue>) -> Result<QueryResult, ConnectorError> {
-    let mut rows = Vec::with_capacity(items.len());
-    for item in items {
+fn rows_from_items(
+    items: Vec<RedisValue>,
+    offset: u64,
+    limit: u64,
+) -> Result<QueryWindow, ConnectorError> {
+    let end = offset.saturating_add(limit);
+    let mut rows = Vec::new();
+    let mut has_more = false;
+    for (position, item) in items.into_iter().enumerate() {
         if let RedisValue::ServerError(err) = item {
             return Err(ConnectorError::Redis(err.into()));
         }
-        rows.push(vec![cell_from_value(item)]);
+        let index = position as u64;
+        if index >= offset && index < end {
+            rows.push(vec![cell_from_value(item)]);
+        } else if index >= end {
+            has_more = true;
+        }
     }
-    Ok(QueryResult {
-        columns: vec!["result".to_string()],
-        rows,
-        affected_rows: 0,
+    Ok(QueryWindow {
+        result: QueryResult {
+            columns: vec!["result".to_string()],
+            rows,
+            affected_rows: 0,
+        },
+        has_more,
     })
 }
 
@@ -350,13 +388,14 @@ mod tests {
 
     #[test]
     fn a_scalar_reply_has_one_row_and_a_nil_reply_has_none() {
-        let scalar = query_result_from_reply(RedisValue::Int(7)).expect("scalar");
-        assert_eq!(scalar.columns, vec!["result".to_string()]);
-        assert_eq!(scalar.rows, vec![vec![Cell::Integer(7)]]);
+        let scalar = query_result_from_reply(RedisValue::Int(7), 0, u64::MAX).expect("scalar");
+        assert_eq!(scalar.result.columns, vec!["result".to_string()]);
+        assert_eq!(scalar.result.rows, vec![vec![Cell::Integer(7)]]);
+        assert!(!scalar.has_more, "a scalar is a single row");
 
-        let nil = query_result_from_reply(RedisValue::Nil).expect("nil");
-        assert_eq!(nil.columns, vec!["result".to_string()]);
-        assert!(nil.rows.is_empty(), "nil renders as an empty list");
+        let nil = query_result_from_reply(RedisValue::Nil, 0, u64::MAX).expect("nil");
+        assert_eq!(nil.result.columns, vec!["result".to_string()]);
+        assert!(nil.result.rows.is_empty(), "nil renders as an empty list");
     }
 
     #[test]
@@ -365,15 +404,50 @@ mod tests {
             RedisValue::BulkString(b"a".to_vec()),
             RedisValue::BulkString(b"b".to_vec()),
         ]);
-        let result = query_result_from_reply(reply).expect("list");
-        assert_eq!(result.rows.len(), 2);
-        assert_eq!(result.rows[0], vec![Cell::Text("a".to_string())]);
+        let window = query_result_from_reply(reply, 0, u64::MAX).expect("list");
+        assert_eq!(window.result.rows.len(), 2);
+        assert_eq!(window.result.rows[0], vec![Cell::Text("a".to_string())]);
     }
 
     #[test]
     fn a_server_error_is_an_error_and_never_a_value() {
         let reply = redis::parse_redis_value(b"-ERR unknown command\r\n").expect("parse a reply");
-        let result = query_result_from_reply(reply);
+        let result = query_result_from_reply(reply, 0, u64::MAX);
         assert!(result.is_err(), "a server error must not become a cell");
+    }
+
+    #[test]
+    fn a_window_keeps_only_its_block_and_reports_the_next_one() {
+        let reply = RedisValue::Array(vec![
+            RedisValue::Int(1),
+            RedisValue::Int(2),
+            RedisValue::Int(3),
+        ]);
+        let window = query_result_from_reply(reply, 1, 1).expect("window");
+        assert_eq!(
+            window.result.rows,
+            vec![vec![Cell::Integer(2)]],
+            "the block holds exactly the rows of [offset, offset + limit)"
+        );
+        assert!(window.has_more, "a third row follows the block");
+    }
+
+    #[test]
+    fn a_window_past_the_last_item_is_empty_with_no_successor() {
+        let reply = RedisValue::Array(vec![RedisValue::Int(1)]);
+        let window = query_result_from_reply(reply, 5, 1000).expect("window");
+        assert!(window.result.rows.is_empty());
+        assert!(
+            !window.has_more,
+            "nothing follows an offset the reply never reached"
+        );
+    }
+
+    #[test]
+    fn a_window_that_ends_on_the_last_item_has_no_successor() {
+        let reply = RedisValue::Array(vec![RedisValue::Int(1), RedisValue::Int(2)]);
+        let window = query_result_from_reply(reply, 0, 2).expect("window");
+        assert_eq!(window.result.rows.len(), 2);
+        assert!(!window.has_more, "the reply ends with this block");
     }
 }

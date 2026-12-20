@@ -280,6 +280,10 @@ export interface QuerySet {
   affected_rows: number;
   line: number;
   column: number;
+  /** 0-based index of the first row of `rows` in the statement's own result. */
+  offset: number;
+  /** Whether the engine holds rows past this window. */
+  has_more: boolean;
 }
 
 interface QueryFailure {

@@ -88,6 +88,7 @@ const HISTORY: HistoryEntry[] = [
 
 let historyEntries: HistoryEntry[] = [];
 const runCalls: { sql: string; onlyLine: number | null }[] = [];
+const pageCalls: { sql: string; line: number; offset: number }[] = [];
 
 setInvoke(async (command, args) => {
   if (command === "list_queries") return structuredClone(saved);
@@ -125,11 +126,34 @@ setInvoke(async (command, args) => {
               affected_rows: 0,
               line: 1,
               column: 1,
+              offset: 0,
+              has_more: sql.includes("people"),
             },
           ],
           failure: null,
         }
       : { sets: [], failure: { message: "no such table: missing", line: 1, column: 8 } };
+  }
+  if (command === "run_query_page") {
+    pageCalls.push({
+      sql: args.sql as string,
+      line: args.line as number,
+      offset: args.offset as number,
+    });
+    return {
+      sets: [
+        {
+          columns: ["one"],
+          rows: [[{ type: "text", value: "page-2" }]],
+          affected_rows: 0,
+          line: args.line as number,
+          column: 1,
+          offset: args.offset as number,
+          has_more: false,
+        },
+      ],
+      failure: null,
+    };
   }
   if (command === "delete_history_entry") {
     const entryId = args.entryId as string;
@@ -263,6 +287,37 @@ test("a re-run's rows land in the same grid and the panel refreshes without a re
   assert.equal(items.length, 2, "the re-run collapses onto its own entry, not a new row");
   assert.match(items[0].textContent ?? "", /SELECT id, name FROM people/, "the survivor moved to the top");
   assert.equal(mounted.query<HTMLElement>(".history-runs")?.textContent, "×2", "its count went up");
+  mounted.unmount();
+});
+
+test("the next arrow re-runs only its statement through run_query_page and shows the block", async () => {
+  historyEntries = structuredClone(HISTORY);
+  runCalls.length = 0;
+  pageCalls.length = 0;
+  const mounted = await renderWorkspace();
+
+  mounted.queryAll<HTMLButtonElement>(".history-run")[1].click();
+  await settle(mounted);
+  assert.ok(mounted.query(".results__cells"), "the re-run's rows reach the grid");
+
+  const next = mounted.query<HTMLButtonElement>('button[aria-label="Next page"]');
+  assert.ok(next, "a statement with a block left over offers the next arrow");
+  next.click();
+  await settle(mounted);
+
+  assert.equal(pageCalls.length, 1, "one click, one page fetch");
+  assert.deepEqual(pageCalls[0], {
+    sql: "SELECT id,\n  name FROM people",
+    line: 1,
+    offset: 1000,
+  }, "the page fetch re-runs the statement the set came from, at the next block");
+  assert.equal(runCalls.length, 1, "paging never goes through run_query");
+  assert.match(mounted.text(), /page-2/, "the fetched block replaces the window on screen");
+  assert.equal(
+    mounted.query<HTMLElement>(".history-runs")?.textContent,
+    "×2",
+    "paging is navigation, not a new recorded run",
+  );
   mounted.unmount();
 });
 

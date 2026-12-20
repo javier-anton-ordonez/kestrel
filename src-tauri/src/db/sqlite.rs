@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
 
 use super::connector::{
-    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
-    TablePageRequest, bounded_table_offset, table_filter_clause, table_order_clause,
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, QueryWindow, SqlDialect,
+    TablePage, TablePageRequest, bounded_table_offset, table_filter_clause, table_order_clause,
     table_page_from_query, validate_table_page_request,
 };
 use super::schema::{
@@ -120,36 +120,59 @@ impl Connector for SqliteConnector {
         Ok(names)
     }
 
-    fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError> {
+    fn execute_window(
+        &mut self,
+        query: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<QueryWindow, ConnectorError> {
         let mut stmt = self.conn.prepare(query)?;
         if stmt.column_count() == 0 {
             // DML/DDL: no result columns, only an affected-row count.
             let affected = stmt.execute([])?;
             self.table_meta.borrow_mut().clear();
-            return Ok(QueryResult {
-                columns: Vec::new(),
-                rows: Vec::new(),
-                affected_rows: affected as u64,
+            return Ok(QueryWindow {
+                result: QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: affected as u64,
+                },
+                has_more: false,
             });
         }
 
         let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let readonly = stmt.readonly();
+        let end = offset.saturating_add(limit);
         let mut rows_iter = stmt.query([])?;
         let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut index = 0u64;
+        let mut has_more = false;
         // rusqlite 0.40 `Rows` is a fallible *streaming* iterator: rows borrow
         // the statement, so we use a `while let` loop instead of `for`.
         while let Some(row) = rows_iter.next()? {
-            let mut cells = Vec::with_capacity(columns.len());
-            for index in 0..columns.len() {
-                cells.push(cell_from_value_ref(row.get_ref(index)?));
+            if index >= offset && index < end {
+                let mut cells = Vec::with_capacity(columns.len());
+                for column in 0..columns.len() {
+                    cells.push(cell_from_value_ref(row.get_ref(column)?));
+                }
+                rows.push(cells);
+            } else if index >= end {
+                has_more = true;
+                if readonly {
+                    break;
+                }
             }
-            rows.push(cells);
+            index += 1;
         }
 
-        Ok(QueryResult {
-            columns,
-            rows,
-            affected_rows: 0,
+        Ok(QueryWindow {
+            result: QueryResult {
+                columns,
+                rows,
+                affected_rows: 0,
+            },
+            has_more,
         })
     }
 

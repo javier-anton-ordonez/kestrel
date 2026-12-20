@@ -18,8 +18,15 @@ use tauri::State;
 
 use crate::config::{ConnectionEntry, friendly_error};
 use crate::db::connect as db_connect;
-use crate::db::connector::{Connector, ConnectorError, QueryResult, TableCell};
+use crate::db::connector::{Connector, ConnectorError, QueryWindow, TableCell};
 use crate::history::HistoryStore;
+
+/// Rows one statement may hand to the UI in a single answer.
+///
+/// Every read statement runs windowed at this size: `run_query` delivers the
+/// first block and `run_query_page` the blocks after it, so no statement can
+/// push an unbounded result set across the IPC bridge.
+pub const QUERY_PAGE_SIZE: u64 = 1_000;
 
 /// A statement carved out of a script, with the place it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +50,10 @@ pub struct QuerySet {
     pub line: usize,
     /// 1-based column of the statement that produced this set.
     pub column: usize,
+    /// 0-based index of the first row of `rows` in the statement's own result.
+    pub offset: u64,
+    /// Whether the engine holds another row past this window.
+    pub has_more: bool,
 }
 
 /// The statement that failed, and what the engine said about it.
@@ -301,11 +312,39 @@ fn line_column_at(sql: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// The one function the Tauri command and the tests share.
+/// The one function the Tauri command and the tests share: every statement of
+/// the script (or the one on `only_line`), each windowed at its first
+/// [`QUERY_PAGE_SIZE`] rows.
 pub fn run_query_script(
     entry: &ConnectionEntry,
     sql: &str,
     only_line: Option<usize>,
+) -> Result<QueryRun, String> {
+    run_query_script_window(entry, sql, only_line, 0)
+}
+
+/// The block at `offset` of the statement that starts at `line`.
+///
+/// The statement is re-executed with the driver windowed to
+/// [`QUERY_PAGE_SIZE`] rows — never rewritten with `LIMIT`/`OFFSET` — so a
+/// query with its own `LIMIT`, a CTE or a stored expression keeps its exact
+/// meaning and a DML statement is never handed a clause it rejects. This is
+/// navigation inside an answer the user already got: unlike `run_query` it
+/// records nothing in history.
+pub fn run_query_page_script(
+    entry: &ConnectionEntry,
+    sql: &str,
+    line: usize,
+    offset: u64,
+) -> Result<QueryRun, String> {
+    run_query_script_window(entry, sql, Some(line), offset)
+}
+
+fn run_query_script_window(
+    entry: &ConnectionEntry,
+    sql: &str,
+    only_line: Option<usize>,
+    offset: u64,
 ) -> Result<QueryRun, String> {
     let db_config = entry
         .to_db_config()
@@ -320,20 +359,23 @@ pub fn run_query_script(
         None => statements,
     };
 
-    let (results, failure) = execute_statements(connector.as_mut(), &selected);
+    let (results, failure) = execute_statements(connector.as_mut(), &selected, offset);
     let sets = results
         .into_iter()
         .zip(selected.iter())
-        .map(|(result, statement)| QuerySet {
-            columns: result.columns,
-            rows: result
+        .map(|(window, statement)| QuerySet {
+            columns: window.result.columns,
+            rows: window
+                .result
                 .rows
                 .into_iter()
                 .map(|row| row.into_iter().map(TableCell::from).collect())
                 .collect(),
-            affected_rows: result.affected_rows,
+            affected_rows: window.result.affected_rows,
             line: statement.line,
             column: statement.column,
+            offset,
+            has_more: window.has_more,
         })
         .collect();
     let failure = failure.map(|failure| QueryFailure {
@@ -375,6 +417,24 @@ pub async fn run_query(
     answer
 }
 
+/// Fetch one further block of a statement a previous run already produced.
+///
+/// The statement named by `line` is re-executed windowed at
+/// [`QUERY_PAGE_SIZE`] rows starting at `offset`, and the answer carries the
+/// same shape as a run's set, so the frontend can swap it into the result it
+/// is showing. Navigation is not a run: nothing here is recorded in history.
+#[tauri::command]
+pub async fn run_query_page(
+    config: ConnectionEntry,
+    sql: String,
+    line: usize,
+    offset: u64,
+) -> Result<QueryRun, String> {
+    tauri::async_runtime::spawn_blocking(move || run_query_page_script(&config, &sql, line, offset))
+        .await
+        .map_err(|join_err| format!("query task failed: {join_err}"))?
+}
+
 /// A connector running a script statement by statement, stopping at the first error.
 ///
 /// Kept off the trait until an engine needs its own batch semantics: one round
@@ -383,11 +443,12 @@ pub async fn run_query(
 pub(crate) fn execute_statements(
     connector: &mut dyn Connector,
     statements: &[QueryStatement],
-) -> (Vec<QueryResult>, Option<StatementFailure>) {
+    offset: u64,
+) -> (Vec<QueryWindow>, Option<StatementFailure>) {
     let mut sets = Vec::new();
     for (index, statement) in statements.iter().enumerate() {
-        match connector.execute(&statement.text) {
-            Ok(result) => sets.push(result),
+        match connector.execute_window(&statement.text, offset, QUERY_PAGE_SIZE) {
+            Ok(window) => sets.push(window),
             Err(error) => {
                 return (
                     sets,

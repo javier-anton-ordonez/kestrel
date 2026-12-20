@@ -74,6 +74,7 @@
   import ImportDialog from "./ImportDialog.svelte";
   import LineIcon from "./LineIcon.svelte";
   import NoticeBanner from "./NoticeBanner.svelte";
+  import PageArrows from "./PageArrows.svelte";
   import {
     buildGridExportRequest,
     buildTableExportRequest,
@@ -1064,20 +1065,6 @@
   </svg>
 {/snippet}
 
-{#snippet iconPrevious()}
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="m15 18-6-6 6-6" />
-  </svg>
-{/snippet}
-
-{#snippet iconNext()}
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="m9 18 6-6-6-6" />
-  </svg>
-{/snippet}
-
 <div class="data-view">
   <header class="grid-titlebar">
     <span class:view-badge={table.kind === "view"} class="table-badge" aria-hidden="true">
@@ -1532,16 +1519,13 @@
         Loading page {formatNumber(requestedPage)}…
       </span>
     {/if}
-    <div class="page-buttons">
-      <button type="button" aria-label="Previous page" title="Previous page"
-        disabled={loadedPage <= 1 || loading} onclick={() => goToPage(loadedPage - 1)}>
-        {@render iconPrevious()}
-      </button>
-      <button type="button" aria-label="Next page" title="Next page"
-        disabled={loadedPage >= pageCount || loading} onclick={() => goToPage(loadedPage + 1)}>
-        {@render iconNext()}
-      </button>
-    </div>
+    <PageArrows
+      canPrevious={loadedPage > 1}
+      canNext={loadedPage < pageCount}
+      busy={loading}
+      onPrevious={() => goToPage(loadedPage - 1)}
+      onNext={() => goToPage(loadedPage + 1)}
+    />
   </footer>
 </div>
 
@@ -2223,37 +2207,6 @@
     height: 26px;
     padding: 0 6px;
     font-family: var(--font-code);
-  }
-
-  .page-buttons {
-    display: flex;
-    gap: 4px;
-    margin-left: 3px;
-  }
-
-  .page-buttons button {
-    display: grid;
-    place-items: center;
-    width: 27px;
-    height: 27px;
-    padding: 0;
-    color: var(--text-secondary);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-  }
-
-  .page-buttons button:hover:not(:disabled) {
-    color: var(--text-primary);
-    background: var(--surface-hover);
-    border-color: var(--border-strong);
-  }
-
-  .page-buttons button:disabled {
-    color: var(--text-disabled);
-    cursor: default;
-    opacity: 0.55;
   }
 
   @media (max-width: 1050px) {

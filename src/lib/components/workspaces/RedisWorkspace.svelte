@@ -16,6 +16,7 @@
     editKey,
     inspectKey,
     runQuery,
+    runQueryPage,
     scanKeys,
   } from "../../api";
   import {
@@ -46,6 +47,7 @@
     viewHasMore,
     viewKindLabel,
   } from "../../redisBrowser";
+  import { queryPageWithBlock } from "../../queryPage";
   import type {
     RedisEditResult,
     RedisInspectPage,
@@ -260,6 +262,31 @@
     } finally {
       cliBusy = false;
       cliInput = "";
+    }
+  }
+
+  /**
+   * The next block of a command's answer: the same command re-run windowed from
+   * `offset`, swapped into the entry it belongs to. The console records nothing
+   * extra — a page is a look further into an answer, not another command.
+   */
+  async function pageCli(id: number, offset: number) {
+    const entry = cliHistory.find((kept) => kept.id === id);
+    const current = entry?.run ?? null;
+    const target = current?.sets[0];
+    if (entry === undefined || current === null || target === undefined) return;
+    try {
+      const answer = await runQueryPage(connection, entry.command, target.line, offset);
+      const block = answer.sets[0];
+      if (block === undefined) return;
+      cliHistory = cliHistory.map((kept) =>
+        kept.id === id && kept.run !== null
+          ? { ...kept, run: queryPageWithBlock(kept.run, 0, block) }
+          : kept,
+      );
+    } catch (err) {
+      const message = describeInvokeError(err);
+      cliHistory = cliHistory.map((kept) => (kept.id === id ? { ...kept, error: message } : kept));
     }
   }
 
@@ -562,6 +589,7 @@
               active={0}
               onSelect={() => {}}
               context={item.command}
+              onPage={(offset) => pageCli(item.id, offset)}
             />
             {#if item.run.failure}
               <p class="cli-error">{item.run.failure.message}</p>

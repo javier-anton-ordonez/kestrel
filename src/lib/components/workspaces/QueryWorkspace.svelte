@@ -25,9 +25,11 @@
     listHistory,
     lspBind,
     runQuery,
+    runQueryPage,
     saveQuery,
   } from "../../api";
   import { historyPreview, historyRunsBadge, historyWhen } from "../../queryHistory";
+  import { queryPageWithBlock } from "../../queryPage";
   import { sqlLanguage } from "../../sqlLanguage";
   import type { HistoryEntry, QueryRun, SchemaTree } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
@@ -39,6 +41,7 @@
   let error = $state<string | null>(null);
   let running = $state(false);
   let run = $state<QueryRun | null>(null);
+  let runSql = $state<string | null>(null);
   let failure = $state<{ line: number; column: number } | null>(null);
   let activeSet = $state(0);
   let schema = $state<SchemaTree | null>(null);
@@ -49,6 +52,7 @@
     open = { ...query, saved: query.content };
     error = null;
     run = null;
+    runSql = null;
     failure = null;
   }
 
@@ -145,6 +149,7 @@
     failure = null;
     try {
       const answer = await runQuery(connection, sql, onlyLine);
+      runSql = sql;
       run = answer;
       activeSet = answer.sets.length > 0 ? answer.sets.length - 1 : 0;
       if (answer.failure !== null) {
@@ -154,6 +159,7 @@
     } catch (err) {
       error = describeInvokeError(err);
       run = null;
+      runSql = null;
     } finally {
       running = false;
       void loadHistory(connection.id);
@@ -163,6 +169,27 @@
   async function execute(onlyLine: number | null) {
     if (open === null) return;
     await runText(open.content, onlyLine);
+  }
+
+  /**
+   * Another block of the statement on screen: the same script, the line the set
+   * came from, a window further in. The block swaps into the set it belongs to
+   * and nothing is recorded — paging is navigation inside an answer the user
+   * already has, not one more run.
+   */
+  async function page(offset: number) {
+    const current = run;
+    const setIndex = activeSet;
+    const target = current?.sets[setIndex];
+    if (current === null || runSql === null || target === undefined) return;
+    try {
+      const answer = await runQueryPage(connection, runSql, target.line, offset);
+      const block = answer.sets[0];
+      if (block === undefined || run !== current) return;
+      run = queryPageWithBlock(current, setIndex, block);
+    } catch (err) {
+      error = describeInvokeError(err);
+    }
   }
 
   async function removeEntry(item: HistoryEntry) {
@@ -237,6 +264,7 @@
           active={activeSet}
           context={open?.path ?? "history"}
           onSelect={(index) => (activeSet = index)}
+          onPage={page}
         />
       </div>
     {/if}

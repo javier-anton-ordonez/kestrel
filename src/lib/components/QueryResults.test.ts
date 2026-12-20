@@ -9,6 +9,7 @@ type ResultsProps = {
   active: number;
   onSelect: (index: number) => void;
   context: string;
+  onPage: (offset: number) => Promise<void>;
 };
 
 const Results = await loadComponent<ResultsProps>(
@@ -18,15 +19,23 @@ const Results = await loadComponent<ResultsProps>(
 const cell = (value: string): TableCell => ({ type: "text", value });
 
 function resultSet(columns: string[], rows: TableCell[][]): QuerySet {
-  return { columns, rows, affected_rows: 0, line: 1, column: 1 };
+  return { columns, rows, affected_rows: 0, line: 1, column: 1, offset: 0, has_more: false };
 }
 
-function renderResults(sets: QuerySet[]): MountedComponent<ResultsProps> {
+function pagedResultSet(offset: number, hasMore: boolean, rows: TableCell[][]): QuerySet {
+  return { columns: ["id"], rows, affected_rows: 0, line: 1, column: 1, offset, has_more: hasMore };
+}
+
+function renderResults(
+  sets: QuerySet[],
+  onPage: (offset: number) => Promise<void> = async () => {},
+): MountedComponent<ResultsProps> {
   return mountComponent(Results, {
     sets,
     active: 0,
     onSelect: () => {},
     context: "/queries/people.sql",
+    onPage,
   });
 }
 
@@ -258,5 +267,57 @@ test("a click moves the tab stop to the cell it lands on", () => {
   assert.equal(cellAt(mounted.target, 2, 1).getAttribute("tabindex"), "0", "the clicked cell holds the stop");
   assert.equal(cellAt(mounted.target, 0, 0).getAttribute("tabindex"), "-1");
   assert.equal(tabStops(mounted).length, 1, "the click did not publish a second stop");
+  mounted.unmount();
+});
+
+test("a statement that arrived in one page offers no pager", () => {
+  const mounted = renderResults([resultSet(["id"], [[cell("1")]])]);
+  assert.equal(mounted.query(".pagination-bar"), null, "nothing to navigate");
+  assert.equal(mounted.query('button[aria-label="Next page"]'), null);
+  assert.equal(mounted.query('button[aria-label="Previous page"]'), null);
+  mounted.unmount();
+});
+
+test("with a block left over the next arrow asks the workspace for it", async () => {
+  const asked: number[] = [];
+  const mounted = renderResults(
+    [pagedResultSet(0, true, [[cell("1")]])],
+    async (offset) => {
+      asked.push(offset);
+    },
+  );
+
+  const bar = mounted.query<HTMLElement>(".pagination-bar");
+  assert.ok(bar, "the pager renders when a block follows");
+  const next = mounted.query<HTMLButtonElement>('button[aria-label="Next page"]');
+  const previous = mounted.query<HTMLButtonElement>('button[aria-label="Previous page"]');
+  assert.ok(next, "the next arrow renders");
+  assert.ok(previous, "the previous arrow renders");
+  assert.equal(next.getAttribute("title"), "Next page", "the arrows carry the data-grid titles");
+  assert.equal(previous.disabled, true, "the first block has nothing behind it");
+  assert.equal(next.disabled, false);
+
+  next.click();
+  await Promise.resolve();
+  assert.deepEqual(asked, [1000], "one click asks for exactly the following block");
+  mounted.unmount();
+});
+
+test("the last block keeps the way back and names its own rows", () => {
+  const mounted = renderResults([pagedResultSet(1000, false, [[cell("1001")], [cell("1002")]])]);
+
+  assert.match(mounted.text(), /Page 2/, "the page number follows the offset");
+  assert.match(mounted.text(), /1,001–1,002/, "the range names the rows on screen");
+  const next = mounted.query<HTMLButtonElement>('button[aria-label="Next page"]');
+  const previous = mounted.query<HTMLButtonElement>('button[aria-label="Previous page"]');
+  assert.ok(next && previous, "both arrows render");
+  assert.equal(previous.disabled, false, "the way back stays open");
+  assert.equal(next.disabled, true, "no block follows the last one");
+  mounted.unmount();
+});
+
+test("a tab whose block has a successor says there is more than it shows", () => {
+  const mounted = renderResults([pagedResultSet(0, true, [[cell("1")], [cell("2")]])]);
+  assert.match(mounted.text(), /2\+ rows/, "the tab never claims the window is the whole answer");
   mounted.unmount();
 });

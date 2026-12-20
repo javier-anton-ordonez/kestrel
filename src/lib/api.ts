@@ -172,6 +172,19 @@ export function runQuery(
   return invoke("run_query", { config, sql, onlyLine });
 }
 
+/** Fetch one further block of a statement a previous run produced. The
+ *  statement named by `line` is re-executed windowed at `QUERY_PAGE_SIZE` rows
+ *  from `offset`, and — unlike `runQuery` — nothing is recorded in history:
+ *  paging is navigation inside an answer the user already has. */
+export function runQueryPage(
+  config: ConnectionEntry,
+  sql: string,
+  line: number,
+  offset: number,
+): Promise<QueryRun> {
+  return invoke("run_query_page", { config, sql, line, offset });
+}
+
 /** The recorded runs of one connection, newest first. The backend records every
  *  `run_query` answer, so the list only needs re-reading after a run. */
 export function listHistory(connectionId: string): Promise<HistoryEntry[]> {

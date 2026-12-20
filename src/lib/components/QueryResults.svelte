@@ -16,6 +16,11 @@
   column and out of the grid only from the first or last column. A cell the
   arrows reach can sit outside the virtual window, so a move scrolls first and
   focuses after, once the window has mounted the row.
+
+  The engine answers a statement windowed, so what a tab holds is one block of
+  the answer: when another block follows, the footer's arrows ask the workspace
+  for it (`../queryPage` holds the arithmetic), and the tab says so instead of
+  claiming the window is the whole answer.
 -->
 <script lang="ts">
   import { exportGrid } from "../api";
@@ -26,6 +31,7 @@
     type TransferNotice,
   } from "../importExport";
   import NoticeBanner from "./NoticeBanner.svelte";
+  import PageArrows from "./PageArrows.svelte";
   import { planBody } from "../gridBody";
   import {
     focusStepFor,
@@ -37,6 +43,13 @@
     type FocusBounds,
     type GridFocus,
   } from "../gridFocus";
+  import {
+    queryPageNextOffset,
+    queryPageNumber,
+    queryPagePreviousOffset,
+    queryPageRange,
+    queryPageVisible,
+  } from "../queryPage";
   import { isTabKey } from "../tabKey";
   import { cellText } from "../rowEditing";
   import type { FileFormat, QuerySet } from "../types";
@@ -51,12 +64,15 @@
     active,
     onSelect,
     context,
+    onPage,
   }: {
     sets: QuerySet[];
     active: number;
     onSelect: (index: number) => void;
     /** Names the export file: the path of the query these results come from. */
     context: string;
+    /** Asks the workspace for another block of the active statement. */
+    onPage: (offset: number) => Promise<void>;
   } = $props();
 
   let scrollTop = $state(0);
@@ -66,10 +82,14 @@
   let notice = $state<TransferNotice | null>(null);
   let focus = $state<GridFocus>(null);
   let focusPending = $state(false);
+  let paging = $state(false);
 
   const set = $derived(sets[active] ?? null);
   const rows = $derived(set?.rows ?? []);
   const exportable = $derived(set !== null && set.columns.length > 0);
+  const pagerVisible = $derived(
+    set !== null && queryPageVisible({ offset: set.offset, hasMore: set.has_more }),
+  );
   const bodyPlan = $derived(
     planBody({
       storedRowCount: rows.length,
@@ -165,6 +185,18 @@
       exporting = false;
     }
   }
+
+  async function turnPage(offset: number) {
+    if (paging) return;
+    paging = true;
+    try {
+      await onPage(offset);
+      if (viewport !== undefined) viewport.scrollTop = 0;
+      scrollTop = 0;
+    } finally {
+      paging = false;
+    }
+  }
 </script>
 
 <div class="results">
@@ -183,7 +215,7 @@
           <span class="results__tab-detail">
             {item.columns.length === 0
               ? `${item.affected_rows} affected`
-              : `${item.rows.length} rows`}
+              : `${item.rows.length}${item.has_more ? "+" : ""} rows`}
           </span>
         </button>
       {/each}
@@ -282,6 +314,20 @@
         </div>
       </div>
     </div>
+  {/if}
+
+  {#if set !== null && pagerVisible}
+    <footer class="pagination-bar">
+      <span class="row-range">{queryPageRange(set.offset, rows.length)}</span>
+      <span class="page-label">Page {queryPageNumber(set.offset)}</span>
+      <PageArrows
+        canPrevious={set.offset > 0}
+        canNext={set.has_more}
+        busy={paging}
+        onPrevious={() => void turnPage(queryPagePreviousOffset(set.offset))}
+        onNext={() => void turnPage(queryPageNextOffset(set.offset))}
+      />
+    </footer>
   {/if}
 </div>
 
@@ -457,5 +503,29 @@
   .results__cell.is-null {
     color: var(--text-muted);
     font-style: italic;
+  }
+
+  .pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex: none;
+    min-height: 38px;
+    padding: 5px 12px;
+    color: var(--text-muted);
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-body);
+  }
+
+  .row-range {
+    margin-right: auto;
+    font-family: var(--font-code);
+  }
+
+  .page-label {
+    white-space: nowrap;
   }
 </style>

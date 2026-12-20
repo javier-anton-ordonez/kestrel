@@ -23,8 +23,8 @@ use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Value};
 
 use super::connector::{
-    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, SqlDialect, TablePage,
-    TablePageRequest, bounded_table_offset, table_filter_clause, table_order_clause,
+    Cell, Connector, ConnectorError, ConnectorMetadata, QueryResult, QueryWindow, SqlDialect,
+    TablePage, TablePageRequest, bounded_table_offset, table_filter_clause, table_order_clause,
     table_page_from_query, validate_table_page_request,
 };
 use super::schema::{
@@ -168,12 +168,19 @@ impl Connector for MySqlConnector {
         Ok(tables)
     }
 
-    fn execute(&mut self, query: &str) -> Result<QueryResult, ConnectorError> {
+    fn execute_window(
+        &mut self,
+        query: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<QueryWindow, ConnectorError> {
         self.table_meta.borrow_mut().clear();
         let mut result = self.conn.query_iter(query)?;
         let mut columns: Vec<String> = Vec::new();
         let mut rows: Vec<Vec<Cell>> = Vec::new();
         let mut affected_rows = 0u64;
+        let end = offset.saturating_add(limit);
+        let mut has_more = false;
 
         // Iterate result sets: a statement can emit several (multi-statements,
         // stored procedures). The FIRST result set that carries columns becomes
@@ -216,22 +223,30 @@ impl Connector for MySqlConnector {
                 .iter()
                 .map(|c| c.name_str().into_owned())
                 .collect();
-            for row in result_set {
-                let row = row?;
-                let mut cells = Vec::with_capacity(columns.len());
-                for index in 0..columns.len() {
-                    cells.push(cell_from_value(
-                        row.as_ref(index).cloned().unwrap_or(Value::NULL),
-                    ));
+            for (position, item) in result_set.into_iter().enumerate() {
+                let index = position as u64;
+                let row = item?;
+                if index >= offset && index < end {
+                    let mut cells = Vec::with_capacity(columns.len());
+                    for column in 0..columns.len() {
+                        cells.push(cell_from_value(
+                            row.as_ref(column).cloned().unwrap_or(Value::NULL),
+                        ));
+                    }
+                    rows.push(cells);
+                } else if index >= end {
+                    has_more = true;
                 }
-                rows.push(cells);
             }
         }
 
-        Ok(QueryResult {
-            columns,
-            rows,
-            affected_rows,
+        Ok(QueryWindow {
+            result: QueryResult {
+                columns,
+                rows,
+                affected_rows,
+            },
+            has_more,
         })
     }
 
