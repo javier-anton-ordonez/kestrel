@@ -249,16 +249,22 @@
     {
       "id": "KES-13",
       "nombre": "(Futuro) Cifrado de credenciales",
-      "descripcion": "Pospuesto por decision del usuario (2026-09-23). Implementar almacenamiento seguro de credenciales (keychain del SO o archivo cifrado con contrasena maestra) ANTES de cualquier distribucion publica. Mientras tanto las contrasenas se guardan en claro en el config local.",
+      "descripcion": "Pospuesto por decision del usuario (2026-09-23) y reactivado 2026-12-21. Implementar almacenamiento seguro de credenciales ANTES de cualquier distribucion publica. Mientras tanto las contrasenas se guardan en claro en el config local (connections.json; la copia transitoria en sqls.yml ya es 0600 por KES-97 y se regenera/borra por conexion — ese residuo queda fuera de este ticket y se documenta como aceptado).\n\nDECISION DEL USUARIO 2026-12-21 (verbatim): \"deja que el usuario escoja si quieres por keychain del SO o por contraseña maestra y la guarda la propia app, en el caso de no haber Keychain del SO siempre sera por parte de la app\".\n\nDISENO resultante:\n1. Dos metodos de almacenamiento, elegibles por el usuario: (a) keychain del SO (Secret Service / libsecret en Linux) y (b) archivo cifrado con contrasena maestra que gestiona la propia app.\n2. Deteccion honesta de disponibilidad: si la sesion no expone keychain (sin Secret Service/dbus de portal), el metodo (a) no se ofrece y el unico camino es (b) — la app nunca se rompe ni finge que guardo en keychain.\n3. Keychain = desbloqueo transparente (la sesion de escritorio ya esta desbloqueada); contrasena maestra = prompt de la app con copy claro de que si se olvida NO hay recuperacion.\n4. El metodo elegido es preferencia persistente de la app (se guarda en claro que \"como\" se guarda, nunca el secreto).",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
-        "Las contrasenas no se guardan en claro (keychain o archivo cifrado)",
-        "Flujo de desbloqueo claro para el usuario",
-        "Migracion desde el config en claro si procede"
+        "Dos metodos implementados y elegibles: keychain del SO (Secret Service) y archivo cifrado con contrasena maestra gestionado por la app; la seleccion es una preferencia persistente y en claro solo se registra el metodo, nunca el secreto.",
+        "Deteccion de keychain disponible: sin Secret Service en la sesion, solo se ofrece contrasena maestra (sin romper la app, sin ofrecer una opcion muerta); con keychain, el guardado/recuperacion funciona de verdad (testeado con doble falso o con el servicio real si esta en la maquina).",
+        "Cifrado correcto: primitivas de crates estandar (p. ej. Argon2/pbkdf2 para la clave + AEAD como ChaCha20-Poly1305/AES-GCM), nunca crypto casera; la contrasena maestra no se deriva con algo debil; nonce/IV unico por operacion.",
+        "Flujo de desbloqueo claro para el usuario: keychain transparente sin prompt si la sesion esta desbloqueada; contrasena maestra con bienvenida, copy de que no hay recuperacion, y errores diferenciados (contrasena incorrecta vs fichero corrupto vs keychain ausente).",
+        "Migracion desde el config en claro: al primer uso detecta passwords visibles en connections.json, ofrece migrar al metodo elegido, y tras aceptar NO queda ninguna contrasena en claro en disco (verificable con grep sobre el config dir); cancelar deja todo como estaba; migracion idempotente.",
+        "Sin fugas: contrasenas jamas en logs, trazas, errores ni panic (reutilizar/enmascarar mask_password), y el flujo de desbloqueo no las deja en el clipboard ni en ficheros temporales.",
+        "Tests: unitarios del vault (roundtrip cifrar/desbloquear, contrasena mala, fichero corrupto, metodo no disponible) con TempDir — nunca el home real; rojo primero donde aplique; baseline completa cargo (build, test, clippy -D warnings, fmt) + npm test/build/check:ts/check.",
+        "Check visual del usuario del flujo de desbloqueo (criterio retenido por el pm antes del Done).",
+        "Cero comentarios en cuerpos de funcion; backlog canonico."
       ]
     },
     {
