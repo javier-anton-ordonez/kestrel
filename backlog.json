@@ -470,26 +470,6 @@
       ]
     },
     {
-      "id": "KES-25",
-      "nombre": "Un solo vocabulario de iconos: migrar los SVG crudos a LineIcon",
-      "descripcion": "KES-22 introdujo el vocabulario compartido de iconos lineales (src/lib/icons.ts + LineIcon.svelte) para el rail, pero el resto de la aplicacion sigue dibujando 26 <svg> crudos a mano en ConnectionCard, DataGrid, SchemaViewer, WindowControls, ConnectionForm y Modal, con tamanos mezclados (11, 12, 13, 14, 15 y 16 px) frente a la escala de 14-16 px acordada. El criterio 1 de KES-22 es scoped al rail, asi que KES-22 cierra bien, pero el fallo real es que el modulo que existe para ser la fuente unica miente en su doc y hay glifos duplicados dibujados a mano (por ejemplo el chevron de SchemaViewer y el de DataGrid). Este ticket migra todos los iconos funcionales al vocabulario y fija una escala unica. No es solo cosmetico: es lo que hace cierto el invariante que KES-22 dejo escrito. El revisor de KES-22 decidio expresamente que esto no bloqueaba el merge de KES-22. Excepcion admitida: el logo de la marca en App.svelte, que no es icono funcional (trazo 2.6 y color fijo) y quedara documentada con el motivo.",
-      "estado": "Todo",
-      "prioridad": "P2",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
-      "criterios_aceptacion": [
-        "No queda ningun <svg> crudo en src/ para iconos funcionales; la unica excepcion es el logo de la marca en App.svelte, con un comentario que explica por que no es icono funcional",
-        "Escala unica: todo LineIcon se pide con 14, 15 o 16 px; no quedan 11, 12 ni 13 px en iconos funcionales",
-        "Los iconos migrados usan stroke 1.5 y currentColor; ninguno conserva color fijo ni relleno heredado del SVG antiguo",
-        "Un mismo significado se dibuja con un unico glifo: no hay dos chevrons, ni dos lapices, ni dos flechas de paginacion dibujados a mano",
-        "El doc de src/lib/icons.ts describe el estado real y su invariante es cierto: toda fuente de icono funcional pasa por el vocabulario",
-        "El estado activo del rail y los estados hover y focus de los botones con icono siguen funcionando tras la migracion",
-        "Tests: icons.test.ts falla ante un icono funcional dibujado como <svg> crudo fuera de App.svelte y ante un tamano fuera de la escala; el escaneo cubre tambien App.svelte",
-        "Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
-      ]
-    },
-    {
       "id": "KES-26",
       "nombre": "Rellenar una fila con el teclado: Tab recorre las columnas",
       "descripcion": "Peticion del jefe 2026-10-01 (docs/owner-feedback.md): 'cuando inserte filas nuevas, que con el boton Tab pase a la siguiente columna para meter valores, y en general poder moverse mas con el teclado'. Decision del jefe 2026-10-01: el borrador por fila existe tanto al insertar una nueva como al editar una existente, con el mismo mecanismo. Hoy el grid solo edita una celda por vez y envia la escritura al confirmar, de modo que recorrer columnas obliga a confirmar celda a celda. Este ticket introduce un borrador de fila: los valores se acumulan en memoria keyed por nombre de columna (no por indice, que es lo que ya hace withNewRowText) y se envian juntos en un unico INSERT o UPDATE. El backend no cambia: insert_row y update_row ya aceptan varias columnas de una vez. Depende de KES-6.\n\nNota pm 2026-10-02: el criterio 8 recoge la deuda que KES-6 difirio — con la guardia de `if (!editing.busy)` en `load()`, `EditTarget` es page-relative y un borrador superviviente puede montar sobre un indice que ya apunta a otra fila. Anclar por identidad de fila, no por indice de pagina.\n\nNotas pm 2026-10-02: el anclaje del borrador es la primary key que el motor reporto al abrirlo (criterio 8), no el indice de pagina, con lo que la deuda difieria de KES-6 queda cerrada. El criterio 7 se cumplio como esta escrito (el input permanece montado y las pulsaciones tienen destino); que el usuario pueda escribir en una fila que ha salido de la ventana es otra pregunta y va a KES-27. Se aplico la regla de cero comentarios en el cuerpo del codigo a lo que este ticket escribio (b9c276c).",
@@ -1202,7 +1182,7 @@
     {
       "id": "KES-61",
       "nombre": "Auditoria de iconos y tipografias en toda la UI",
-      "descripcion": "Peticion del usuario 2026-11-27: revisar todos los iconos y las tipografias de la aplicacion. Convivencia prevista (a inventariar): iconos inline SVG por componente, emojis usados como marcadores (p. ej. el signo de nueva fila en DataGrid) y una escala de tipografia ya tokenizada (los tests de tokens cubren tamano y peso). Entregable: inventario, normalizacion de lo mecanico y lista de decisiones subjetivas para el usuario.",
+      "descripcion": "Peticion del usuario 2026-11-27: revisar todos los iconos y las tipografias de la aplicacion. Convivencia prevista (a inventariar): iconos inline SVG por componente, emojis usados como marcadores (p. ej. el signo de nueva fila en DataGrid) y una escala de tipografia ya tokenizada (los tests de tokens cubren tamano y peso). Entregable: inventario, normalizacion de lo mecanico y lista de decisiones subjetivas para el usuario.\n\nABSORDIDO KES-61 <- KES-25 (2026-12-21, pm a peticion del usuario; norma 'fusion en vez de crear'): \"Un solo vocabulario de iconos: migrar los SVG crudos a LineIcon\" se fusiono aqui; sus criterios van al final de la lista. KES-25 se elimino del backlog (regla del usuario: eliminar, no marcar Done).\n\n---\n\nCONTENIDO ABSORBIDO DE KES-25 ---\nKES-22 introdujo el vocabulario compartido de iconos lineales (src/lib/icons.ts + LineIcon.svelte) para el rail, pero el resto de la aplicacion sigue dibujando 26 <svg> crudos a mano en ConnectionCard, DataGrid, SchemaViewer, WindowControls, ConnectionForm y Modal, con tamanos mezclados (11, 12, 13, 14, 15 y 16 px) frente a la escala de 14-16 px acordada. El criterio 1 de KES-22 es scoped al rail, asi que KES-22 cierra bien, pero el fallo real es que el modulo que existe para ser la fuente unica miente en su doc y hay glifos duplicados dibujados a mano (por ejemplo el chevron de SchemaViewer y el de DataGrid). Este ticket migra todos los iconos funcionales al vocabulario y fija una escala unica. No es solo cosmetico: es lo que hace cierto el invariante que KES-22 dejo escrito. El revisor de KES-22 decidio expresamente que esto no bloqueaba el merge de KES-22. Excepcion admitida: el logo de la marca en App.svelte, que no es icono funcional (trazo 2.6 y color fijo) y quedara documentada con el motivo.",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -1214,7 +1194,15 @@
         "Los tests de tokens existentes siguen verdes",
         "Decisiones subjetivas (cambiar iconos o estilos por gusto) listadas para el usuario sin bloquear el resto",
         "Baseline frontend completa verde (npm test, npm run build, npm run check:ts, npm run check)",
-        "Cero comentarios en cuerpo de funcion"
+        "Cero comentarios en cuerpo de funcion",
+        "[KES-25] No queda ningun <svg> crudo en src/ para iconos funcionales; la unica excepcion es el logo de la marca en App.svelte, con un comentario que explica por que no es icono funcional",
+        "[KES-25] Escala unica: todo LineIcon se pide con 14, 15 o 16 px; no quedan 11, 12 ni 13 px en iconos funcionales",
+        "[KES-25] Los iconos migrados usan stroke 1.5 y currentColor; ninguno conserva color fijo ni relleno heredado del SVG antiguo",
+        "[KES-25] Un mismo significado se dibuja con un unico glifo: no hay dos chevrons, ni dos lapices, ni dos flechas de paginacion dibujados a mano",
+        "[KES-25] El doc de src/lib/icons.ts describe el estado real y su invariante es cierto: toda fuente de icono funcional pasa por el vocabulario",
+        "[KES-25] El estado activo del rail y los estados hover y focus de los botones con icono siguen funcionando tras la migracion",
+        "[KES-25] Tests: icons.test.ts falla ante un icono funcional dibujado como <svg> crudo fuera de App.svelte y ante un tamano fuera de la escala; el escaneo cubre tambien App.svelte",
+        "[KES-25] Baseline verde: cargo build/test/clippy -D warnings/fmt, npm test, npm run build, npm run check:ts, npm run check"
       ]
     },
     {
@@ -1335,8 +1323,8 @@
     },
     {
       "id": "KES-68",
-      "nombre": "DataGrid: iconos de la primera columna (gutter) mal posicionados",
-      "descripcion": "REPORTE DEL USUARIO 2026-12-07 (con captura): en la primera columna del editor de tabla (el gutter con el checkbox de seleccion de fila y el numero de fila, bajo la cabecera con el checkbox de seleccionar todo y el #) los iconos estan mal posicionados.\n\nDiagnostico previo obligatorio: antes de tocar CSS hay que identificar exactamente que desalineacion hay (checkbox descentrado respecto a la altura de fila, # y numeros de fila fuera de linea con las celdas, cabecera desalineada respecto a las filas, etc.) y localizar las reglas culpables. El copy del diagnostico se anade aqui como nota del ejecutor.\n\nAlcance: solo la primera columna/gutter de src/lib/components/DataGrid.svelte (y su CSS). No tocar el resto del grid ni el explorador.",
+      "nombre": "DataGrid: iconos del gutter mal posicionados y retoques visuales de cabeceras (frase de ayuda, prefijos A/123)",
+      "descripcion": "REPORTE DEL USUARIO 2026-12-07 (con captura): en la primera columna del editor de tabla (el gutter con el checkbox de seleccion de fila y el numero de fila, bajo la cabecera con el checkbox de seleccionar todo y el #) los iconos estan mal posicionados.\n\nDiagnostico previo obligatorio: antes de tocar CSS hay que identificar exactamente que desalineacion hay (checkbox descentrado respecto a la altura de fila, # y numeros de fila fuera de linea con las celdas, cabecera desalineada respecto a las filas, etc.) y localizar las reglas culpables. El copy del diagnostico se anade aqui como nota del ejecutor.\n\nAlcance: solo la primera columna/gutter de src/lib/components/DataGrid.svelte (y su CSS). No tocar el resto del grid ni el explorador.\n\nABSORDIDO KES-68 <- KES-81 (2026-12-21, pm a peticion del usuario; norma 'fusion en vez de crear'): \"Grid: quitar la frase de ayuda y los iconos de tipo A/123 de las cabeceras\" se fusiono aqui; sus criterios van al final de la lista. KES-81 se elimino del backlog (regla del usuario: eliminar, no marcar Done).\n\n---\n\nCONTENIDO ABSORBIDO DE KES-81 ---\nEstetica pedida por el usuario 2026-12-08: (1) la frase 'Double-click or press Enter on a cell to edit it · Tab walks the row, Enter saves it, Esc cancels it' y el margen que ocupa se quitan, porque se sobreentiende; (2) los prefijos 'A' y '123' junto al nombre de cada columna (indicador de tipo) tambien, porque el tipo ya se muestra en el panel izquierdo (integer, real, text). Ver KES-68 (iconos del gutter, aparte) y KES-61 (auditoria de iconos).",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -1347,7 +1335,12 @@
         "En la webview los iconos de la primera columna quedan centrados y alineados entre si y con la cabecera, sin cambiar la altura de fila ni romper el scroll virtual.",
         "Los checkboxes de seleccion siguen funcionando (seleccionar fila, seleccionar todo, estados disabled) — KES-36 no se regresa.",
         "Gates de frontend verdes: npm test, npm run check:ts, npm run check, npm run build.",
-        "Verificacion visual del usuario en la webview antes de cerrar."
+        "Verificacion visual del usuario en la webview antes de cerrar.",
+        "[KES-81] La frase de ayuda del grid desaparece y su margen se recupera para las filas",
+        "[KES-81] Los prefijos/iconos de tipo A y 123 junto a cada cabecera desaparecen",
+        "[KES-81] El tipo de columna sigue consultable en el panel izquierdo (la informacion se centraliza, no se pierde)",
+        "[KES-81] Las cabeceras siguen alineadas con sus columnas (sin regresion del arreglo de KES-57)",
+        "[KES-81] Gates de frontend verdes y verificacion visual del usuario"
       ]
     },
     {
@@ -1411,8 +1404,8 @@
     },
     {
       "id": "KES-72",
-      "nombre": "Boton Settings: dialogo de Preferencias (limite de filas + hueco para mas ajustes)",
-      "descripcion": "Peticion del usuario 2026-12-08: 'la ruleta de arriba a la izquierda no funciona'. Diagnostico del PM: el boton Settings de src/lib/components/WorkspaceShell.svelte:112 se renderiza title='Settings' SIN onclick, es decir decorativo. Queda por confirmar con el usuario QUE elemento es (el dice 'arriba a la izquierda'; ese boton esta en el topbar) y QUE debe abrir, porque hoy no existe pantalla de ajustes. Hasta entonces el boton no debe aparentar funcionar.\n\nACLARACION DEL USUARIO 2026-12-08: \"la ruleta\" ES el boton de Settings (title=\"Settings\"), que ahora mismo no hace nada. Hay DOS botones muertos: WorkspaceShell.svelte:112 y App.svelte:166 (ambos sin onclick). Lo que falta por definir (pregunta abierta al usuario): QUE debe abrir/contener el panel de Settings.\n\nDEFINICION CERRADA 2026-12-08 (respuesta del usuario al PM): el boton Settings debe abrir un dialogo de PREFERENCIAS MINIMAS — ajustes reales y pocos, con hueco para crecer. Ajustes iniciales: (1) limite de filas por defecto (hoy 1000), (2) idioma del copy, pero el idioma se separa en KES-86 porque exige un mecanismo i18n que hoy NO existe (grep i18n/locale en src/ = cero; el copy esta hardcodeado). Este ticket deja de ser una pregunta y pasa a ser implementacion.",
+      "nombre": "Boton Settings: dialogo de Preferencias (limite de filas, selector de idioma i18n, hueco para mas ajustes)",
+      "descripcion": "Peticion del usuario 2026-12-08: 'la ruleta de arriba a la izquierda no funciona'. Diagnostico del PM: el boton Settings de src/lib/components/WorkspaceShell.svelte:112 se renderiza title='Settings' SIN onclick, es decir decorativo. Queda por confirmar con el usuario QUE elemento es (el dice 'arriba a la izquierda'; ese boton esta en el topbar) y QUE debe abrir, porque hoy no existe pantalla de ajustes. Hasta entonces el boton no debe aparentar funcionar.\n\nACLARACION DEL USUARIO 2026-12-08: \"la ruleta\" ES el boton de Settings (title=\"Settings\"), que ahora mismo no hace nada. Hay DOS botones muertos: WorkspaceShell.svelte:112 y App.svelte:166 (ambos sin onclick). Lo que falta por definir (pregunta abierta al usuario): QUE debe abrir/contener el panel de Settings.\n\nDEFINICION CERRADA 2026-12-08 (respuesta del usuario al PM): el boton Settings debe abrir un dialogo de PREFERENCIAS MINIMAS — ajustes reales y pocos, con hueco para crecer. Ajustes iniciales: (1) limite de filas por defecto (hoy 1000), (2) idioma del copy, pero el idioma se separa en KES-86 porque exige un mecanismo i18n que hoy NO existe (grep i18n/locale en src/ = cero; el copy esta hardcodeado). Este ticket deja de ser una pregunta y pasa a ser implementacion.\n\nABSORDIDO KES-72 <- KES-86 (2026-12-21, pm a peticion del usuario; norma 'fusion en vez de crear'): \"i18n: mecanismo de traduccion y selector de idioma (es/en) en Preferencias\" se fusiono aqui; sus criterios van al final de la lista. KES-86 se elimino del backlog (regla del usuario: eliminar, no marcar Done).\n\n---\n\nCONTENIDO ABSORBIDO DE KES-86 ---\nOrigen 2026-12-08: al definir el alcance de Settings (KES-72) el usuario eligio que incluya 'idioma del copy' — lo que resuelve la pregunta que estaba abierta desde hace sesiones sobre el idioma del producto: lo decidira el usuario en la app, entre español e ingles.\n\nDiagnostico previo del PM: NO existe infraestructura i18n (grep i18n|locale|translate en src/ = cero apariciones relevantes); el copy esta hardcodeado en ingles en su mayoria. Este ticket es por tanto grande: mecanismo + traduccion de todos los textos visibles. Es la FASE 2 del dialogo de KES-72 (el selector vive ahi dentro).\n\nAlcance: mecanismo de traduccion central (diccionario es/en, sin duplicar logica), persistencia de la eleccion, selector 'Idioma' dentro del dialogo de Preferencias de KES-72, y traduccion de todos los textos visibles de la app.",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -1423,7 +1416,11 @@
         "El dialogo muestra como minimo el ajuste 'limite de filas por defecto' (hoy 1000, editable) dentro de una estructura extensible para anadir mas ajustes sin rehacerlo",
         "El limite elegido se persiste entre sesiones y se aplica a las cargas de datos del grid",
         "El dialogo NO incluye selector de idioma hasta que exista KES-86 (no se expone un control que no puede funcionar)",
-        "Gates de frontend verdes (npm test, npm run build, npm run check:ts, npm run check), cero comentarios en cuerpo de funcion, y verificacion visual del usuario"
+        "Gates de frontend verdes (npm test, npm run build, npm run check:ts, npm run check), cero comentarios en cuerpo de funcion, y verificacion visual del usuario",
+        "[KES-86] Existe un unico mecanismo de traduccion (diccionario es/en) y el copy no queda duplicado por la app",
+        "[KES-86] El dialogo de Preferencias de KES-72 incluye un selector de Idioma (es/en) que persiste entre sesiones",
+        "[KES-86] Al cambiar el idioma, los textos visibles cambian sin tener que recompilar (si requiere reiniciar la app, queda documentado en el criterio)",
+        "[KES-86] Todos los textos visibles de la app estan en el diccionario en ambos idiomas (inventario previo en la descripcion o en docs/)"
       ]
     },
     {
@@ -1461,8 +1458,8 @@
     },
     {
       "id": "KES-75",
-      "nombre": "Explorador de scripts: estetica (titulo Scripts, iconos con tooltip, dialogo de creacion con iconos, sin extension obligatoria)",
-      "descripcion": "Estetica del panel izquierdo pedida por el usuario 2026-12-08, para SQL y Python: el panel entero se ve apretado y feo. Cambios: 'Saved scripts' pasa a 'Scripts'; New folder y New file pasan de palabras a iconos con ayuda emergente tras ~2 segundos de raton encima; al crear un fichero no hace falta teclear la extension (se anade sola segun el editor, y solo se ven/abren ficheros del tipo del editor — esto ultimo ya lo da KES-58); el dialogo de creacion usa un icono de confirmar (clic) y una X en vez de los botones Create/Cancel, para que el nombre se vea completo; y la seccion inferior del panel (rename/delete/dropdown) respira mas. Principio del usuario: controles completos pero minimalistas, atajos y lo no esencial en submenus. Ver KES-76 para la parte de interaccion.",
+      "nombre": "Explorador de scripts: estetica e interaccion (titulo/tooltips/dialogo + menu contextual Zed, F2, Suprimir, arrastrar)",
+      "descripcion": "Estetica del panel izquierdo pedida por el usuario 2026-12-08, para SQL y Python: el panel entero se ve apretado y feo. Cambios: 'Saved scripts' pasa a 'Scripts'; New folder y New file pasan de palabras a iconos con ayuda emergente tras ~2 segundos de raton encima; al crear un fichero no hace falta teclear la extension (se anade sola segun el editor, y solo se ven/abren ficheros del tipo del editor — esto ultimo ya lo da KES-58); el dialogo de creacion usa un icono de confirmar (clic) y una X en vez de los botones Create/Cancel, para que el nombre se vea completo; y la seccion inferior del panel (rename/delete/dropdown) respira mas. Principio del usuario: controles completos pero minimalistas, atajos y lo no esencial en submenus. Ver KES-76 para la parte de interaccion.\n\nABSORDIDO KES-75 <- KES-76 (2026-12-21, pm a peticion del usuario; norma 'fusion en vez de crear'): \"Explorador de scripts: menu contextual estilo Zed, F2, Suprimir y arrastrar para mover; quitar Move\" se fusiono aqui; sus criterios van al final de la lista. KES-76 se elimino del backlog (regla del usuario: eliminar, no marcar Done).\n\n---\n\nCONTENIDO ABSORBIDO DE KES-76 ---\nInteraccion pedida por el usuario 2026-12-08, para SQL y Python (misma familia que KES-75): el boton Move no funciona o el usuario no sabe que deberia hacer — se quita. Mover un fichero a una carpeta = arrastrarlo y soltarlo. Borrar con la tecla Suprimir, renombrar con F2, y el resto de controles en un menu contextual al hacer click derecho sobre el fichero, al estilo del explorador de Zed IDE, que es el modelo que al usuario le gusta. Principio del usuario: mas completos los controles manteniendo el minimalismo — atajos de teclado y lo no esencial en submenus faciles de alcanzar. Coordinar el pie de panel con KES-75 (lo que quede ahi debe estar cubierto por el menu y los atajos).",
       "estado": "Todo",
       "prioridad": "P2",
       "fecha_inicio": null,
@@ -1475,26 +1472,14 @@
         "El dialogo de creacion confirma con un icono de clic/validar y cancela con una X, y el nombre tecleado se ve completo sin truncar",
         "La seccion inferior del panel esta menos apretada sin perder ninguna funcion",
         "Aplica igual al explorador SQL y al de Python",
-        "Gates de frontend verdes y verificacion visual del usuario en ambos exploradores"
-      ]
-    },
-    {
-      "id": "KES-76",
-      "nombre": "Explorador de scripts: menu contextual estilo Zed, F2, Suprimir y arrastrar para mover; quitar Move",
-      "descripcion": "Interaccion pedida por el usuario 2026-12-08, para SQL y Python (misma familia que KES-75): el boton Move no funciona o el usuario no sabe que deberia hacer — se quita. Mover un fichero a una carpeta = arrastrarlo y soltarlo. Borrar con la tecla Suprimir, renombrar con F2, y el resto de controles en un menu contextual al hacer click derecho sobre el fichero, al estilo del explorador de Zed IDE, que es el modelo que al usuario le gusta. Principio del usuario: mas completos los controles manteniendo el minimalismo — atajos de teclado y lo no esencial en submenus faciles de alcanzar. Coordinar el pie de panel con KES-75 (lo que quede ahi debe estar cubierto por el menu y los atajos).",
-      "estado": "Todo",
-      "prioridad": "P2",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
-      "criterios_aceptacion": [
-        "El boton Move desaparece y no queda ninguna via muerta de mover",
-        "Arrastrar un fichero y soltarlo sobre una carpeta lo mueve ahi (con feedback visual de la carpeta destino)",
-        "Con un item enfocado, Suprimir borra con confirmacion y F2 renombra inline",
-        "Click derecho sobre un fichero o carpeta abre un menu contextual con las acciones del panel (renombrar, borrar, nuevo fichero/carpeta donde aplique)",
-        "Las acciones del pie quedan cubiertas por menu contextual y atajos; lo que se quede ahi sigue funcionando",
-        "Funciona igual en explorador SQL y Python y no rompe el filtro por extension de KES-58",
-        "Logica pura testeada donde aplique, gates de frontend verdes y verificacion visual del usuario en ambos exploradores"
+        "Gates de frontend verdes y verificacion visual del usuario en ambos exploradores",
+        "[KES-76] El boton Move desaparece y no queda ninguna via muerta de mover",
+        "[KES-76] Arrastrar un fichero y soltarlo sobre una carpeta lo mueve ahi (con feedback visual de la carpeta destino)",
+        "[KES-76] Con un item enfocado, Suprimir borra con confirmacion y F2 renombra inline",
+        "[KES-76] Click derecho sobre un fichero o carpeta abre un menu contextual con las acciones del panel (renombrar, borrar, nuevo fichero/carpeta donde aplique)",
+        "[KES-76] Las acciones del pie quedan cubiertas por menu contextual y atajos; lo que se quede ahi sigue funcionando",
+        "[KES-76] Funciona igual en explorador SQL y Python y no rompe el filtro por extension de KES-58",
+        "[KES-76] Logica pura testeada donde aplique, gates de frontend verdes y verificacion visual del usuario en ambos exploradores"
       ]
     },
     {
@@ -1565,23 +1550,6 @@
       ]
     },
     {
-      "id": "KES-81",
-      "nombre": "Grid: quitar la frase de ayuda y los iconos de tipo A/123 de las cabeceras",
-      "descripcion": "Estetica pedida por el usuario 2026-12-08: (1) la frase 'Double-click or press Enter on a cell to edit it · Tab walks the row, Enter saves it, Esc cancels it' y el margen que ocupa se quitan, porque se sobreentiende; (2) los prefijos 'A' y '123' junto al nombre de cada columna (indicador de tipo) tambien, porque el tipo ya se muestra en el panel izquierdo (integer, real, text). Ver KES-68 (iconos del gutter, aparte) y KES-61 (auditoria de iconos).",
-      "estado": "Todo",
-      "prioridad": "P3",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
-      "criterios_aceptacion": [
-        "La frase de ayuda del grid desaparece y su margen se recupera para las filas",
-        "Los prefijos/iconos de tipo A y 123 junto a cada cabecera desaparecen",
-        "El tipo de columna sigue consultable en el panel izquierdo (la informacion se centraliza, no se pierde)",
-        "Las cabeceras siguen alineadas con sus columnas (sin regresion del arreglo de KES-57)",
-        "Gates de frontend verdes y verificacion visual del usuario"
-      ]
-    },
-    {
       "id": "KES-82",
       "nombre": "Export: un solo boton con formato por defecto configurable y dropdown para el resto",
       "descripcion": "Peticion del usuario 2026-12-08: al visualizar la tabla, los 3 iconos de export se juntan en 1 que use el formato mas usado o el predeterminado (configurable en config), con un dropdown para escoger las otras opciones.",
@@ -1644,23 +1612,6 @@
         "No arrancar hasta que el usuario lo pida tras la publicacion",
         "Alcance y diseno definidos con el usuario (tablas, relaciones, motor/esquemas a representar)",
         "Implementado con gates y verificacion humana"
-      ]
-    },
-    {
-      "id": "KES-86",
-      "nombre": "i18n: mecanismo de traduccion y selector de idioma (es/en) en Preferencias",
-      "descripcion": "Origen 2026-12-08: al definir el alcance de Settings (KES-72) el usuario eligio que incluya 'idioma del copy' — lo que resuelve la pregunta que estaba abierta desde hace sesiones sobre el idioma del producto: lo decidira el usuario en la app, entre español e ingles.\n\nDiagnostico previo del PM: NO existe infraestructura i18n (grep i18n|locale|translate en src/ = cero apariciones relevantes); el copy esta hardcodeado en ingles en su mayoria. Este ticket es por tanto grande: mecanismo + traduccion de todos los textos visibles. Es la FASE 2 del dialogo de KES-72 (el selector vive ahi dentro).\n\nAlcance: mecanismo de traduccion central (diccionario es/en, sin duplicar logica), persistencia de la eleccion, selector 'Idioma' dentro del dialogo de Preferencias de KES-72, y traduccion de todos los textos visibles de la app.",
-      "estado": "Todo",
-      "prioridad": "P3",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
-      "criterios_aceptacion": [
-        "Existe un unico mecanismo de traduccion (diccionario es/en) y el copy no queda duplicado por la app",
-        "El dialogo de Preferencias de KES-72 incluye un selector de Idioma (es/en) que persiste entre sesiones",
-        "Al cambiar el idioma, los textos visibles cambian sin tener que recompilar (si requiere reiniciar la app, queda documentado en el criterio)",
-        "Todos los textos visibles de la app estan en el diccionario en ambos idiomas (inventario previo en la descripcion o en docs/)",
-        "Gates de frontend verdes (npm test, npm run build, npm run check:ts, npm run check), cero comentarios en cuerpo de funcion, y verificacion visual del usuario"
       ]
     },
     {
