@@ -157,11 +157,9 @@ impl Connector for SqliteConnector {
                     cells.push(cell_from_value_ref(row.get_ref(column)?));
                 }
                 rows.push(cells);
-            } else if index >= end {
+            } else if index >= end && readonly {
                 has_more = true;
-                if readonly {
-                    break;
-                }
+                break;
             }
             index += 1;
         }

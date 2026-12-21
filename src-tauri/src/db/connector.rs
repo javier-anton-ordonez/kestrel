@@ -414,12 +414,16 @@ pub trait Connector: Send {
     /// Execute `query` and keep only the rows of the `[offset, offset + limit)`
     /// window, reporting whether a row follows it.
     ///
-    /// The bound belongs to the driver, not to the SQL text: engines read at
-    /// most the rows of the window (plus the one that proves `has_more`)
-    /// instead of rewriting the statement with `LIMIT`/`OFFSET`, so a query
-    /// that already carries its own `LIMIT`, a CTE or a stored expression
-    /// keeps its exact meaning, and a DML statement is never given a `LIMIT`
-    /// it does not accept. DML/DDL keeps its contract anyway: no rows, the
+    /// The bound belongs to the driver, not to the SQL text: no engine
+    /// rewrites the statement with `LIMIT`/`OFFSET`, so a query that already
+    /// carries its own `LIMIT`, a CTE or a stored expression keeps its exact
+    /// meaning, and a DML statement is never given a `LIMIT` it does not
+    /// accept. How much each engine reads on the way to the window differs:
+    /// SQLite stops at the window's rows plus the one that proves `has_more`;
+    /// MySQL/MariaDB walks the whole result set — the window only decides
+    /// which rows are kept, and the crate's `Drop for ResultSet` drains any
+    /// remainder if the walk stops early; Redis materializes the whole reply
+    /// before windowing it. DML/DDL keeps its contract anyway: no rows, the
     /// affected count, `has_more == false`.
     ///
     /// `limit == u64::MAX` is the unbounded window [`Connector::execute`]

@@ -323,6 +323,51 @@ fn a_statement_within_one_page_reports_no_following_block() {
     cleanup(&path);
 }
 
+#[test]
+fn an_insert_returning_reports_no_next_block() {
+    let path = temp_db_path("returning");
+    std::fs::write(&path, b"").expect("touch db file");
+    let seed_script = "\
+CREATE TABLE src (n INTEGER PRIMARY KEY);
+CREATE TABLE items (n INTEGER PRIMARY KEY);
+INSERT INTO src (n)
+WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1500)
+SELECT x FROM cnt;";
+    let seed_run = run_query_script(&entry(&path), seed_script, None).expect("seed runs");
+    assert!(
+        seed_run.failure.is_none(),
+        "seeding must not fail: {:?}",
+        seed_run.failure
+    );
+
+    let run = run_query_script(
+        &entry(&path),
+        "INSERT INTO items (n) SELECT n FROM src RETURNING n",
+        None,
+    )
+    .expect("insert runs");
+
+    assert!(run.failure.is_none(), "no failure: {:?}", run.failure);
+    let set = &run.sets[0];
+    assert_eq!(
+        set.rows.len(),
+        1000,
+        "the first block holds one page of the RETURNING rows"
+    );
+    assert!(
+        !set.has_more,
+        "the write was applied in full by this run, so it has no next block"
+    );
+    let counted =
+        run_query_script(&entry(&path), "SELECT COUNT(*) FROM items", None).expect("count runs");
+    assert_eq!(
+        counted.sets[0].rows[0],
+        vec![TableCell::Integer(1500)],
+        "every row was written by the first execution"
+    );
+    cleanup(&path);
+}
+
 #[ignore = "requires the 1M-row bench file target/bench_1m.sqlite (tools/bench/)"]
 #[test]
 fn the_million_row_bench_table_delivers_one_page_and_then_the_next() {

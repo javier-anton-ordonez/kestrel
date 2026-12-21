@@ -162,6 +162,119 @@ fn unterminated(what: &str) -> ConnectorError {
     ConnectorError::Other(format!("Redis command has an unterminated {what}"))
 }
 
+/// Whether the command line may report a successor page.
+///
+/// The pager re-sends the raw command with the next offset, so `has_more` on a
+/// mutating command would turn the next page click into a second write — a
+/// second `LPOP`, a second `SET`. The set is an **allow list**: anything
+/// unknown, module-specific or ambiguous reports no successor, so a next arrow
+/// can only ever appear on a read. Ambiguous commands are decided by their
+/// arguments — `SORT` reads only without `STORE`, `GEORADIUS` only without
+/// `STORE` or `STOREDIST` — and `SPOP` never paginates, count or not: it
+/// removes elements either way.
+fn may_report_a_successor(tokens: &[String]) -> bool {
+    match tokens[0].to_ascii_uppercase().as_str() {
+        "SORT" => !has_argument(tokens, "STORE"),
+        "GEORADIUS" => !has_argument(tokens, "STORE") && !has_argument(tokens, "STOREDIST"),
+        command => READ_COMMANDS.contains(&command),
+    }
+}
+
+fn has_argument(tokens: &[String], expected: &str) -> bool {
+    tokens[1..]
+        .iter()
+        .any(|token| token.eq_ignore_ascii_case(expected))
+}
+
+const READ_COMMANDS: &[&str] = &[
+    "BITCOUNT",
+    "BITFIELD_RO",
+    "BITPOS",
+    "COMMAND",
+    "DBSIZE",
+    "DUMP",
+    "ECHO",
+    "EVAL_RO",
+    "EVALSHA_RO",
+    "EXISTS",
+    "EXPIRETIME",
+    "FCALL_RO",
+    "GEODIST",
+    "GEOHASH",
+    "GEOPOS",
+    "GEOSEARCH",
+    "GEORADIUS_RO",
+    "GET",
+    "GETBIT",
+    "GETRANGE",
+    "HGET",
+    "HGETALL",
+    "HEXISTS",
+    "HKEYS",
+    "HLEN",
+    "HMGET",
+    "HRANDFIELD",
+    "HSCAN",
+    "HSTRLEN",
+    "HVALS",
+    "INFO",
+    "KEYS",
+    "LASTSAVE",
+    "LCS",
+    "LINDEX",
+    "LLEN",
+    "LPOS",
+    "LRANGE",
+    "MGET",
+    "OBJECT",
+    "PEXPIRETIME",
+    "PFCOUNT",
+    "PING",
+    "PTTL",
+    "RANDOMKEY",
+    "ROLE",
+    "SCAN",
+    "SCARD",
+    "SDIFF",
+    "SINTER",
+    "SISMEMBER",
+    "SMEMBERS",
+    "SMISMEMBER",
+    "SORT_RO",
+    "SRANDMEMBER",
+    "SSCAN",
+    "STRLEN",
+    "SUNION",
+    "TIME",
+    "TTL",
+    "TYPE",
+    "XINFO",
+    "XLEN",
+    "XPENDING",
+    "XRANGE",
+    "XREAD",
+    "XREVRANGE",
+    "ZCARD",
+    "ZCOUNT",
+    "ZDIFF",
+    "ZINTER",
+    "ZINTERCARD",
+    "ZLEXCOUNT",
+    "ZMSCORE",
+    "ZRANDMEMBER",
+    "ZRANGE",
+    "ZRANGEBYSCORE",
+    "ZRANGEBYREV",
+    "ZRANK",
+    "ZREVRANGE",
+    "ZREVRANGEBYSCORE",
+    "ZREVRANGEBYREV",
+    "ZREVRANK",
+    "ZSCAN",
+    "ZSCORE",
+    "ZUNION",
+];
+
 impl Connector for RedisConnector {
     fn engine_name(&self) -> &'static str {
         "redis"
@@ -199,12 +312,17 @@ impl Connector for RedisConnector {
         limit: u64,
     ) -> Result<QueryWindow, ConnectorError> {
         let tokens = parse_command(command)?;
+        let paginated = may_report_a_successor(&tokens);
         let mut cmd = redis::Cmd::new();
         for token in &tokens {
             cmd.arg(token);
         }
         let reply: RedisValue = cmd.query(&mut self.conn)?;
-        query_result_from_reply(reply, offset, limit)
+        let mut window = query_result_from_reply(reply, offset, limit)?;
+        if !paginated {
+            window.has_more = false;
+        }
+        Ok(window)
     }
 }
 
@@ -449,5 +567,65 @@ mod tests {
         let window = query_result_from_reply(reply, 0, 2).expect("window");
         assert_eq!(window.result.rows.len(), 2);
         assert!(!window.has_more, "the reply ends with this block");
+    }
+
+    #[test]
+    fn only_a_read_command_may_report_a_successor() {
+        for line in [
+            "GET key",
+            "LRANGE queue 0 -1",
+            "SMEMBERS tags",
+            "SCAN 0 MATCH * COUNT 1000",
+        ] {
+            assert!(
+                may_report_a_successor(&parsed(line)),
+                "a read must keep its pager: {line}"
+            );
+        }
+        for line in [
+            "LPOP queue 1500",
+            "RPOP queue",
+            "SPOP tags 3",
+            "SET key value",
+            "DEL key",
+            "EXPIRE key 60",
+            "LPUSH queue a b c",
+            "ZRANGESTORE out src 0 -1",
+            "EVAL \"return redis.call('DEL', KEYS[1])\" 1 key",
+        ] {
+            assert!(
+                !may_report_a_successor(&parsed(line)),
+                "a write must never re-run on a page click: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_command_never_reports_a_successor() {
+        for line in [
+            "MYMODULE FLUSH everything",
+            "FCALL writer 0",
+            "XADD log * f v",
+        ] {
+            assert!(
+                !may_report_a_successor(&parsed(line)),
+                "outside the allow list there is no pager: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn sort_reads_only_without_store_and_georadius_only_without_store() {
+        assert!(may_report_a_successor(&parsed("SORT mylist BY weight_*")));
+        assert!(!may_report_a_successor(&parsed(
+            "SORT mylist BY weight_* STORE out"
+        )));
+        assert!(!may_report_a_successor(&parsed("sort mylist store out")));
+        assert!(may_report_a_successor(&parsed(
+            "GEORADIUS places 13.3 52.5 10 km"
+        )));
+        assert!(!may_report_a_successor(&parsed(
+            "GEORADIUS places 13.3 52.5 10 km STORE dest"
+        )));
     }
 }
