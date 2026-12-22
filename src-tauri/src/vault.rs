@@ -1068,6 +1068,23 @@ mod tests {
     }
 
     #[test]
+    fn vault_store_writes_a_fresh_nonce_on_every_write() {
+        let dir = TempDir::new("vault-nonce");
+        let vault = master_vault(&dir);
+        vault.store("conn-1", "first").expect("store");
+        let first = std::fs::read(vault.store_path()).expect("read");
+        vault.store("conn-1", "second").expect("store");
+        let second = std::fs::read(vault.store_path()).expect("read");
+        let first_header = read_header(&first).expect("first header");
+        let second_header = read_header(&second).expect("second header");
+        assert_ne!(
+            first_header.nonce, second_header.nonce,
+            "two store writes reused the same nonce"
+        );
+        assert_ne!(first, second, "two store writes produced identical bytes");
+    }
+
+    #[test]
     fn vault_park_strips_the_password_only_when_a_method_is_set() {
         let dir = TempDir::new("vault-park");
         let vault = master_vault(&dir);
@@ -1160,6 +1177,34 @@ mod tests {
         assert_eq!(before, after, "a refused migration rewrote the file");
         assert!(String::from_utf8_lossy(&after).contains("pw-one"));
         assert_eq!(plaintext_count(&store.list().expect("list")), 1);
+    }
+
+    #[test]
+    fn vault_migration_second_run_leaves_connections_json_untouched() {
+        let dir = TempDir::new("vault-migrate-untouched");
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        store
+            .upsert(connection("conn-1", Some("pw-one")))
+            .expect("save");
+        let vault = master_vault(&dir);
+        assert_eq!(store.migrate_plaintext(&vault).expect("first run"), 1);
+        let path = store.config_file();
+        let before = std::fs::read(&path).expect("read");
+        let stamp = std::time::SystemTime::UNIX_EPOCH;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(stamp)
+            .expect("stamp");
+        assert_eq!(store.migrate_plaintext(&vault).expect("second run"), 0);
+        let after = std::fs::read(&path).expect("read");
+        assert_eq!(before, after, "the second run rewrote connections.json");
+        let mtime = std::fs::metadata(&path)
+            .expect("metadata")
+            .modified()
+            .expect("mtime");
+        assert_eq!(mtime, stamp, "the second run touched connections.json");
     }
 
     #[test]
