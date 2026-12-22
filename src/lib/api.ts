@@ -30,6 +30,8 @@ import type {
   RedisInspectRequest,
   RedisScanPage,
   RedisScanRequest,
+  VaultMethod,
+  VaultStatus,
 } from "./types";
 
 /** List all saved connections (in file order). */
@@ -68,6 +70,51 @@ export function listRecents(): Promise<ConnectionEntry[]> {
  *  Resolves with the list as it now stands. */
 export function touchRecent(id: string): Promise<ConnectionEntry[]> {
   return invoke("touch_recent", { id });
+}
+
+/** Credential-vault status: method, lock state, pending migration, the ids
+ *  holding a secret, and any session error (e.g. a dead keychain). */
+export function vaultStatus(): Promise<VaultStatus> {
+  return invoke("vault_status");
+}
+
+/** The storage methods this session can really offer — the keychain is
+ *  probed, so a machine without one never sees the option. */
+export function vaultAvailableMethods(): Promise<VaultMethod[]> {
+  return invoke("vault_available_methods");
+}
+
+/** Open the master-password store. Rejects with a `VaultFailure`. */
+export function vaultUnlock(password: string): Promise<void> {
+  return invoke("vault_unlock", { password });
+}
+
+/** Drop the derived key and every secret from memory. */
+export function vaultLock(): Promise<void> {
+  return invoke("vault_lock");
+}
+
+/** Seal a fresh master password; refused while one already exists. */
+export function vaultSetMasterPassword(password: string): Promise<void> {
+  return invoke("vault_set_master_password", { password });
+}
+
+/** Switch storage method, moving the stored secrets with it. The master
+ *  password is only needed when the target method does not have one yet. */
+export function vaultSetMethod(
+  method: VaultMethod,
+  masterPassword?: string,
+): Promise<void> {
+  return invoke("vault_set_method", {
+    method,
+    masterPassword: masterPassword ?? null,
+  });
+}
+
+/** Move every plaintext password out of `connections.json` into the vault.
+ *  Resolves with how many were moved (0 when there was nothing to do). */
+export function vaultMigrate(): Promise<number> {
+  return invoke("vault_migrate");
 }
 
 /** Introspect the schema of a saved connection (tables/views → columns,
@@ -319,8 +366,14 @@ export function editKey(
   return invoke("edit_key", { config, request });
 }
 
-/** Normalize a rejected invoke into a readable message. */
+/** Normalize a rejected invoke into a readable message. A rejected command
+ *  carries either a string or, for the vault (KES-13), the serialized
+ *  `VaultError` pair — the message alone is what the user should read. */
 export function describeInvokeError(err: unknown): string {
   if (err instanceof Error) return err.message;
+  if (err && typeof err === "object" && "message" in err) {
+    const message = (err as { message: unknown }).message;
+    if (typeof message === "string") return message;
+  }
   return String(err);
 }

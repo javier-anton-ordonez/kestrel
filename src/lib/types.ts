@@ -20,6 +20,38 @@ export interface ConnectionEntry {
   password: string | null;
   database: string | null;
   path: string | null;
+  /**
+   * True when the password lives in the credential vault (KES-13): `password`
+   * is then null while the vault is locked, and the flag is what tells the UI
+   * "a secret exists but is locked away" apart from "no password at all".
+   */
+  passwordStored: boolean;
+}
+
+// Credential vault types — mirror src-tauri/src/vault.rs (serde camelCase).
+// See docs/adr-016-credential-vault.md.
+
+/** The two credential-storage methods the user picks between. */
+export type VaultMethod = "keychain" | "master-password";
+
+/** What the unlock flow renders from: method, lock state, pending work. */
+export interface VaultStatus {
+  method: VaultMethod | null;
+  locked: boolean;
+  masterSet: boolean;
+  pendingMigration: number;
+  storedIds: string[];
+  error: string | null;
+}
+
+/**
+ * A rejected vault command. Rust serializes `VaultError` as this pair, so the
+ * UI can branch on `code` (wrong password vs damaged file vs no keychain)
+ * while showing `message` unchanged.
+ */
+export interface VaultFailure {
+  code: string;
+  message: string;
 }
 
 /** Result of a successful `test_connection` (engine version, …). */

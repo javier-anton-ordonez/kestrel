@@ -219,6 +219,7 @@ fn sqlite_binding(id: &str, path: &Path) -> ConnectionBinding {
             port: None,
             username: None,
             password: None,
+            password_stored: false,
             database: None,
             path: Some(path.display().to_string()),
         },

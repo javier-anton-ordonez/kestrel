@@ -66,8 +66,10 @@ untouched.
 
 ### 5. Credentials stay plaintext
 
+**Superseded by [ADR-016](adr-016-credential-vault.md) (KES-13, 2026-12-22).**
 The file's password is stored exactly like a hand-written connection —
-plaintext in `connections.json` (KES-13 encryption pending).
+plaintext in `connections.json` (KES-13 encryption pending), until the user
+picks a vault method; from then on imports park the password in the vault.
 
 ## Consequences
 

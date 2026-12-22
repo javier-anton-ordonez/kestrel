@@ -166,6 +166,7 @@ fn sqlite_entry(name: &str, path: &str) -> ConnectionEntry {
         port: None,
         username: None,
         password: None,
+        password_stored: false,
         database: None,
         path: Some(path.to_string()),
     }
@@ -223,6 +224,7 @@ fn mysql_entry_from(name: &str, dsn: &str) -> ConnectionEntry {
         port: Some(dsn.port),
         username: dsn.username,
         password: dsn.password,
+        password_stored: false,
         database: dsn.database,
         path: None,
     }
@@ -240,6 +242,7 @@ fn redis_entry_from(name: &str, dsn: &str) -> ConnectionEntry {
         // the URL has nowhere to go.
         username: None,
         password: dsn.password,
+        password_stored: false,
         database: dsn.database,
         path: None,
     }

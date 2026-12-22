@@ -149,6 +149,7 @@ fn url_to_entry(url: &str) -> Option<ConnectionEntry> {
         port: Some(port),
         username: Some(user),
         password: Some(password),
+        password_stored: false,
         database: Some(database.to_string()),
         path: None,
     })

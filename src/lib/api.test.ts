@@ -38,6 +38,7 @@ const CONNECTION: ConnectionEntry = {
   port: null,
   username: null,
   password: null,
+  passwordStored: false,
   database: null,
   path: "/tmp/shop.db",
 };

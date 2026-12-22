@@ -12,6 +12,7 @@ const connection: ConnectionEntry = {
   port: null,
   username: null,
   password: null,
+  passwordStored: false,
   database: null,
   path: "/tmp/kestrel-test.db",
 };

@@ -38,6 +38,7 @@
       password: "",
       database: "",
       path: "",
+      passwordStored: false,
     };
   }
 
@@ -83,6 +84,7 @@
       password: toTrimmed(draft.password),
       database: toTrimmed(draft.database),
       path: toTrimmed(draft.path),
+      passwordStored: draft.passwordStored,
     };
   }
 

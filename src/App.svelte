@@ -6,6 +6,7 @@
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import LineIcon from "./lib/components/LineIcon.svelte";
   import NoticeBanner from "./lib/components/NoticeBanner.svelte";
+  import VaultDialog from "./lib/components/VaultDialog.svelte";
   import WindowControls from "./lib/components/WindowControls.svelte";
   import WorkspaceShell from "./lib/components/WorkspaceShell.svelte";
   import {
@@ -15,10 +16,12 @@
     listConnections,
     listRecents,
     touchRecent,
+    vaultStatus,
   } from "./lib/api";
   import { filterConnections } from "./lib/connectionFilter";
   import type { TransferNotice } from "./lib/importExport";
-  import type { ConnectionEntry } from "./lib/types";
+  import { openVaultDialog } from "./lib/vaultFlow";
+  import type { ConnectionEntry, VaultStatus } from "./lib/types";
 
   const version = "Version 0.1.0";
 
@@ -34,6 +37,7 @@
   let importBusy = $state(false);
   let importNotice = $state<TransferNotice | null>(null);
   let opened = $state<ConnectionEntry | null>(null);
+  let vaultPrompt = $state<VaultStatus | null>(null);
   let query = $state("");
   let searchInput = $state<HTMLInputElement | null>(null);
   const filtered = $derived(filterConnections(connections, query));
@@ -59,8 +63,22 @@
     }
   }
 
+  async function checkVault() {
+    try {
+      const status = await vaultStatus();
+      vaultPrompt = openVaultDialog(status).kind === "hidden" ? null : status;
+    } catch {
+      vaultPrompt = null;
+    }
+  }
+
+  async function onVaultDone() {
+    vaultPrompt = null;
+    await Promise.all([loadConnections(), loadRecents(), checkVault()]);
+  }
+
   async function loadHome() {
-    await Promise.all([loadConnections(), loadRecents()]);
+    await Promise.all([loadConnections(), loadRecents(), checkVault()]);
   }
 
   onMount(loadHome);
@@ -348,6 +366,10 @@
     onCancel={cancelDelete}
     onConfirm={confirmDelete}
   />
+{/if}
+
+{#if vaultPrompt}
+  <VaultDialog status={vaultPrompt} onClose={() => (vaultPrompt = null)} onDone={onVaultDone} />
 {/if}
 
 <style>

@@ -223,6 +223,7 @@ fn main() {
         port: None,
         username: None,
         password: None,
+        password_stored: false,
         database: Some(options.db.clone()),
         path: Some(options.db.clone()),
     };

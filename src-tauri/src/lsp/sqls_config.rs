@@ -161,6 +161,7 @@ mod tests {
             port: None,
             username: None,
             password: None,
+            password_stored: false,
             database: None,
             path: None,
         }

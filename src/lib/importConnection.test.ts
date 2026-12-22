@@ -34,6 +34,7 @@ function installFakeBackend(initial: ConnectionEntry[]): void {
         port: null,
         username: null,
         password: null,
+        passwordStored: false,
         database: null,
         path: "/tmp/imported.db",
       };

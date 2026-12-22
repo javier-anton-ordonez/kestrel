@@ -50,6 +50,11 @@ chrono = "0.4"
 # retired with the steps 1-2 server.
 sqlparser = "0.55"
 lsp-types = "0.95"
+argon2 = "0.5"
+aes-gcm = "0.10"
+zeroize = "1"
+getrandom = "0.3"
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 
 # Production asset serving (Tauri v2): without this feature the standalone
 # binary cannot serve the embedded frontend (tauri://localhost) -> white

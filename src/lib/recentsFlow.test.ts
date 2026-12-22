@@ -69,6 +69,7 @@ function entry(id: string, name: string): ConnectionEntry {
     port: null,
     username: null,
     password: null,
+    passwordStored: false,
     database: null,
     path: `/tmp/${id}.db`,
   };

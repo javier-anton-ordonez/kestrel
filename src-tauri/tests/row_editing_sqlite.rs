@@ -141,6 +141,7 @@ fn entry(path: &Path) -> ConnectionEntry {
         port: None,
         username: None,
         password: None,
+        password_stored: false,
         database: None,
         path: Some(path.display().to_string()),
     }

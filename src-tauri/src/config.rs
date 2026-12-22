@@ -7,12 +7,16 @@
 //! shape: {"version":1,"connections":[
 //!   {"id":"<uuid>","name":"<string>","engine":"sqlite|mysql|mariadb|redis",
 //!    "host":"","port":null,"username":null,"password":null,
-//!    "database":null,"path":null}]}
+//!    "database":null,"path":null,"passwordStored":false}]}
 //! ```
 //!
 //! Rules that follow from the CONTRACT:
 //! - `sqlite` uses `path`; the other engines use host/port/username/password/database.
-//! - Passwords are **plaintext** in v1 (KES-13 defers encryption, user decision 2026-09-23).
+//! - Passwords are **plaintext** until a credential-vault method is chosen
+//!   (KES-13): with a method active the password is stripped on save, filled
+//!   back on read, and `passwordStored` records that a secret exists so a
+//!   locked vault is still visible to the UI. Rationale in
+//!   `docs/adr-016-credential-vault.md`.
 //! - Consumers (e.g. KES-12) read this file directly or receive a DSN via env;
 //!   they must not invent a parallel format.
 //!
@@ -34,6 +38,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::db::{ConnectionConfig as DbConnectionConfig, ConnectorError, connect as db_connect};
+use crate::vault::{Vault, VaultError, VaultState, mask_password};
 
 /// Supported engines in v1 (SQLite local, MySQL/MariaDB + Redis servers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +83,11 @@ pub struct ConnectionEntry {
     pub database: Option<String>,
     #[serde(default)]
     pub path: Option<String>,
+    /// True when the password lives in the credential vault (KES-13) rather
+    /// than in this file: the flag survives a locked vault, so the UI can tell
+    /// "no password" apart from "a password exists but is locked away".
+    #[serde(default)]
+    pub password_stored: bool,
 }
 
 /// Number of recently opened connections the store keeps. Opening one moves it
@@ -300,6 +310,30 @@ impl ConfigStore {
         Ok(resolve_recents(&file))
     }
 
+    /// Move every plaintext password in `connections.json` into the vault and
+    /// flag the entries as stored, in a single write at the end. Refused while
+    /// no method is chosen (there would be nowhere to move them) and
+    /// idempotent: a second run finds no plaintext and writes nothing, so
+    /// declining or repeating the migration can never corrupt the file.
+    pub fn migrate_plaintext(&self, vault: &Vault) -> Result<usize, VaultError> {
+        if vault.method().is_none() {
+            return Err(VaultError::MethodUnavailable);
+        }
+        let mut file = self.load_file().map_err(VaultError::Io)?;
+        let mut migrated = 0;
+        for entry in file.connections.iter_mut() {
+            if let Some(password) = entry.password.take() {
+                vault.store(&entry.id, &password)?;
+                entry.password_stored = true;
+                migrated += 1;
+            }
+        }
+        if migrated > 0 {
+            self.write_file(&file).map_err(VaultError::Io)?;
+        }
+        Ok(migrated)
+    }
+
     /// Load the file, never crashing on bad content:
     /// - file missing → empty store;
     /// - JSON parse error **or unknown `version`** → empty store (corrupt or
@@ -387,7 +421,7 @@ fn resolve_recents(file: &ConnectionsFile) -> Vec<ConnectionEntry> {
 /// (KES-4) so both commands produce the same error style.
 pub(crate) fn friendly_error(entry: &ConnectionEntry, err: ConnectorError) -> String {
     let label = entry.engine.as_str();
-    match err {
+    let raw = match err {
         ConnectorError::Sqlite(e) => {
             let path = entry
                 .path
@@ -399,7 +433,8 @@ pub(crate) fn friendly_error(entry: &ConnectionEntry, err: ConnectorError) -> St
         ConnectorError::MySql(e) => format!("{label}: {e}"),
         ConnectorError::Redis(e) => format!("{label}: {e}"),
         ConnectorError::Other(msg) => format!("{label}: {msg}"),
-    }
+    };
+    mask_password(&raw, entry.password.as_deref().unwrap_or(""))
 }
 
 /// Open a connector for `entry` and ask it for metadata. Pure logic (no Tauri)
@@ -420,41 +455,130 @@ pub fn run_connection_test(entry: &ConnectionEntry) -> Result<ConnectionTestInfo
     })
 }
 
-/// List all saved connections.
+/// Save through the vault: the password is parked in the active method
+/// *before* the entry reaches `connections.json`, so no write ever carries
+/// plaintext once a method exists. An emptied password field clears a stored
+/// secret; a field the UI could not reveal (locked vault) keeps it. With no
+/// method chosen the entry travels untouched, exactly as before KES-13.
+/// Shared by the `save_connection` command and the unit tests.
+pub fn save_with_vault(
+    store: &ConfigStore,
+    vault: &Vault,
+    mut config: ConnectionEntry,
+) -> Result<ConnectionEntry, VaultError> {
+    if config.id.trim().is_empty() {
+        config.id = new_id();
+    }
+    config.validate().map_err(VaultError::Io)?;
+    let persisted_flag = store
+        .list()
+        .map_err(VaultError::Io)?
+        .iter()
+        .find(|entry| entry.id == config.id)
+        .map(|entry| entry.password_stored)
+        .unwrap_or(false);
+    if vault.method().is_none() {
+        config.password_stored = false;
+    } else if config.password.is_some() {
+        vault.park(&mut config)?;
+    } else if config.password_stored {
+        config.password_stored = persisted_flag;
+    } else if persisted_flag {
+        vault.remove(&config.id)?;
+    }
+    store.upsert(config).map_err(VaultError::Io)
+}
+
+/// Delete the connection first from the vault and then from the store, so a
+/// failure can never leave a secret behind with nothing pointing at it.
+pub fn delete_with_vault(store: &ConfigStore, vault: &Vault, id: &str) -> Result<(), VaultError> {
+    vault.remove(id)?;
+    store.delete(id).map_err(VaultError::Io)
+}
+
+/// List all saved connections, with every stored password revealed from the
+/// vault. Runs on the blocking pool: revealing can talk to the keychain, and
+/// a session that prompts for access must not freeze the UI.
 #[tauri::command]
-pub fn list_connections(store: State<'_, ConfigStore>) -> Result<Vec<ConnectionEntry>, String> {
-    store.list()
+pub async fn list_connections(
+    store: State<'_, ConfigStore>,
+    vault: State<'_, VaultState>,
+) -> Result<Vec<ConnectionEntry>, String> {
+    let store = store.inner().clone();
+    let vault = vault.handle();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entries = store.list()?;
+        vault.reveal(&mut entries);
+        Ok(entries)
+    })
+    .await
+    .map_err(|err| format!("list task failed: {err}"))?
 }
 
 /// Save (create or update by id) a connection. Returns the persisted entry.
 #[tauri::command]
-pub fn save_connection(
+pub async fn save_connection(
     store: State<'_, ConfigStore>,
+    vault: State<'_, VaultState>,
     config: ConnectionEntry,
-) -> Result<ConnectionEntry, String> {
-    store.upsert(config)
+) -> Result<ConnectionEntry, VaultError> {
+    let store = store.inner().clone();
+    let vault = vault.handle();
+    tauri::async_runtime::spawn_blocking(move || save_with_vault(&store, &vault, config))
+        .await
+        .map_err(|err| VaultError::Io(err.to_string()))?
 }
 
 /// Delete a connection by id. Idempotent.
 #[tauri::command]
-pub fn delete_connection(store: State<'_, ConfigStore>, id: String) -> Result<(), String> {
-    store.delete(&id)
+pub async fn delete_connection(
+    store: State<'_, ConfigStore>,
+    vault: State<'_, VaultState>,
+    id: String,
+) -> Result<(), VaultError> {
+    let store = store.inner().clone();
+    let vault = vault.handle();
+    tauri::async_runtime::spawn_blocking(move || delete_with_vault(&store, &vault, &id))
+        .await
+        .map_err(|err| VaultError::Io(err.to_string()))?
 }
 
-/// The recently opened connections, most-recent-first (bounded, pruned).
+/// The recently opened connections, most-recent-first (bounded, pruned),
+/// revealed from the vault like [`list_connections`] so a recent card can be
+/// opened directly.
 #[tauri::command]
-pub fn list_recents(store: State<'_, ConfigStore>) -> Result<Vec<ConnectionEntry>, String> {
-    store.list_recents()
+pub async fn list_recents(
+    store: State<'_, ConfigStore>,
+    vault: State<'_, VaultState>,
+) -> Result<Vec<ConnectionEntry>, String> {
+    let store = store.inner().clone();
+    let vault = vault.handle();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entries = store.list_recents()?;
+        vault.reveal(&mut entries);
+        Ok(entries)
+    })
+    .await
+    .map_err(|err| format!("list task failed: {err}"))?
 }
 
 /// Mark a saved connection as just opened: it moves to the front of Recents.
 /// Resolves with the new list so the home updates without a second call.
 #[tauri::command]
-pub fn touch_recent(
+pub async fn touch_recent(
     store: State<'_, ConfigStore>,
+    vault: State<'_, VaultState>,
     id: String,
 ) -> Result<Vec<ConnectionEntry>, String> {
-    store.touch_recent(&id)
+    let store = store.inner().clone();
+    let vault = vault.handle();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entries = store.touch_recent(&id)?;
+        vault.reveal(&mut entries);
+        Ok(entries)
+    })
+    .await
+    .map_err(|err| format!("recent task failed: {err}"))?
 }
 
 /// Test a connection against its engine and return metadata (engine version,
@@ -576,6 +700,7 @@ fn parse_connection_json(input: &str) -> Result<ConnectionEntry, ImportError> {
         port,
         username: payload.username.as_deref().and_then(trim_to_option),
         password: payload.password.as_deref().and_then(trim_to_option),
+        password_stored: false,
         database,
         path: payload.path.as_deref().and_then(trim_to_option),
     };
@@ -677,15 +802,26 @@ fn server_target(host: &str, port: u16, database: &str) -> String {
 }
 
 /// Save a parsed import after the duplicate check; the store is untouched on
-/// any error. Shared by [`import_connection_file`] and the unit tests.
+/// any error. The password is parked in the vault before the single write, so
+/// an import can never leave plaintext behind once a method exists. Shared by
+/// [`import_connection_file`] and the unit tests.
 fn import_entry(
     store: &ConfigStore,
-    entry: ConnectionEntry,
+    vault: Option<&Vault>,
+    mut entry: ConnectionEntry,
 ) -> Result<ConnectionEntry, ImportError> {
+    if entry.id.trim().is_empty() {
+        entry.id = new_id();
+    }
     let existing = store
         .list()
         .map_err(|err| ImportError::Save(format!("cannot list saved connections: {err}")))?;
     check_duplicate(&existing, &entry)?;
+    if let Some(vault) = vault {
+        vault
+            .park(&mut entry)
+            .map_err(|err| ImportError::Save(err.to_string()))?;
+    }
     store
         .upsert(entry)
         .map_err(|err| ImportError::Save(format!("cannot save the connection: {err}")))
@@ -693,11 +829,15 @@ fn import_entry(
 
 /// Read an import file and save the connection it describes, exactly the
 /// sequence the `import_connection` command runs.
-fn import_connection_file(store: &ConfigStore, path: &str) -> Result<ConnectionEntry, ImportError> {
+fn import_connection_file(
+    store: &ConfigStore,
+    path: &str,
+    vault: Option<&Vault>,
+) -> Result<ConnectionEntry, ImportError> {
     let raw =
         std::fs::read_to_string(path).map_err(|err| ImportError::Read(format!("{path}: {err}")))?;
     let entry = parse_connection_json(&raw)?;
-    import_entry(store, entry)
+    import_entry(store, vault, entry)
 }
 
 /// Import a connection from a JSON file the user picked through the native
@@ -705,16 +845,25 @@ fn import_connection_file(store: &ConfigStore, path: &str) -> Result<ConnectionE
 /// rejects duplicates against the saved store and saves via the same upsert
 /// path as `save_connection`; the persisted entry (fresh uuid) is returned.
 #[tauri::command]
-pub fn import_connection(
+pub async fn import_connection(
     store: State<'_, ConfigStore>,
+    vault: State<'_, VaultState>,
     path: String,
-) -> Result<ConnectionEntry, String> {
-    import_connection_file(store.inner(), &path).map_err(|err| err.to_string())
+) -> Result<ConnectionEntry, VaultError> {
+    let store = store.inner().clone();
+    let vault = vault.handle();
+    tauri::async_runtime::spawn_blocking(move || {
+        import_connection_file(&store, &path, Some(&vault))
+            .map_err(|err| VaultError::Io(err.to_string()))
+    })
+    .await
+    .map_err(|err| VaultError::Io(err.to_string()))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::VaultMethod;
 
     fn temp_store(tag: &str) -> (ConfigStore, PathBuf) {
         let dir = std::env::temp_dir().join(format!("kestrel-config-{tag}-{}", std::process::id()));
@@ -732,6 +881,7 @@ mod tests {
             port: None,
             username: None,
             password: None,
+            password_stored: false,
             database: None,
             path: None,
         }
@@ -743,6 +893,7 @@ mod tests {
             port: None,
             username: Some("kestrel".to_string()),
             password: Some("kestrel".to_string()),
+            password_stored: false,
             database: Some("kestrel_test".to_string()),
             ..entry(name, EngineKind::MySql)
         }
@@ -972,8 +1123,6 @@ mod tests {
         assert_eq!(conn["password"], "kestrel");
         assert_eq!(conn["database"], "kestrel_test");
         assert!(conn["path"].is_null());
-        // Exactly the CONTRACT keys, no extras (order is a BTreeMap artifact of
-        // serde_json::Value — compare as sorted sets).
         let mut keys: Vec<&str> = conn
             .as_object()
             .unwrap()
@@ -984,7 +1133,16 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "database", "engine", "host", "id", "name", "password", "path", "port", "username"
+                "database",
+                "engine",
+                "host",
+                "id",
+                "name",
+                "password",
+                "passwordStored",
+                "path",
+                "port",
+                "username"
             ]
         );
 
@@ -1459,7 +1617,8 @@ mod tests {
         )
         .expect("write import file");
 
-        let saved = import_connection_file(&store, file.to_str().unwrap()).expect("import ok");
+        let saved =
+            import_connection_file(&store, file.to_str().unwrap(), None).expect("import ok");
         assert!(!saved.id.is_empty(), "the store generated a fresh uuid");
         assert_eq!(saved.name, "imported");
         assert_eq!(store.list().expect("list").len(), 1);
@@ -1471,8 +1630,8 @@ mod tests {
     fn import_connection_file_unreadable_path_fails_cleanly() {
         let (store, dir) = temp_store("import-unreadable");
         let missing = dir.join("missing.json");
-        let err =
-            import_connection_file(&store, missing.to_str().unwrap()).expect_err("missing file");
+        let err = import_connection_file(&store, missing.to_str().unwrap(), None)
+            .expect_err("missing file");
         assert!(matches!(err, ImportError::Read(_)), "got {err:?}");
         assert!(err.to_string().contains("missing.json"), "got {err}");
         assert_eq!(store.list().expect("list").len(), 0, "nothing was saved");
@@ -1491,8 +1650,8 @@ mod tests {
         )
         .expect("write import file");
 
-        let err =
-            import_connection_file(&store, file.to_str().unwrap()).expect_err("duplicate name");
+        let err = import_connection_file(&store, file.to_str().unwrap(), None)
+            .expect_err("duplicate name");
         assert!(matches!(err, ImportError::Duplicate(_)), "got {err:?}");
         assert_eq!(
             store.list().expect("list").len(),
@@ -1501,5 +1660,116 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn connections_json_stores_the_password_in_clear_before_the_vault() {
+        let dir = crate::test_env::TempDir::new("kes13-plaintext");
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let mut saved = mysql_entry("prod");
+        saved.password = Some("s3cr3t-in-clear".to_string());
+        store.upsert(saved).expect("save");
+
+        let raw = std::fs::read_to_string(store.config_file()).expect("read");
+        assert!(
+            raw.contains("s3cr3t-in-clear"),
+            "the plaintext KES-13 removes: {raw}"
+        );
+    }
+
+    fn kes13_vault(dir: &crate::test_env::TempDir) -> Vault {
+        let vault = Vault::new(dir.path().to_path_buf());
+        vault
+            .set_master_password("correct horse battery")
+            .expect("master password");
+        vault
+            .set_method(VaultMethod::MasterPassword, &[])
+            .expect("method");
+        vault
+    }
+
+    #[test]
+    fn save_through_the_vault_leaves_no_plaintext_in_connections_json() {
+        let dir = crate::test_env::TempDir::new("kes13-save-vault");
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let vault = kes13_vault(&dir);
+        let mut saved = mysql_entry("prod");
+        saved.password = Some("s3cr3t".to_string());
+
+        let persisted = save_with_vault(&store, &vault, saved).expect("save");
+        assert_eq!(persisted.password, None);
+        assert!(persisted.password_stored);
+
+        let raw = std::fs::read_to_string(store.config_file()).expect("read");
+        assert!(!raw.contains("s3cr3t"), "plaintext in {raw}");
+        assert_eq!(
+            vault.get(&persisted.id).expect("get").as_deref(),
+            Some("s3cr3t")
+        );
+    }
+
+    #[test]
+    fn saving_while_the_vault_is_locked_keeps_the_stored_secret() {
+        let dir = crate::test_env::TempDir::new("kes13-locked-save");
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let vault = kes13_vault(&dir);
+        let mut saved = mysql_entry("prod");
+        saved.password = Some("s3cr3t".to_string());
+        let persisted = save_with_vault(&store, &vault, saved).expect("save");
+
+        vault.lock();
+        let mut reopened = persisted.clone();
+        reopened.password = None;
+        let kept = save_with_vault(&store, &vault, reopened).expect("save while locked");
+        assert!(kept.password_stored);
+        assert_eq!(kept.password, None);
+
+        vault.unlock("correct horse battery").expect("unlock");
+        assert_eq!(vault.get(&kept.id).expect("get").as_deref(), Some("s3cr3t"));
+    }
+
+    #[test]
+    fn clearing_the_password_field_forgets_the_stored_secret() {
+        let dir = crate::test_env::TempDir::new("kes13-clear");
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let vault = kes13_vault(&dir);
+        let mut saved = mysql_entry("prod");
+        saved.password = Some("s3cr3t".to_string());
+        let persisted = save_with_vault(&store, &vault, saved).expect("save");
+
+        let mut cleared = persisted.clone();
+        cleared.password = None;
+        cleared.password_stored = false;
+        let after = save_with_vault(&store, &vault, cleared).expect("clear");
+        assert!(!after.password_stored);
+        assert_eq!(vault.get(&after.id).expect("get"), None);
+
+        let raw = std::fs::read_to_string(store.config_file()).expect("read");
+        assert!(!raw.contains("s3cr3t"), "plaintext in {raw}");
+    }
+
+    #[test]
+    fn import_through_the_vault_leaves_no_plaintext() {
+        let dir = crate::test_env::TempDir::new("kes13-import-vault");
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let vault = kes13_vault(&dir);
+        let file = dir.path().join("import.json");
+        std::fs::write(
+            &file,
+            r#"{"engine":"mysql","name":"imported","host":"127.0.0.1","password":"imported-secret"}"#,
+        )
+        .expect("write import file");
+
+        let saved =
+            import_connection_file(&store, file.to_str().unwrap(), Some(&vault)).expect("import");
+        assert_eq!(saved.password, None);
+        assert!(saved.password_stored);
+
+        let raw = std::fs::read_to_string(store.config_file()).expect("read");
+        assert!(!raw.contains("imported-secret"), "plaintext in {raw}");
+        assert_eq!(
+            vault.get(&saved.id).expect("get").as_deref(),
+            Some("imported-secret")
+        );
     }
 }

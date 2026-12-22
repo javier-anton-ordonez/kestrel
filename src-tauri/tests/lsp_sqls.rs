@@ -108,6 +108,7 @@ fn sqls_completes_against_the_bound_sqlite_database() {
         port: None,
         username: None,
         password: None,
+        password_stored: false,
         database: None,
         path: Some(database.display().to_string()),
     };
@@ -225,6 +226,7 @@ fn a_dead_database_dsn_answers_empty_and_the_editor_keeps_completing() {
             port: Some(port),
             username: Some("kestrel".to_string()),
             password: Some("kestrel".to_string()),
+            password_stored: false,
             database: Some("kestrel_test".to_string()),
             path: None,
         },

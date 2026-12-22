@@ -39,6 +39,7 @@ fn entry(path: &Path) -> ConnectionEntry {
         port: None,
         username: None,
         password: None,
+        password_stored: false,
         database: None,
         path: Some(path.to_path_buf().to_string_lossy().into_owned()),
     }

@@ -13,6 +13,7 @@ function conn(overrides: Partial<ConnectionEntry> = {}): ConnectionEntry {
     port: null,
     username: null,
     password: null,
+    passwordStored: false,
     database: null,
     path: null,
     ...overrides,

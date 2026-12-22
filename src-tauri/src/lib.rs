@@ -8,6 +8,7 @@ pub mod python;
 pub mod queries;
 #[cfg(test)]
 pub(crate) mod test_env;
+pub mod vault;
 
 use tauri::{Emitter, Manager};
 
@@ -21,6 +22,9 @@ use tauri::{Emitter, Manager};
 ///   the same config dir as `history.json`.
 /// - `python::PythonState` (Python "serverless" runner, CONTRACT in KES-12) is
 ///   managed as app state.
+/// - `vault::VaultState` (the credential vault, KES-13, ADR-016) is created
+///   from the same config dir, so the vault and `connections.json` travel
+///   together.
 /// - `lsp::bridge::LspBridge` (LSP client bridge, CONTRACT in KES-51 /
 ///   `docs/adr-014-lsp-client.md` §10) is created in `setup` with the sink that
 ///   emits `lsp://status` and `lsp://diagnostics` on the app handle.
@@ -33,6 +37,7 @@ use tauri::{Emitter, Manager};
 ///   `scan_keys`, `inspect_key`, `edit_key` (see
 ///   `db::redis_browser`),
 ///   `python::run_python_script`, `python::stop_python` (see `python.rs`),
+///   the seven `vault::*` commands (see `vault.rs`),
 ///   the six `lsp::bridge::lsp_*` commands (see `lsp::bridge`) and
 ///   the four import/export commands `export_grid`, `export_table`,
 ///   `preview_import`, `import_rows` (see `import_export`).
@@ -51,6 +56,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(config::ConfigStore::new(config::kestrel_config_dir()));
             app.manage(history::HistoryStore::new(config::kestrel_config_dir()));
+            app.manage(vault::VaultState::new(config::kestrel_config_dir()));
             let handle = app.handle().clone();
             let sink: lsp::bridge::EventSink = std::sync::Arc::new(move |event| {
                 let _ = handle.emit(event.name(), event.payload());
@@ -89,6 +95,13 @@ pub fn run() {
             queries::delete_query_node,
             python::run_python_script,
             python::stop_python,
+            vault::vault_status,
+            vault::vault_available_methods,
+            vault::vault_unlock,
+            vault::vault_lock,
+            vault::vault_set_master_password,
+            vault::vault_set_method,
+            vault::vault_migrate,
             lsp::bridge::lsp_status,
             lsp::bridge::lsp_open,
             lsp::bridge::lsp_completion,

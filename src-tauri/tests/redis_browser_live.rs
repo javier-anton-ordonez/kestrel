@@ -43,6 +43,7 @@ fn live() -> (ConnectionEntry, redis::Connection) {
         port: Some(parts.port),
         username: None,
         password: parts.password,
+        password_stored: false,
         database: Some(parts.db),
         path: None,
     };
