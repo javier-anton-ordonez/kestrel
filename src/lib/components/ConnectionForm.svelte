@@ -6,6 +6,9 @@
   //   redis       → name + host/port/password/database (logical db index)
   // "Test connection" runs the backend `test_connection` command (spawn_blocking
   // in Rust — the UI never freezes) and shows inline spinner → ok/error.
+  // Puerto: `type="number"` binds `number | null` (Svelte coerces on every
+  // input event), so buildEntry converts the value defensively instead of
+  // calling string methods on it.
   import type { ConnectionEntry, EngineKind, ConnectionTestInfo } from "../types";
   import { ENGINE_LABELS, ENGINE_ORDER } from "../types";
   import { describeInvokeError, saveConnection, testConnection } from "../api";
@@ -60,7 +63,7 @@
   // exactly the desired behavior (no need for a reactive derived here).
   let draft = $state<ConnectionEntry>(normalize(initial));
   // svelte-ignore state_referenced_locally
-  let portStr = $state(initial?.port != null ? String(initial.port) : "");
+  let portStr = $state<string | number | null>(initial?.port != null ? String(initial.port) : "");
   let status = $state<TestStatus>({ kind: "idle" });
   let saveError = $state<string | null>(null);
   let busy = $state(false);
@@ -73,7 +76,8 @@
   }
 
   function buildEntry(): ConnectionEntry {
-    const port = portStr.trim() === "" ? null : Number(portStr);
+    const rawPort = String(portStr ?? "").trim();
+    const port = rawPort === "" ? null : Number(rawPort);
     return {
       id: draft.id,
       name: draft.name.trim(),
@@ -89,13 +93,13 @@
   }
 
   async function runTest() {
-    const entry = buildEntry();
-    if (!entry.name) {
-      status = { kind: "error", message: "connection name is required" };
-      return;
-    }
-    status = { kind: "testing" };
     try {
+      const entry = buildEntry();
+      if (!entry.name) {
+        status = { kind: "error", message: "connection name is required" };
+        return;
+      }
+      status = { kind: "testing" };
       const info: ConnectionTestInfo = await testConnection(entry);
       const label = ENGINE_LABELS[info.engine as EngineKind] ?? info.engine;
       status = {
@@ -108,14 +112,14 @@
   }
 
   async function submit() {
-    const entry = buildEntry();
-    if (!entry.name) {
-      saveError = "connection name is required";
-      return;
-    }
-    busy = true;
     saveError = null;
     try {
+      const entry = buildEntry();
+      if (!entry.name) {
+        saveError = "connection name is required";
+        return;
+      }
+      busy = true;
       const saved = await saveConnection(entry);
       onSaved(saved);
     } catch (err) {
