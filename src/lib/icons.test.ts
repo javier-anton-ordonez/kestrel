@@ -7,10 +7,10 @@
 // are covered too.
 //
 // The vocabulary is also the *only* allowed source of a functional icon: a raw
-// `<svg>` drawn by hand re-introduces the duplicates and off-scale sizes the
-// migration removed (KES-61), so the scan fails on any of them. The single
-// exemption is the brand logo in App.svelte, which is a mark, not a functional
-// icon (fixed 2.6 stroke and white, against the line-icon spec).
+// `<svg>` drawn by hand re-introduces duplicate glyphs and off-scale sizes, so
+// the scan fails on any of them. The single exemption is the brand logo in
+// App.svelte, which is a mark, not a functional icon (fixed 2.6 stroke and
+// white, against the line-icon spec).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
