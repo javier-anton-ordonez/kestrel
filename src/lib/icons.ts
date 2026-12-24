@@ -4,9 +4,12 @@
  * 24×24 grid, rendered by `LineIcon.svelte`, so a name asked for by two
  * components draws the same mark in both.
  *
- * This is where new icons go, not a claim about the whole app: the components
- * that predate it (and the app logo, which is not a line icon) still embed their
- * own `<svg>`, and moving them over is a separate ticket.
+ * This module is the only source of functional icons in `src/`: every component
+ * asks for a name here instead of drawing its own `<svg>`, so one glyph per
+ * meaning and one stroke, colour and scale everywhere. The single raw `<svg>`
+ * left in the tree is the brand logo in `App.svelte` — a mark at 32px with a
+ * fixed 2.6 stroke and white, not a functional icon. `icons.test.ts` fails on
+ * any other raw `<svg>` and on any `LineIcon` size outside 14/15/16px.
  *
  * Round shapes (dots, rings, the database drum) are arcs in a path instead of
  * `<circle>`/`<ellipse>` so an icon stays a plain list of `d` strings.
@@ -40,6 +43,19 @@ export const LINE_ICONS = {
     "M10 11v6M14 11v6",
   ],
   play: ["m8 5 11 7-11 7Z"],
+  check: ["m4.5 12.5 5 5 10-11"],
+  alert: ["M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0", "M12 7.5v5.5M12 16.5v.01"],
+  close: ["M6 6l12 12M18 6 6 18"],
+  refresh: ["M21 12a9 9 0 1 1-2.64-6.36", "M21 3v6h-6"],
+  pencil: ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"],
+  bolt: ["M13 2 3 14h9l-1 8 10-12h-9l1-8Z"],
+  openExternal: ["M7 17 17 7", "M8 7h9v9"],
+  minimize: ["M5 12h14"],
+  maximize: ["M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"],
+  restore: [
+    "M5.5 8.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z",
+    "M8.5 8.5V5.5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3",
+  ],
   chevronDown: ["m6 9 6 6 6-6"],
   chevronLeft: ["m15 18-6-6 6-6"],
   chevronRight: ["m9 18 6-6-6-6"],
