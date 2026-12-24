@@ -901,7 +901,7 @@
       "prioridad": "P2",
       "fecha_inicio": "2026-12-24",
       "fecha_fin": "2026-12-24",
-      "commit": null,
+      "commit": "ab24de0ef6d40bce0b954c218898de4835133caa",
       "criterios_aceptacion": [
         "Cifras re-medidas en el HEAD del momento (no heredadas), con los comandos del censo citados en el CHANGELOG",
         "AGENTS.md seccion \"Code style - comments\" actualizado con las cifras reales: banners inline, pares // ----, bloques /* ==== */ de app.css, lineas totales con ticket y el split docs/no-comentario; numeros de linea corregidos",
