@@ -34,7 +34,7 @@
     disabled={busy || !canPrevious}
     onclick={onPrevious}
   >
-    <LineIcon name="chevronLeft" size={13} />
+    <LineIcon name="chevronLeft" size={14} />
   </button>
   <button
     type="button"
@@ -43,7 +43,7 @@
     disabled={busy || !canNext}
     onclick={onNext}
   >
-    <LineIcon name="chevronRight" size={13} />
+    <LineIcon name="chevronRight" size={14} />
   </button>
 </div>
 

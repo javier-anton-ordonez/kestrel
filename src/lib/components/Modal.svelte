@@ -5,6 +5,8 @@
   // snippet; optional `title` renders a header with an X close button.
   import type { Snippet } from "svelte";
 
+  import LineIcon from "./LineIcon.svelte";
+
   let {
     title = "",
     onClose,
@@ -33,18 +35,7 @@
       <header class="dialog-header">
         <h3 class="dialog-title">{title}</h3>
         <button class="icon-btn-sm" type="button" aria-label="Close" onclick={onClose}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            aria-hidden="true"
-          >
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+          <LineIcon name="close" size={14} />
         </button>
       </header>
     {/if}

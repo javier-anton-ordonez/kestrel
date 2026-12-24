@@ -18,6 +18,7 @@
   import QueryExplorer from "../QueryExplorer.svelte";
   import CodeEditor from "../CodeEditor.svelte";
   import QueryResults from "../QueryResults.svelte";
+  import LineIcon from "../LineIcon.svelte";
   import {
     deleteHistoryEntry,
     describeInvokeError,
@@ -297,19 +298,7 @@
                   disabled={running}
                   onclick={() => void runText(item.sql, null)}
                 >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polygon points="6 3 20 12 6 21 6 3" />
-                  </svg>
+                  <LineIcon name="play" size={14} />
                 </button>
                 <button
                   class="icon-btn-sm history-remove"
@@ -318,20 +307,7 @@
                   aria-label="Remove from history"
                   onclick={() => void removeEntry(item)}
                 >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M18 6 6 18" />
-                    <path d="m6 6 12 12" />
-                  </svg>
+                  <LineIcon name="close" size={14} />
                 </button>
               </span>
             </div>

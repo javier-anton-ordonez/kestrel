@@ -1043,26 +1043,15 @@
 </script>
 
 {#snippet iconRefresh()}
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-    <path d="M21 3v6h-6" />
-  </svg>
+  <LineIcon name="refresh" size={14} />
 {/snippet}
 
 {#snippet iconFilter()}
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M4 5h16l-6 7v5l-4 2v-7Z" />
-  </svg>
+  <LineIcon name="filter" size={14} />
 {/snippet}
 
 {#snippet iconTable()}
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <rect x="3" y="3" width="18" height="18" rx="2" />
-    <path d="M3 9h18M9 3v18" />
-  </svg>
+  <LineIcon name="table" size={14} />
 {/snippet}
 
 <div class="data-view">
@@ -1158,7 +1147,7 @@
               onclick={() => dropFilterChip(index)}
               aria-label={`Remove filter ${filterSummary(chip)}`}
             >
-              ×
+              <LineIcon name="close" size={14} />
             </button>
           </span>
         {/each}
