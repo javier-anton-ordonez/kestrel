@@ -19,10 +19,10 @@ src-tauri/gen/
 .idea/
 .vscode/
 
-./AGENTS.md
-./IDEAS.md
-./Descripción general.md
+AGENTS.md
+IDEAS.md
+Descripción general.md
 
 
-./Todo.json
-./status.sh
+Todo.json
+status.sh
