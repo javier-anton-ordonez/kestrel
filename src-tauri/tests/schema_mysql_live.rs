@@ -16,77 +16,12 @@
 //! Every test uses its OWN table name so concurrent runs cannot race on
 //! DROP/CREATE (cargo runs tests in parallel by default).
 
-use kestrel_lib::db::{Connector, SchemaForeignKey, SchemaObjectKind};
+#[macro_use]
+mod common;
 
-use kestrel_lib::db::connect;
+use common::{MYSQL_URL_ENV, live_connector, url_to_config};
+use kestrel_lib::db::{SchemaForeignKey, SchemaObjectKind};
 use std::collections::BTreeSet;
-
-const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
-
-const START_MYSQL: &str = "\
-docker run -d --name kestrel-mysql-test \
-  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
-  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
-  -p 3307:3306 mysql:8";
-
-const MYSQL_DSN: &str = "mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test";
-
-/// Parse `mysql://user:pass@host:port/db` (same shape as the spike example).
-fn url_to_config(url: &str) -> Option<kestrel_lib::db::ConnectionConfig> {
-    let rest = url.strip_prefix("mysql://")?;
-    let (auth, hostport_db) = rest.split_once('@').unwrap_or(("", rest));
-    let hostport_db = hostport_db.strip_suffix('/').unwrap_or(hostport_db);
-    let (hostport, database) = hostport_db.split_once('/')?;
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse().ok()?),
-        None => (hostport.to_string(), 3306),
-    };
-    let (user, password) = match auth.split_once(':') {
-        Some((u, p)) => (u.to_string(), p.to_string()),
-        None => (auth.to_string(), String::new()),
-    };
-    Some(kestrel_lib::db::ConnectionConfig::MySql {
-        host,
-        port,
-        user,
-        password,
-        database: database.to_string(),
-    })
-}
-
-/// These DSNs end up in panic messages and, from there, in pasted bug reports,
-/// so a panic may echo the endpoint but never the credentials.
-fn redact_password(url: &str) -> String {
-    match url.rsplit_once('@') {
-        Some((_, endpoint)) => format!("mysql://***@{endpoint}"),
-        None => "no @ in it".to_string(),
-    }
-}
-
-/// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
-/// the caller explicitly asked for instead of quietly counting as a pass.
-fn live_connector() -> Box<dyn Connector> {
-    let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
-        panic!(
-            "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
-             {START_MYSQL}\n\
-             export {MYSQL_URL_ENV}={MYSQL_DSN}\n\
-             MariaDB: same, on port 3308. Exact command: docs/adr-002-connectors.md §4"
-        );
-    };
-    let Some(config) = url_to_config(&url) else {
-        panic!(
-            "cannot parse {MYSQL_URL_ENV} ({}): expected mysql://user:pass@host:port/db",
-            redact_password(&url)
-        );
-    };
-    connect(config).unwrap_or_else(|err| {
-        panic!(
-            "MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}\n\
-             (a DSN without a port defaults to 3306; the containers of ADR-002 §4 are 3307 and 3308)"
-        )
-    })
-}
 
 /// Expected database/schema label: whatever schema the URL points at.
 fn expected_schema() -> String {
@@ -103,7 +38,7 @@ fn expected_schema() -> String {
 /// The tree lists table + view with columns (name/type/nullable), PK, FK and
 /// index, all via `information_schema`.
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_schema_tree_reports_columns_pk_fk_and_indexes() {
     let mut connector = live_connector();
     let table = "kes4_schema_t";
@@ -200,7 +135,7 @@ fn mysql_schema_tree_reports_columns_pk_fk_and_indexes() {
 /// Manual refresh (acceptance #3): after a CREATE TABLE, a fresh `schema()`
 /// call sees the new object without reconnecting.
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_schema_tree_sees_manual_changes_after_ddl() {
     let mut connector = live_connector();
     let table = "kes4_schema_refresh";

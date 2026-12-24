@@ -25,76 +25,14 @@
 //! - the atomic delete, whose keyless uniqueness proof runs inside the same
 //!   transaction (`src-tauri/src/db/write.rs`'s module doc).
 
+#[macro_use]
+mod common;
+
+use common::live_connector;
 use kestrel_lib::db::{
-    Cell, ConnectionConfig, Connector, ConnectorError, DeleteRowsRequest, EditValue,
-    InsertRowRequest, TableCell, UpdateRowRequest, connect,
+    Cell, Connector, ConnectorError, DeleteRowsRequest, EditValue, InsertRowRequest, TableCell,
+    UpdateRowRequest,
 };
-
-const MYSQL_URL_ENV: &str = "KESTREL_TEST_MYSQL_URL";
-
-const START_MYSQL: &str = "\
-docker run -d --name kestrel-mysql-test \
-  -e MYSQL_ROOT_PASSWORD=kestrel -e MYSQL_DATABASE=kestrel_test \
-  -e MYSQL_USER=kestrel -e MYSQL_PASSWORD=kestrel \
-  -p 3307:3306 mysql:8";
-
-const MYSQL_DSN: &str = "mysql://kestrel:kestrel@127.0.0.1:3307/kestrel_test";
-
-fn url_to_config(url: &str) -> Option<ConnectionConfig> {
-    let rest = url.strip_prefix("mysql://")?;
-    let (auth, hostport_db) = rest.split_once('@').unwrap_or(("", rest));
-    let hostport_db = hostport_db.strip_suffix('/').unwrap_or(hostport_db);
-    let (hostport, database) = hostport_db.split_once('/')?;
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((host, port)) => (host.to_string(), port.parse().ok()?),
-        None => (hostport.to_string(), 3306),
-    };
-    let (user, password) = match auth.split_once(':') {
-        Some((user, password)) => (user.to_string(), password.to_string()),
-        None => (auth.to_string(), String::new()),
-    };
-    Some(ConnectionConfig::MySql {
-        host,
-        port,
-        user,
-        password,
-        database: database.to_string(),
-    })
-}
-
-/// These DSNs end up in panic messages and, from there, in pasted bug reports,
-/// so a panic may echo the endpoint but never the credentials.
-fn redact_password(url: &str) -> String {
-    match url.rsplit_once('@') {
-        Some((_, endpoint)) => format!("mysql://***@{endpoint}"),
-        None => "no @ in it".to_string(),
-    }
-}
-
-/// Only reachable from `#[ignore]`d tests, so a missing engine must fail the run
-/// the caller explicitly asked for instead of quietly counting as a pass.
-fn live_connector() -> Box<dyn Connector> {
-    let Ok(url) = std::env::var(MYSQL_URL_ENV) else {
-        panic!(
-            "{MYSQL_URL_ENV} is not set: this suite needs a live server.\n\
-             {START_MYSQL}\n\
-             export {MYSQL_URL_ENV}={MYSQL_DSN}\n\
-             MariaDB: same, on port 3308. Exact command: docs/adr-002-connectors.md §4"
-        );
-    };
-    let Some(config) = url_to_config(&url) else {
-        panic!(
-            "cannot parse {MYSQL_URL_ENV} ({}): expected mysql://user:pass@host:port/db",
-            redact_password(&url)
-        );
-    };
-    connect(config).unwrap_or_else(|err| {
-        panic!(
-            "MySQL/MariaDB at {MYSQL_URL_ENV} is unreachable: {err}\n\
-             (a DSN without a port defaults to 3306; the containers of ADR-002 §4 are 3307 and 3308)"
-        )
-    })
-}
 
 fn values(pairs: &[(&str, EditValue)]) -> std::collections::BTreeMap<String, EditValue> {
     pairs
@@ -142,7 +80,7 @@ fn text_column(connector: &mut dyn Connector, sql: &str) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_writes_are_anchored_to_the_primary_key() {
     let mut connector = live_connector();
     let table = "kes6_write_t";
@@ -251,7 +189,7 @@ fn mysql_writes_are_anchored_to_the_primary_key() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_counts_the_rows_an_update_matched_not_the_rows_it_changed() {
     let mut connector = live_connector();
     let table = "kes33_found_rows";
@@ -312,7 +250,7 @@ fn mysql_counts_the_rows_an_update_matched_not_the_rows_it_changed() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_reports_its_own_constraint_message_and_refuses_views() {
     let mut connector = live_connector();
     let table = "kes6_write_v";
@@ -410,7 +348,7 @@ fn mysql_reports_its_own_constraint_message_and_refuses_views() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_keyless_rows_are_only_written_when_the_whole_row_is_unique() {
     let mut connector = live_connector();
     let table = "kes6_write_k";
@@ -500,7 +438,7 @@ fn mysql_keyless_rows_are_only_written_when_the_whole_row_is_unique() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
     let mut connector = live_connector();
     let table = "kes6_write_t_types";
@@ -704,7 +642,7 @@ fn mysql_column_types_drive_the_parse_and_odd_identifiers_stay_quoted() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_strict_mode_refuses_a_value_its_column_type_cannot_hold() {
     let mut connector = live_connector();
     let table = "kes28_strict_t";
@@ -765,7 +703,7 @@ fn mysql_strict_mode_refuses_a_value_its_column_type_cannot_hold() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
     let mut connector = live_connector();
     let table = "kes29_p";
@@ -843,7 +781,7 @@ fn mysql_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
 }
 
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_keyless_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_it() {
     let mut connector = live_connector();
     let table = "kes29_kp";
@@ -925,7 +863,7 @@ fn mysql_keyless_multi_row_delete_is_all_or_nothing_when_a_foreign_key_refuses_i
 /// The locking uniqueness read runs inside the delete's transaction, so a later
 /// anchor that matches two rows undoes the earlier anchor's delete.
 #[test]
-#[ignore = "requires a live MySQL/MariaDB (KESTREL_TEST_MYSQL_URL)"]
+#[ignore = requires_live_mysql!()]
 fn mysql_keyless_uniqueness_refusal_rolls_the_earlier_delete_back() {
     let mut connector = live_connector();
     let table = "kes29_kup";
