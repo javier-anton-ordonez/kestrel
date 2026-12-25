@@ -192,6 +192,11 @@
       <main class="home-center">
         <div class="logo-block">
           <div class="logo-tile">
+            <!-- Brand mark, not a functional icon: it carries the Kestrel K at
+                 32px with a fixed 2.6 stroke and white, deliberately outside
+                 the 14-16px line-icon scale, so it stays the only hand-drawn
+                 mark left in the app (icons.test.ts exempts it by
+                 class="logo-mark"). -->
             <svg
               class="logo-mark"
               width="32"
@@ -231,18 +236,7 @@
               title="Clear search"
               onclick={clearSearch}
             >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                aria-hidden="true"
-              >
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
+              <LineIcon name="close" size={14} />
             </button>
           {/if}
           <span class="kbd">Ctrl K</span>

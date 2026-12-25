@@ -10,6 +10,8 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
 
+  import LineIcon from "./LineIcon.svelte";
+
   const win = getCurrentWindow();
 
   let isMaximized = $state(false);
@@ -61,19 +63,7 @@
     title="Minimize"
     onclick={() => win.minimize()}
   >
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M5 12h14" />
-    </svg>
+    <LineIcon name="minimize" size={14} />
   </button>
 
   <button
@@ -88,36 +78,9 @@
     }}
   >
     {#if isMaximized}
-      <!-- restore (two overlapping squares) -->
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="3.5" y="8.5" width="12" height="12" rx="2" />
-        <path d="M8.5 8.5V5.5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3" />
-      </svg>
+      <LineIcon name="restore" size={14} />
     {:else}
-      <!-- maximize (single square) -->
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="5" y="5" width="14" height="14" rx="2" />
-      </svg>
+      <LineIcon name="maximize" size={14} />
     {/if}
   </button>
 
@@ -128,19 +91,7 @@
     title="Close"
     onclick={() => win.close()}
   >
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M6 6l12 12M18 6 6 18" />
-    </svg>
+    <LineIcon name="close" size={14} />
   </button>
 </div>
 

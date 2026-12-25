@@ -12,6 +12,7 @@
   import type { ConnectionEntry, EngineKind, ConnectionTestInfo } from "../types";
   import { ENGINE_LABELS, ENGINE_ORDER } from "../types";
   import { describeInvokeError, saveConnection, testConnection } from "../api";
+  import LineIcon from "./LineIcon.svelte";
   import Modal from "./Modal.svelte";
 
   let {
@@ -259,19 +260,12 @@
         </span>
       {:else if status.kind === "ok"}
         <span class="test-status test-status--ok" aria-live="polite">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m4.5 12.5 5 5 10-11" />
-          </svg>
+          <LineIcon name="check" size={14} />
           {status.detail}
         </span>
       {:else if status.kind === "error"}
         <span class="test-status test-status--err" role="alert">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7.5v5.5M12 16.5v.01" />
-          </svg>
+          <LineIcon name="alert" size={14} />
           <span class="test-status-text">{status.message}</span>
         </span>
       {/if}
