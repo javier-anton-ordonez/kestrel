@@ -94,7 +94,7 @@ No se ha añadido ningún token en este ticket.
 | Global (body, `app.css`) | `--font-ui` | `--font-size-body` | `--font-weight-regular` |
 | Títulos (h1 de rejilla, cabeceras de diálogo) | hereda `--font-ui` | `--font-size-title` | `--font-weight-strong` |
 | Metadata incidental (9 declaraciones en 6 ficheros: QueryWorkspace, QueryExplorer, DataGrid, VaultDialog, Python/Redis workspace) | hereda | `--font-size-small` | hereda |
-| Código y datos monoespaciados (SQL, JSON, claves Redis, identificadores de esquema, consola Python, previsualización de importación; ≈40 declaraciones en 14 ficheros) | `--font-code` | `--font-size-body`/`small` | tokens |
+| Código y datos monoespaciados (SQL, JSON, claves Redis, identificadores de esquema, consola Python, previsualización de importación; 52 declaraciones en 13 ficheros) | `--font-code` | `--font-size-body`/`small` | tokens |
 | Etiquetas UI sobre superficies de código (CodeEditor, DataGrid, ImportDialog) | `--font-ui` | tokens | tokens |
 | Controles de formulario (button/input/select) | `font: inherit` / `font-weight: inherit` (UA) | — | — |
 | RedisWorkspace — claves, `stream-id`, CLI, valor | **antes `monospace` suelto (4 declaraciones) → ahora `--font-code`** | tokens | tokens |
