@@ -48,8 +48,10 @@ function query(name: string, path: string, extension = "sql"): QueryNode {
 const SAVED: QueryNode[] = [
   folder("SQL"),
   folder("Python"),
+  folder("reports", "SQL/reports"),
   query("daily.sql", "SQL/daily.sql"),
   query("top.sql", "SQL/top.sql"),
+  query("old.sql", "SQL/reports/old.sql"),
   query("report.py", "Python/report.py", "py"),
   query("run.py", "Python/run.py", "py"),
 ];
@@ -57,6 +59,8 @@ const SAVED: QueryNode[] = [
 let saved: QueryNode[] = structuredClone(SAVED);
 const creates: { parent: string; name: string; kind: QueryNodeKind }[] = [];
 const renames: { path: string; name: string }[] = [];
+const moves: { path: string; newParent: string }[] = [];
+const deletes: string[] = [];
 
 setInvoke(async (command, args) => {
   if (command === "list_queries") return structuredClone(saved);
@@ -83,6 +87,22 @@ setInvoke(async (command, args) => {
     const parent = path.slice(0, path.lastIndexOf("/") + 1);
     saved[index] = { ...saved[index], name, path: `${parent}${name}` };
     return saved[index];
+  }
+  if (command === "move_query_node") {
+    const path = args.path as string;
+    const newParent = args.newParent as string;
+    moves.push({ path, newParent });
+    const index = saved.findIndex((node) => node.path === path);
+    if (index < 0) return null;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    saved[index] = { ...saved[index], path: `${newParent}/${name}` };
+    return saved[index];
+  }
+  if (command === "delete_query_node") {
+    const path = args.path as string;
+    deletes.push(path);
+    saved = saved.filter((node) => node.path !== path && !node.path.startsWith(`${path}/`));
+    return null;
   }
   return null;
 });
@@ -161,6 +181,67 @@ function reset(): void {
   saved = structuredClone(SAVED);
   creates.length = 0;
   renames.length = 0;
+  moves.length = 0;
+  deletes.length = 0;
+}
+
+function rowLi(mounted: MountedComponent<ExplorerProps>, name: string): HTMLLIElement {
+  const li = mounted
+    .queryAll<HTMLLIElement>(".tree-row")
+    .find((entry) => (entry.textContent ?? "").includes(name));
+  assert.ok(li, `the tree lists ${name}`);
+  return li;
+}
+
+function fireKey(target: EventTarget, key: string): void {
+  target.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+  );
+}
+
+function rowLabel(mounted: MountedComponent<ExplorerProps>, name: string): HTMLButtonElement {
+  const label = rowLi(mounted, name).querySelector<HTMLButtonElement>(".row-label");
+  assert.ok(label, `the ${name} row has a label button`);
+  return label;
+}
+
+function transfer(): DataTransfer {
+  const store = new Map<string, string>();
+  return {
+    setData: (type: string, value: string) => void store.set(type, value),
+    getData: (type: string) => store.get(type) ?? "",
+    dropEffect: "none",
+    effectAllowed: "move",
+    types: [],
+    files: [],
+  } as unknown as DataTransfer;
+}
+
+function drag(type: string): Event & { dataTransfer: DataTransfer } {
+  const event = new window.Event(type, {
+    bubbles: true,
+    cancelable: true,
+  }) as Event & { dataTransfer: DataTransfer };
+  event.dataTransfer = transfer();
+  return event;
+}
+
+function rightClick(mounted: MountedComponent<ExplorerProps>, name: string): void {
+  rowLi(mounted, name).dispatchEvent(
+    new window.MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 60,
+    }),
+  );
+  mounted.flush();
+}
+
+function menuLabels(mounted: MountedComponent<ExplorerProps>): string[] {
+  return mounted
+    .queryAll<HTMLButtonElement>(".ctx-item")
+    .map((button) => button.querySelector("span")?.textContent ?? "");
 }
 
 test("the SQL create dialog asks for the name only and shows the fixed .sql suffix", async () => {
@@ -323,5 +404,165 @@ test("rename in the Python explorer preloads the base name and saves .py", async
   assert.equal(renames.length, 1, "the rename is committed");
   assert.equal(renames[0].path, "Python/report.py");
   assert.equal(renames[0].name, "daily.py");
+  mounted.unmount();
+});
+
+test("the panel title reads Scripts for Python and Queries for SQL", async () => {
+  const sql = await renderExplorer("sql");
+  assert.equal(sql.query(".explorer-title")?.textContent, "Queries");
+  sql.unmount();
+  const py = await renderExplorer("py");
+  assert.equal(py.query(".explorer-title")?.textContent, "Scripts");
+  py.unmount();
+});
+
+test("the header actions are icon buttons whose native titles carry the meaning", async () => {
+  const mounted = await renderExplorer("sql");
+  const actions = mounted.queryAll<HTMLButtonElement>(".head-actions button");
+  assert.equal(actions.length, 3, "new folder, new query and refresh");
+  assert.deepEqual(
+    actions.map((button) => button.title),
+    ["New folder", "New query", "Refresh"],
+  );
+  for (const button of actions) {
+    assert.equal((button.textContent ?? "").trim(), "", "the button reads as an icon, not a word");
+  }
+  mounted.unmount();
+  const py = await renderExplorer("py");
+  const titles = py
+    .queryAll<HTMLButtonElement>(".head-actions button")
+    .map((button) => button.title);
+  assert.deepEqual(titles, ["New folder", "New script", "Refresh"]);
+  py.unmount();
+});
+
+test("the create dialog confirms with a check icon and cancels with an X", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  openDraft(mounted, "New query");
+  const confirm = submitButton(mounted);
+  assert.equal(confirm.title, "Create");
+  assert.equal((confirm.textContent ?? "").trim(), "", "the confirm button is the check icon");
+  const cancel = mounted.query<HTMLButtonElement>('form.draft button[type="button"]');
+  assert.ok(cancel, "the dialog offers a cancel");
+  assert.equal(cancel.title, "Cancel");
+  assert.equal((cancel.textContent ?? "").trim(), "", "the cancel button is the X icon");
+  cancel.click();
+  mounted.flush();
+  assert.ok(mounted.query(".draft-input") === null, "the X closes the dialog");
+  mounted.unmount();
+});
+
+test("the Move controls are gone from the footer", async () => {
+  const mounted = await renderExplorer("sql");
+  selectRow(mounted, "daily.sql");
+  assert.ok(mounted.query(".move-select") === null, "no move select");
+  const labels = mounted
+    .queryAll<HTMLButtonElement>(".row-actions button")
+    .map((button) => (button.textContent ?? "").trim());
+  assert.ok(!labels.includes("Move"), `the footer holds ${labels.join(", ")}, no Move`);
+  assert.ok(labels.includes("Rename") && labels.includes("Delete"), "the footer actions still work");
+  mounted.unmount();
+});
+
+test("right-click on a file opens the context menu with the panel's actions", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  rightClick(mounted, "daily.sql");
+  assert.ok(mounted.query(".ctx-menu"), "the menu is open");
+  assert.deepEqual(menuLabels(mounted), ["Open", "Rename", "Delete", "New File", "New Folder"]);
+  const rename = mounted
+    .queryAll<HTMLButtonElement>(".ctx-item")
+    .find((button) => button.querySelector("span")?.textContent === "Rename");
+  assert.ok(rename);
+  rename.click();
+  mounted.flush();
+  assert.ok(mounted.query(".ctx-menu") === null, "the menu closes on an action");
+  const input = mounted.query<HTMLInputElement>(".draft-input");
+  assert.ok(input, "the rename draft opens");
+  assert.equal(input.value, "daily");
+  mounted.unmount();
+});
+
+test("right-click on a folder offers the creations and no Open", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  rightClick(mounted, "reports");
+  assert.deepEqual(menuLabels(mounted), ["Rename", "Delete", "New File", "New Folder"]);
+  mounted.unmount();
+});
+
+test("Delete on a focused row asks for confirmation and the confirm deletes", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  fireKey(rowLabel(mounted, "daily.sql"), "Delete");
+  mounted.flush();
+  const dialog = mounted.query(".dialog");
+  assert.ok(dialog, "the confirmation dialog opens");
+  const confirm = dialog.querySelector<HTMLButtonElement>(".btn-danger");
+  assert.ok(confirm);
+  confirm.click();
+  await settle(mounted);
+  assert.deepEqual(deletes, ["SQL/daily.sql"], "the store was asked to delete");
+  assert.ok(!mounted.text().includes("daily.sql"), "the row is gone");
+  mounted.unmount();
+});
+
+test("F2 on a focused row starts the inline rename with its base name", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  fireKey(rowLabel(mounted, "top.sql"), "F2");
+  mounted.flush();
+  const input = mounted.query<HTMLInputElement>(".draft-input");
+  assert.ok(input, "the rename draft opens");
+  assert.equal(input.value, "top");
+  const confirm = submitButton(mounted);
+  assert.equal(confirm.title, "Rename");
+  assert.equal((confirm.textContent ?? "").trim(), "");
+  mounted.unmount();
+});
+
+test("dragging a file onto a folder moves it there with the folder highlighted", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  const file = rowLi(mounted, "daily.sql");
+  const target = rowLi(mounted, "reports");
+  file.dispatchEvent(drag("dragstart"));
+  mounted.flush();
+  target.dispatchEvent(drag("dragover"));
+  mounted.flush();
+  assert.ok(target.classList.contains("is-drop-target"), "the destination shows itself as the target");
+  target.dispatchEvent(drag("drop"));
+  await settle(mounted);
+  assert.deepEqual(moves, [{ path: "SQL/daily.sql", newParent: "SQL/reports" }]);
+  assert.equal(
+    rowLi(mounted, "daily.sql").dataset.path,
+    "SQL/reports/daily.sql",
+    "the file now lives under its new folder",
+  );
+  file.dispatchEvent(drag("dragend"));
+  mounted.flush();
+  assert.ok(
+    !target.classList.contains("is-drop-target"),
+    "the highlight is gone once the drag is over",
+  );
+  mounted.unmount();
+});
+
+test("dropping on the panel background moves the node back to the workspace root", async () => {
+  reset();
+  const mounted = await renderExplorer("sql");
+  rowLi(mounted, "reports").querySelector<HTMLButtonElement>(".row-twisty")?.click();
+  mounted.flush();
+  rowLi(mounted, "old.sql").dispatchEvent(drag("dragstart"));
+  mounted.flush();
+  const tree = mounted.query<HTMLElement>("ul.tree");
+  assert.ok(tree, "the tree is rendered");
+  tree.dispatchEvent(drag("dragover"));
+  mounted.flush();
+  assert.ok(tree.classList.contains("is-drop-root"), "the background shows itself as the target");
+  tree.dispatchEvent(drag("drop"));
+  await settle(mounted);
+  assert.deepEqual(moves, [{ path: "SQL/reports/old.sql", newParent: "SQL" }]);
   mounted.unmount();
 });

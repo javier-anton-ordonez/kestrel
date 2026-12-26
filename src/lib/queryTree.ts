@@ -1,4 +1,5 @@
 import type { QueryNode, QueryNodeKind } from "./types";
+import type { LineIconName } from "./icons";
 
 /**
  * The saved-query tree the explorer renders — KES-9.
@@ -284,6 +285,35 @@ export function childPath(parent: string, name: string): string {
 /** Whether moving `path` into `newParent` is a move at all, or a no-op. */
 export function isSameFolder(path: string, newParent: string): boolean {
   return parentOf(path) === cleanParent(newParent);
+}
+
+/**
+ * Whether a drag-and-drop onto `target` would actually move `path` somewhere.
+ *
+ * The target has to be a *different* folder that does not sit inside the node
+ * being moved: onto itself is not a move, back into its own folder is a no-op,
+ * and into its own descendant would fold a folder into itself — the store
+ * refuses that anyway, and a drop that is refused after the fact looks like the
+ * panel lost the file.
+ */
+export function canMoveInto(path: string, target: string): boolean {
+  const clean = cleanParent(target);
+  if (clean === "" || path === clean) return false;
+  if (isSameFolder(path, clean)) return false;
+  return !clean.startsWith(`${path}/`);
+}
+
+/**
+ * The icon that names a row's type, from the shared `LineIcon` vocabulary:
+ * folders read as folders, and a file reads as the editor it belongs to — the
+ * SQL panel's `.sql` files as the database drum, the Python panel's `.py`
+ * files as the terminal, with the generic code mark for anything else.
+ */
+export function rowIconFor(kind: QueryNodeKind, extension: string | null): LineIconName {
+  if (kind === "folder") return "folder";
+  if (extension === "sql") return "drum";
+  if (extension === "py") return "terminal";
+  return "code";
 }
 
 /**
