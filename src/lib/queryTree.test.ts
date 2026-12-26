@@ -10,7 +10,6 @@ import {
   filterByExtension,
   filterBySubtree,
   isSameFolder,
-  moveTargets,
   nameError,
   normalizeQueryName,
   queryBaseName,
@@ -179,24 +178,6 @@ test("moving into the folder a node is already in is recognised as a no-op", () 
   assert.equal(isSameFolder("reports/a.sql", "reports"), true);
   assert.equal(isSameFolder("reports/a.sql", "archive"), false);
   assert.equal(isSameFolder("a.sql", ""), true);
-});
-
-test("the folders a node may be dropped into exclude itself and its own contents", () => {
-  const roots = buildTree(
-    [
-      folder("a"),
-      folder("a/inner", "a/inner"),
-      folder("b"),
-      query("a.sql", "a.sql"),
-      query("b/c.sql", "b/c.sql"),
-    ],
-    new Set(),
-  );
-  const targets = moveTargets(roots, "a").map((node) => node.path);
-  assert.deepEqual(targets, ["b"], "a/inner is inside a, so it cannot take a");
-
-  const others = moveTargets(roots, "b/c.sql").map((node) => node.path).sort();
-  assert.deepEqual(others, ["a", "a/inner", "b"], "a query can go anywhere");
 });
 
 test("with no extension asked for, the whole list passes through", () => {

@@ -149,14 +149,13 @@ function cssRules(css: string): { selector: string; body: string }[] {
         end += 1;
       }
       const body = chunk.slice(open + 1, end - 1);
-      if (selector.startsWith("@keyframes")) {
-        // skip
-      } else if (selector.startsWith("@")) {
+      from = end;
+      if (selector.startsWith("@keyframes")) continue;
+      if (selector.startsWith("@")) {
         walk(body);
       } else {
         rules.push({ selector, body });
       }
-      from = end;
     }
   };
   walk(css);

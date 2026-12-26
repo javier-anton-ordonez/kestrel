@@ -315,22 +315,3 @@ export function rowIconFor(kind: QueryNodeKind, extension: string | null): LineI
   if (extension === "py") return "terminal";
   return "code";
 }
-
-/**
- * Where a node may be dropped: every folder that is not the node itself and not
- * inside it. Refusing the descendants is what stops a drag from folding a folder
- * into itself, which the store would refuse anyway.
- */
-export function moveTargets(roots: readonly TreeNode[], path: string): TreeNode[] {
-  const targets: TreeNode[] = [];
-  const visit = (nodes: readonly TreeNode[]) => {
-    for (const node of nodes) {
-      if (node.kind === "folder" && node.path !== path && !node.path.startsWith(`${path}/`)) {
-        targets.push(node);
-      }
-      visit(node.children);
-    }
-  };
-  visit(roots);
-  return targets;
-}
