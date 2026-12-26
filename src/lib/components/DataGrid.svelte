@@ -181,7 +181,6 @@
     nextSort,
     sortDirectionOf,
     sortGlyph,
-    typeGlyph as typeGlyphOf,
     type TreeSort,
   } from "../schemaTree";
   import type {
@@ -731,10 +730,6 @@
     return table.columns.find((column) => column.name === name)?.dataType ?? "";
   }
 
-  function typeGlyph(name: string): string {
-    return typeGlyphOf(dataTypeOf(name));
-  }
-
   function isPrimaryKey(name: string): boolean {
     return table.primaryKey.includes(name);
   }
@@ -1224,13 +1219,6 @@
     </div>
   {/if}
 
-  {#if writable}
-    <p class="grid-hint">
-      Double-click or press Enter on a cell to edit it · Tab walks the row, Enter saves it, Esc
-      cancels it
-    </p>
-  {/if}
-
   {#if error !== null}
     <div class="grid-error" role="alert">
       <span>{error}</span>
@@ -1283,7 +1271,6 @@
             >
               <button type="button" onclick={() => sortBy(column)}
                 title={`Sort by ${column}`}>
-                <span class="type-glyph">{typeGlyph(column)}</span>
                 {#if isPrimaryKey(column)}
                   <span class="pk-glyph" title="Primary key">PK</span>
                 {/if}
@@ -1665,15 +1652,6 @@
     opacity: 0.8;
   }
 
-  .grid-hint {
-    margin: 0;
-    padding: 5px 12px;
-    color: var(--text-muted);
-    background: var(--bg-sidebar);
-    border-bottom: 1px solid var(--divider);
-    font-size: var(--font-size-body);
-  }
-
   .filter-group {
     display: flex;
     flex-wrap: wrap;
@@ -1891,6 +1869,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    padding: 0 8px;
     color: var(--text-muted);
     background: #18191d;
     border-right-color: var(--border-strong);
@@ -1944,14 +1923,6 @@
   .header-cell--active button {
     color: var(--accent-text);
     background: rgba(40, 104, 246, 0.08);
-  }
-
-  .type-glyph {
-    flex-shrink: 0;
-    color: var(--text-muted);
-    font-family: var(--font-code);
-    font-size: var(--font-size-body);
-    font-weight: var(--font-weight-regular);
   }
 
   .pk-glyph {

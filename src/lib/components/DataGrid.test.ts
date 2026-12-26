@@ -699,3 +699,92 @@ test("with the editor closed the arrows keep walking the focus and never open on
   assert.equal(dialog(grid.target), null);
   grid.unmount();
 });
+
+function headerCells(target: HTMLElement): HTMLElement[] {
+  return [...target.querySelectorAll<HTMLElement>(".grid-header .header-cell")];
+}
+
+test("a column header carries only its name, the PK mark and the sort glyph", async () => {
+  const grid = await renderGrid();
+  const headers = headerCells(grid.target);
+  assert.equal(headers.length, 2, "one header cell per column");
+
+  for (const header of headers) {
+    assert.equal(
+      header.querySelector(".type-glyph") !== null,
+      false,
+      "no type prefix in the header",
+    );
+    assert.ok(header.querySelector(".column-name"), "the column name is what remains");
+    assert.ok(header.querySelector(".sort-glyph"), "the sort glyph stays");
+  }
+
+  assert.ok(headers[0]?.querySelector(".pk-glyph"), "the primary key keeps its PK badge");
+  assert.equal(headers[1]?.querySelector(".pk-glyph") !== null, false, "a non-key column has no PK badge");
+  grid.unmount();
+});
+
+test("the editing help phrase is not rendered", async () => {
+  const grid = await renderGrid();
+  assert.equal(grid.target.querySelector(".grid-hint") !== null, false, "the help element is gone");
+  assert.equal(
+    grid.text().includes("Double-click or press Enter on a cell to edit it"),
+    false,
+    "the help sentence is gone too",
+  );
+  grid.unmount();
+});
+
+function selectAllBox(target: HTMLElement): HTMLInputElement {
+  const box = target.querySelector<HTMLInputElement>(".grid-header .header-number .row-check");
+  assert.ok(box, "the header renders the select-all checkbox");
+  return box;
+}
+
+test("the select-all checkbox selects every loaded row and a row checkbox deselects one", async () => {
+  const grid = await renderGrid();
+  const selectAll = selectAllBox(grid.target);
+  assert.equal(selectAll.disabled, false, "select-all is enabled while rows are loaded");
+
+  selectAll.checked = true;
+  fire(selectAll, "change");
+  await settle(grid);
+  assert.equal(
+    grid.target.querySelectorAll(".grid-row--selected").length,
+    2,
+    "every loaded row is selected",
+  );
+  assert.equal(
+    rowChecks(grid.target).every((box) => box.checked),
+    true,
+    "each row checkbox reflects the selection",
+  );
+
+  const first = rowChecks(grid.target)[0];
+  assert.ok(first, "the first row still has its checkbox");
+  first.checked = false;
+  fire(first, "change");
+  await settle(grid);
+  assert.equal(
+    grid.target.querySelectorAll(".grid-row--selected").length,
+    1,
+    "the row checkbox deselects just its row",
+  );
+  assert.equal(first.checked, false, "the row checkbox shows the deselected state");
+  assert.equal(selectAllBox(grid.target).checked, false, "select-all stops claiming every row");
+  grid.unmount();
+});
+
+test("with no rows loaded the select-all checkbox is rendered disabled", async () => {
+  const grid = await renderGrid(() => null, {
+    columns: ["id", "name"],
+    rows: [],
+    totalRows: 0,
+    offset: 0,
+    limit: 500,
+  });
+  const selectAll = selectAllBox(grid.target);
+  assert.equal(selectAll.disabled, true, "select-all is disabled when there is nothing to select");
+  assert.equal(rowChecks(grid.target).length, 0, "no row checkboxes to render");
+  grid.unmount();
+});
