@@ -1869,7 +1869,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 0 8px;
+    padding: 1px 8px 0;
     color: var(--text-muted);
     background: #18191d;
     border-right-color: var(--border-strong);
@@ -1880,8 +1880,8 @@
 
   .row-check {
     flex-shrink: 0;
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
     margin: 0;
     accent-color: var(--accent);
     cursor: pointer;
@@ -2014,7 +2014,7 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-    padding: 0 8px;
+    padding: 1px 8px 0;
     overflow: hidden;
     color: var(--text-muted);
     background: inherit;

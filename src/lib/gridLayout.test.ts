@@ -122,3 +122,148 @@ test("the track is sized for the body size the stylesheet declares", () => {
     }px`,
   );
 });
+
+/** The component's markup and stylesheet, the source of the band geometry. */
+function dataGridSource(): string {
+  return readFileSync(fileURLToPath(new URL("./components/DataGrid.svelte", import.meta.url)), "utf8");
+}
+
+/**
+ * Every top-level rule of the stylesheet, in source order: `{ selector, body }`
+ * pairs with at-rules already resolved (`@keyframes` dropped, `@media` walked
+ * into), so a lookup by exact selector token sees only real declarations.
+ */
+function cssRules(css: string): { selector: string; body: string }[] {
+  const rules: { selector: string; body: string }[] = [];
+  const walk = (chunk: string): void => {
+    let from = 0;
+    while (from < chunk.length) {
+      const open = chunk.indexOf("{", from);
+      if (open < 0) return;
+      const selector = chunk.slice(from, open).trim();
+      let depth = 1;
+      let end = open + 1;
+      while (end < chunk.length && depth > 0) {
+        if (chunk[end] === "{") depth += 1;
+        else if (chunk[end] === "}") depth -= 1;
+        end += 1;
+      }
+      const body = chunk.slice(open + 1, end - 1);
+      if (selector.startsWith("@keyframes")) {
+        // skip
+      } else if (selector.startsWith("@")) {
+        walk(body);
+      } else {
+        rules.push({ selector, body });
+      }
+      from = end;
+    }
+  };
+  walk(css);
+  return rules;
+}
+
+/** The bodies whose selector list names `selector`, last (winning) first. */
+function matchingBodies(css: string, selector: string): string[] {
+  return cssRules(css)
+    .filter((rule) => rule.selector.split(",").map((name) => name.trim()).includes(selector))
+    .map((rule) => rule.body)
+    .reverse();
+}
+
+/** A `prop: <n>px` declaration of `selector`, or `null` when it declares none. */
+function pxValue(css: string, selector: string, prop: string): number | null {
+  for (const body of matchingBodies(css, selector)) {
+    const match = body.match(new RegExp(`${prop}:\\s*([\\d.]+)px`));
+    if (match !== null) return Number(match[1]);
+  }
+  return null;
+}
+
+function px(css: string, selector: string, prop: string): number {
+  const value = pxValue(css, selector, prop);
+  assert.ok(value !== null, `${selector} no longer declares ${prop} in px`);
+  return value;
+}
+
+/** One side of `selector`'s padding, from the shorthand or the longhand. */
+function paddingSide(css: string, selector: string, side: "top" | "left"): number {
+  const index = { top: 0, right: 1, bottom: 2, left: 3 }[side];
+  for (const body of matchingBodies(css, selector)) {
+    const longhand = body.match(new RegExp(`padding-${side}:\\s*([\\d.]+)px`));
+    if (longhand !== null) return Number(longhand[1]);
+    const shorthand = body.match(/padding:\s*([^;]+);/);
+    if (shorthand === null) continue;
+    const values = shorthand[1].trim().split(/\s+/).map((token) => Number.parseFloat(token));
+    const pick =
+      values.length === 1
+        ? values[0]
+        : values.length === 2
+          ? values[index % 2 === 0 ? 0 : 1]
+          : values.length === 3
+            ? values[[0, 1, 2, 1][index]]
+            : values[index];
+    return pick;
+  }
+  assert.fail(`${selector} declares no padding`);
+}
+
+/**
+ * Where the checkbox lands inside its band, in px from the band's top edge.
+ *
+ * The band (`30px`/`34px`, border-box) gives its grid cell the height left by
+ * the 1px bottom border, and `align-items: center` centres against *that* —
+ * half a pixel above the band's true centre — while an odd 13px widget in the
+ * odd content box then snaps to a whole pixel, leaving a one-pixel gap under
+ * it. A centred, pixel-exact checkbox needs the two gaps equal and whole.
+ */
+function gutterGaps(css: string, band: string, cell: string): { top: number; bottom: number } {
+  const bandHeight = px(css, band, "height");
+  const border = px(css, band, "border-bottom");
+  const box = px(css, ".row-check", "width");
+  const inset = paddingSide(css, cell, "top");
+  const top = inset + (bandHeight - border - inset - box) / 2;
+  return { top, bottom: bandHeight - top - box };
+}
+
+test("the gutter checkbox sits on the vertical center of its band", () => {
+  const css = dataGridSource().match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  assert.ok(css, "DataGrid.svelte no longer carries a plain <style> block");
+  for (const [band, cell] of [
+    [".grid-row", ".row-number"],
+    [".grid-header", ".header-number"],
+  ] as const) {
+    const { top, bottom } = gutterGaps(css, band, cell);
+    assert.ok(
+      Number.isInteger(top),
+      `${cell}: the checkbox starts at ${top}px, half a pixel from an edge`,
+    );
+    assert.equal(top, bottom, `${cell}: ${top}px above the checkbox, ${bottom}px below it`);
+  }
+});
+
+test("the header gutter and the row gutter share one horizontal box model", () => {
+  const css = dataGridSource().match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  assert.ok(css, "DataGrid.svelte no longer carries a plain <style> block");
+  assert.equal(
+    paddingSide(css, ".header-number", "left"),
+    paddingSide(css, ".row-number", "left"),
+    "the select-all checkbox and the row checkboxes must start at the same x",
+  );
+  assert.equal(
+    px(css, ".row-check", "width"),
+    px(css, ".row-check", "height"),
+    "the gutter checkbox is drawn square",
+  );
+});
+
+test("the band heights the stylesheet paints are the ones the script positions rows with", () => {
+  const source = dataGridSource();
+  const css = source.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  assert.ok(css, "DataGrid.svelte no longer carries a plain <style> block");
+  const rowHeight = source.match(/const ROW_HEIGHT = (\d+);/);
+  const headerHeight = source.match(/const HEADER_HEIGHT = (\d+);/);
+  assert.ok(rowHeight && headerHeight, "the band heights are no longer constants in the script");
+  assert.equal(px(css, ".grid-row", "height"), Number(rowHeight[1]));
+  assert.equal(px(css, ".grid-header", "height"), Number(headerHeight[1]));
+});
