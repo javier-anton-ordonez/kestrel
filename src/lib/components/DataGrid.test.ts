@@ -699,3 +699,38 @@ test("with the editor closed the arrows keep walking the focus and never open on
   assert.equal(dialog(grid.target), null);
   grid.unmount();
 });
+
+function headerCells(target: HTMLElement): HTMLElement[] {
+  return [...target.querySelectorAll<HTMLElement>(".grid-header .header-cell")];
+}
+
+test("a column header carries only its name, the PK mark and the sort glyph", async () => {
+  const grid = await renderGrid();
+  const headers = headerCells(grid.target);
+  assert.equal(headers.length, 2, "one header cell per column");
+
+  for (const header of headers) {
+    assert.equal(
+      header.querySelector(".type-glyph") !== null,
+      false,
+      "no type prefix in the header",
+    );
+    assert.ok(header.querySelector(".column-name"), "the column name is what remains");
+    assert.ok(header.querySelector(".sort-glyph"), "the sort glyph stays");
+  }
+
+  assert.ok(headers[0]?.querySelector(".pk-glyph"), "the primary key keeps its PK badge");
+  assert.equal(headers[1]?.querySelector(".pk-glyph") !== null, false, "a non-key column has no PK badge");
+  grid.unmount();
+});
+
+test("the editing help phrase is not rendered", async () => {
+  const grid = await renderGrid();
+  assert.equal(grid.target.querySelector(".grid-hint") !== null, false, "the help element is gone");
+  assert.equal(
+    grid.text().includes("Double-click or press Enter on a cell to edit it"),
+    false,
+    "the help sentence is gone too",
+  );
+  grid.unmount();
+});
