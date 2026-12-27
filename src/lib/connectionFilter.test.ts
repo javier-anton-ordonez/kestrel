@@ -1,4 +1,6 @@
-// Tests for the home search filtering of saved connections (KES-44).
+// Tests for the home search filtering of saved connections: exact substring
+// matching plus fuzzy subsequence matching and most-recent-first ordering
+// driven by the recents list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { filterConnections } from "./connectionFilter.ts";
@@ -108,4 +110,91 @@ test("a connection with a blank host still matches by name and engine", () => {
 test("a connection with a blank name still matches by host", () => {
   const connections = [conn({ id: "a", name: "", host: "vm-42.example.org" })];
   assert.deepEqual(filterConnections(connections, "vm-42"), connections);
+});
+
+test("fuzzy: a subsequence query finds a longer name — 'bnc' finds 'bench dev'", () => {
+  const connections = [
+    conn({ id: "a", name: "bench dev" }),
+    conn({ id: "b", name: "warehouse" }),
+  ];
+  assert.deepEqual(filterConnections(connections, "bnc"), [connections[0]]);
+});
+
+test("fuzzy matching ignores case in both directions, mixed included", () => {
+  const connections = [
+    conn({ id: "a", name: "bench dev" }),
+    conn({ id: "b", name: "ANALYTICS QA" }),
+  ];
+  assert.deepEqual(filterConnections(connections, "BnC"), [connections[0]]);
+  assert.deepEqual(filterConnections(connections, "anq"), [connections[1]]);
+});
+
+test("fuzzy matching does not fire when the letters are out of order", () => {
+  const connections = [
+    conn({ id: "a", name: "bench dev", engine: "sqlite", host: "" }),
+    conn({ id: "b", name: "other", engine: "sqlite", host: "" }),
+  ];
+  assert.deepEqual(filterConnections(connections, "hcn"), []);
+});
+
+test("fuzzy matching works on the host field too", () => {
+  const connections = [
+    conn({ id: "a", name: "cache", host: "db.internal.example.com" }),
+    conn({ id: "b", name: "cache", host: "10.0.0.5" }),
+  ];
+  assert.deepEqual(filterConnections(connections, "dbnx"), [connections[0]]);
+});
+
+test("results are ordered most-recent-first using the recents list", () => {
+  const connections = [
+    conn({ id: "a", name: "bench alpha" }),
+    conn({ id: "b", name: "bench beta" }),
+    conn({ id: "c", name: "bench gamma" }),
+  ];
+  const recents = [connections[2], connections[0]];
+  assert.deepEqual(filterConnections(connections, "bench", recents), [
+    connections[2],
+    connections[0],
+    connections[1],
+  ]);
+});
+
+test("connections absent from recents keep their habitual order after the recent ones", () => {
+  const connections = [
+    conn({ id: "a", name: "bench alpha" }),
+    conn({ id: "b", name: "bench beta" }),
+    conn({ id: "c", name: "bench gamma" }),
+    conn({ id: "d", name: "bench delta" }),
+  ];
+  const recents = [connections[3], connections[1]];
+  assert.deepEqual(filterConnections(connections, "bench", recents), [
+    connections[3],
+    connections[1],
+    connections[0],
+    connections[2],
+  ]);
+});
+
+test("an empty query returns the whole list in its habitual order even when recents exist", () => {
+  const connections = [conn({ id: "a", name: "Alice" }), conn({ id: "b", name: "Bob" })];
+  const recents = [connections[1], connections[0]];
+  assert.equal(filterConnections(connections, "", recents), connections);
+  assert.equal(filterConnections(connections, "   ", recents), connections);
+});
+
+test("recency ordering never mutates the input list or its elements", () => {
+  const connections = [conn({ id: "a", name: "bench alpha" }), conn({ id: "b", name: "bench beta" })];
+  const recents = [connections[1]];
+  const snapshot = [...connections];
+  filterConnections(connections, "bench", recents);
+  assert.deepEqual(connections, snapshot);
+});
+
+test("a recent connection that does not match the query stays hidden", () => {
+  const connections = [
+    conn({ id: "a", name: "bench alpha" }),
+    conn({ id: "b", name: "warehouse" }),
+  ];
+  const recents = [connections[1], connections[0]];
+  assert.deepEqual(filterConnections(connections, "bnc", recents), [connections[0]]);
 });
