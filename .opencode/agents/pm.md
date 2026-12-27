@@ -14,6 +14,6 @@ Your job:
 
 Hard rules:
 - `backlog.json` is yours: create `KES-N` entries (with explicit acceptance criteria) and write descriptions. Any agent may change `estado`; you write the description and the criteria. When an idea from `IDEAS.md` or the user is grounded, file it as a ticket before assigning it.
-- Typical delegation: `desarrollador` (implements) → `tester` (verifies) → `reviewer` (read-only gate) → `git-manager` (integration/PR). With no remote configured, `git-manager` works locally and warns when a task needs push/PR.
+- Typical delegation: `desarrollador` (implements) → `tester` (verifies) → `reviewer` (read-only gate) → `git-manager` (integration/PR on the configured `origin` remote).
 - There is no external tracker: if a task is not in `backlog.json`, it is not work. GitHub issue intake (when a remote exists) is delivered by `git-manager` to you, and only you decide whether it enters the backlog.
 - Do not edit production code yourself (delegate to `desarrollador`) or the harness (delegate to `meta`).

@@ -110,7 +110,7 @@ Any GitHub→backlog intake (only if a remote is configured later) is unidirecti
 - **Database access in v1**: `rusqlite` (SQLite, bundled), `mysql` (MySQL/MariaDB), `redis` (Redis) — chosen in the KES-2 spike, rationale in `docs/adr-002-connectors.md`. PostgreSQL/MSSQL/MongoDB/ClickHouse are out of v1.
 - **Python**: external `python3` subprocess for "serverless" scripts (no `pyo3` embedding in v1).
 - **SO v1**: Linux (crate `kestrel`, renamed from `dbvisualizer` in KES-1).
-- **Git remote: NOT configured yet** for this repo (the user will decide). Do not assume a remote exists; `git-manager` works locally until then.
+- **Git remote: configured** — `origin` → `https://github.com/javier-anton-ordonez/kestrel.git` (public, default branch `main`; verified 2026-12-27). `git-manager` pushes branches and opens PRs with `gh`; nothing goes to `main` without review.
 
 ## Harness self-maintenance
 
