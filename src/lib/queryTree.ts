@@ -1,4 +1,5 @@
 import type { QueryNode, QueryNodeKind } from "./types";
+import type { LineIconName } from "./icons";
 
 /**
  * The saved-query tree the explorer renders — KES-9.
@@ -287,20 +288,30 @@ export function isSameFolder(path: string, newParent: string): boolean {
 }
 
 /**
- * Where a node may be dropped: every folder that is not the node itself and not
- * inside it. Refusing the descendants is what stops a drag from folding a folder
- * into itself, which the store would refuse anyway.
+ * Whether a drag-and-drop onto `target` would actually move `path` somewhere.
+ *
+ * The target has to be a *different* folder that does not sit inside the node
+ * being moved: onto itself is not a move, back into its own folder is a no-op,
+ * and into its own descendant would fold a folder into itself — the store
+ * refuses that anyway, and a drop that is refused after the fact looks like the
+ * panel lost the file.
  */
-export function moveTargets(roots: readonly TreeNode[], path: string): TreeNode[] {
-  const targets: TreeNode[] = [];
-  const visit = (nodes: readonly TreeNode[]) => {
-    for (const node of nodes) {
-      if (node.kind === "folder" && node.path !== path && !node.path.startsWith(`${path}/`)) {
-        targets.push(node);
-      }
-      visit(node.children);
-    }
-  };
-  visit(roots);
-  return targets;
+export function canMoveInto(path: string, target: string): boolean {
+  const clean = cleanParent(target);
+  if (clean === "" || path === clean) return false;
+  if (isSameFolder(path, clean)) return false;
+  return !clean.startsWith(`${path}/`);
+}
+
+/**
+ * The icon that names a row's type, from the shared `LineIcon` vocabulary:
+ * folders read as folders, and a file reads as the editor it belongs to — the
+ * SQL panel's `.sql` files as the database drum, the Python panel's `.py`
+ * files as the terminal, with the generic code mark for anything else.
+ */
+export function rowIconFor(kind: QueryNodeKind, extension: string | null): LineIconName {
+  if (kind === "folder") return "folder";
+  if (extension === "sql") return "drum";
+  if (extension === "py") return "terminal";
+  return "code";
 }

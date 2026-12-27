@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { LINE_ICONS } from "./icons.ts";
 import {
   allFolders,
   buildTree,
+  canMoveInto,
   childPath,
   expandTo,
   filterByExtension,
   filterBySubtree,
   isSameFolder,
-  moveTargets,
   nameError,
   normalizeQueryName,
   queryBaseName,
+  rowIconFor,
   subtreeFor,
   toggleExpanded,
   visibleRows,
@@ -178,24 +180,6 @@ test("moving into the folder a node is already in is recognised as a no-op", () 
   assert.equal(isSameFolder("a.sql", ""), true);
 });
 
-test("the folders a node may be dropped into exclude itself and its own contents", () => {
-  const roots = buildTree(
-    [
-      folder("a"),
-      folder("a/inner", "a/inner"),
-      folder("b"),
-      query("a.sql", "a.sql"),
-      query("b/c.sql", "b/c.sql"),
-    ],
-    new Set(),
-  );
-  const targets = moveTargets(roots, "a").map((node) => node.path);
-  assert.deepEqual(targets, ["b"], "a/inner is inside a, so it cannot take a");
-
-  const others = moveTargets(roots, "b/c.sql").map((node) => node.path).sort();
-  assert.deepEqual(others, ["a", "a/inner", "b"], "a query can go anywhere");
-});
-
 test("with no extension asked for, the whole list passes through", () => {
   assert.deepEqual(filterByExtension(FLAT), FLAT);
 });
@@ -342,4 +326,26 @@ test("the duplicate check runs on the final normalized name", () => {
     null,
     "in Python the same draft becomes informe.py, which is free here",
   );
+});
+
+test("a drop is a move only into another folder that does not contain the node", () => {
+  assert.equal(canMoveInto("SQL/top.sql", "SQL/reports"), true);
+  assert.equal(canMoveInto("SQL/reports", "SQL/archive"), true);
+  assert.equal(canMoveInto("SQL/reports/daily.sql", "SQL"), true, "back to the workspace root");
+  assert.equal(canMoveInto("SQL/top.sql", "SQL/top.sql"), false, "onto itself");
+  assert.equal(canMoveInto("SQL/top.sql", "SQL"), false, "a root file on the root is a no-op");
+  assert.equal(canMoveInto("SQL/reports", "SQL/reports"), false, "a folder onto itself");
+  assert.equal(canMoveInto("SQL/reports", "SQL/reports/archive"), false, "into its own descendant");
+});
+
+test("each row's icon names the element's type from the shared vocabulary", () => {
+  assert.equal(rowIconFor("folder", null), "folder");
+  assert.equal(rowIconFor("query", "sql"), "drum");
+  assert.equal(rowIconFor("query", "py"), "terminal");
+  assert.equal(rowIconFor("query", null), "code");
+  for (const kind of ["folder", "query"] as const) {
+    for (const extension of [null, "sql", "py"]) {
+      assert.ok(rowIconFor(kind, extension) in LINE_ICONS, "the name exists in LINE_ICONS");
+    }
+  }
 });
