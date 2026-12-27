@@ -1,6 +1,6 @@
-// Tests for the home search filtering of saved connections (KES-44): exact
-// substring matching plus, since KES-71, fuzzy subsequence matching and
-// most-recent-first ordering driven by the recents list.
+// Tests for the home search filtering of saved connections: exact substring
+// matching plus fuzzy subsequence matching and most-recent-first ordering
+// driven by the recents list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { filterConnections } from "./connectionFilter.ts";
@@ -188,4 +188,13 @@ test("recency ordering never mutates the input list or its elements", () => {
   const snapshot = [...connections];
   filterConnections(connections, "bench", recents);
   assert.deepEqual(connections, snapshot);
+});
+
+test("a recent connection that does not match the query stays hidden", () => {
+  const connections = [
+    conn({ id: "a", name: "bench alpha" }),
+    conn({ id: "b", name: "warehouse" }),
+  ];
+  const recents = [connections[1], connections[0]];
+  assert.deepEqual(filterConnections(connections, "bnc", recents), [connections[0]]);
 });
