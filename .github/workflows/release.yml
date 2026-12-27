@@ -1,6 +1,9 @@
 name: Build and publish release
 
 on:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
