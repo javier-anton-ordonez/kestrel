@@ -1925,6 +1925,25 @@
         "Sin regresiones: SQLite (sin campo puerto) sigue funcionando, edición de conexión existente con puerto guardado también, Modal/Cancel/Escape intactos.",
         "Gates: npm test (base 618), npm run build, npm run check:ts, npm run check; cero Rust (no aplica, cargo fmt --check opcional); cero comentarios en cuerpos; backlog canónico."
       ]
+    },
+    {
+      "id": "KES-106",
+      "nombre": "Primera release pública: paquetes Linux y Windows",
+      "descripcion": "Petición del usuario 2026-12-27: compilar Kestrel para las distribuciones Linux más usadas y, si es posible, Windows, y publicar una release en GitHub. Este trabajo cubre la release inicial v0.1.0, coherente con la versión de Cargo y Tauri. KES-13 (almacenamiento cifrado de credenciales) está Done y el repositorio ya tiene licencia MIT; comprobar ambos antes de distribuir. Preparar una GitHub Action manual que compile en runners nativos, publique DEB y RPM (y AppImage si el bundler funciona) para Linux y MSI/NSIS para Windows si compilan. Un fallo de empaquetado opcional no debe impedir publicar los formatos Linux obligatorios, pero debe quedar explícito.",
+      "estado": "Doing",
+      "prioridad": "P1",
+      "fecha_inicio": "2026-12-27",
+      "fecha_fin": null,
+      "commit": null,
+      "criterios_aceptacion": [
+        "Una workflow manual en main compila con runners nativos: Linux produce paquetes DEB y RPM; AppImage se intenta y se adjunta si el empaquetado termina correctamente.",
+        "La build Windows intenta generar instaladores MSI y NSIS; si falla, la release Linux puede seguir, y el fallo de Windows queda visible en el run de Actions.",
+        "La workflow crea una release pública en GitHub solo después de disponer de al menos los paquetes Linux requeridos; adjunta todos los artefactos generados con nombres claros y notas de versión.",
+        "La versión de la release coincide con la versión de Cargo/Tauri, y no se reutiliza una etiqueta o release ya existente.",
+        "KES-13 está Done, LICENSE presente, y los instaladores corresponden al código revisado e integrado en main.",
+        "La workflow no publica secretos ni archivos locales; la ejecución y el resultado de cada formato quedan visibles en GitHub Actions.",
+        "Baseline de build y tests apropiada para la publicación completada; backlog actualizado con fecha y commit de cierre."
+      ]
     }
   ]
 }
