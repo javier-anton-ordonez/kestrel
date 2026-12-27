@@ -1929,12 +1929,12 @@
     {
       "id": "KES-106",
       "nombre": "Primera release pública: paquetes Linux y Windows",
-      "descripcion": "Petición del usuario 2026-12-27: compilar Kestrel para las distribuciones Linux más usadas y, si es posible, Windows, y publicar una release en GitHub. Este trabajo cubre la release inicial v0.1.0, coherente con la versión de Cargo y Tauri. KES-13 (almacenamiento cifrado de credenciales) está Done y el repositorio ya tiene licencia MIT; comprobar ambos antes de distribuir. Preparar una GitHub Action manual que compile en runners nativos, publique DEB y RPM (y AppImage si el bundler funciona) para Linux y MSI/NSIS para Windows si compilan. Un fallo de empaquetado opcional no debe impedir publicar los formatos Linux obligatorios, pero debe quedar explícito.",
-      "estado": "Doing",
+      "descripcion": "Petición del usuario 2026-12-27: compilar Kestrel para las distribuciones Linux más usadas y, si es posible, Windows, y publicar una release en GitHub. Este trabajo cubre la release inicial v0.1.0, coherente con la versión de Cargo y Tauri. KES-13 (almacenamiento cifrado de credenciales) está Done y el repositorio ya tiene licencia MIT; comprobar ambos antes de distribuir. Preparar una GitHub Action manual que compile en runners nativos, publique DEB y RPM (y AppImage si el bundler funciona) para Linux y MSI/NSIS para Windows si compilan. Un fallo de empaquetado opcional no debe impedir publicar los formatos Linux obligatorios, pero debe quedar explícito.\n\nCIERRE 2026-12-27: PR #1 revisado e integrado en main (7948cd1102cbbf311747e71f4ef88eba9c232820). Workflow de release ejecutado correctamente en GitHub Actions (run 52165420901): baseline Rust y frontend verde; AppImage, DEB y RPM publicados en https://github.com/javier-anton-ordonez/kestrel/releases/tag/v0.1.0. Tamaños: AppImage 85.563.896 bytes, DEB 7.949.286 bytes, RPM 7.950.379 bytes. Windows se intentó en runner nativo, pero no compila porque src-tauri/src/lsp/sqls_config.rs usa std::os::unix para proteger el sqls.yml que contiene credenciales; no se publican instaladores Windows ni se rebaja esa protección. Kestrel v1 sigue siendo Linux.",
+      "estado": "Done",
       "prioridad": "P1",
       "fecha_inicio": "2026-12-27",
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_fin": "2026-12-27",
+      "commit": "7948cd1",
       "criterios_aceptacion": [
         "Una workflow manual en main compila con runners nativos: Linux produce paquetes DEB y RPM; AppImage se intenta y se adjunta si el empaquetado termina correctamente.",
         "La build Windows intenta generar instaladores MSI y NSIS; si falla, la release Linux puede seguir, y el fallo de Windows queda visible en el run de Actions.",
