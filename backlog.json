@@ -1394,12 +1394,12 @@
     {
       "id": "KES-71",
       "nombre": "Home: buscador de conexiones con fuzzy finder y orden por recencia",
-      "descripcion": "Peticion del usuario 2026-12-08: la barra de busqueda de la home debe buscar entre las conexiones con un fuzzy finder y ordenar los resultados de mas a menos reciente. Diagnostico del PM: src/lib/connectionFilter.ts hace includes() exacto (sin fuzzy y sin reordenar), por lo que la caja filtra pero no como el usuario espera. Ver tambien KES-72 (la ruleta del topbar, cuestion aparte).",
-      "estado": "Todo",
+      "descripcion": "Peticion del usuario 2026-12-08: la barra de busqueda de la home debe buscar entre las conexiones con un fuzzy finder y ordenar los resultados de mas a menos reciente. Diagnostico del PM: src/lib/connectionFilter.ts hace includes() exacto (sin fuzzy y sin reordenar), por lo que la caja filtra pero no como el usuario espera. Ver tambien KES-72 (la ruleta del topbar, cuestion aparte).\n\nNOTA KES-71 2026-12-27 (decision del criterio 2 — orden por recencia): NO existe un campo de ultima conexion en ConnectionEntry (contract connections.json), asi que se DERIVA la recencia de la lista de recents que ya persiste el backend (src-tauri/src/config.rs: ids ordenados de mas a menos reciente, tope MAX_RECENTS=5, ADR adr-010-recents-store.md) y NO se guarda un timestamp nuevo — cero cambios en Rust y cero cambios de contrato. filterConnections pasa a recibir recents como tercer argumento opcional: consulta vacia -> la lista completa en su orden habitual (mismo objeto, sin regresion); consulta no vacia -> fuzzy por subsecuencia insensible a mayusculas sobre name/engine/host, ordenado por posicion en recents (mas reciente primero) y con los que no aparecen en recents al final en su orden habitual. Limitacion aceptada y reversible: por el tope de 5, una conexion abierta hace mucho puede quedar fuera de recents y no se situaria por encima de una nunca abierta; si el usuario pide precision total, habria que anadir un timestamp por conexion (opcion 'se guarda' del criterio 2) en un ticket nuevo.",
+      "estado": "Done",
       "prioridad": "P1",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-12-27",
+      "fecha_fin": "2026-12-27",
+      "commit": "1a04949",
       "criterios_aceptacion": [
         "El filtro es difuso de verdad (p. ej. 'bnc' encuentra 'bench dev'), insensible a mayusculas y a mayusculas/minusculas mezcladas, no solo subcadena exacta",
         "Los resultados se ordenan de mas a menos reciente; si el dato de ultima conexion no existe hoy, se deriva de la lista de recientes o se guarda, y la decision queda documentada en el ticket",
