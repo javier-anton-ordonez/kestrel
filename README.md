@@ -116,6 +116,23 @@ npm run check:ts
 npm run check
 ```
 
+## Licencia
+
+Este proyecto se publica bajo la **Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA
+4.0)** — ver [`LICENSE`](LICENSE). En resumen:
+
+- **Uso no comercial**: la licencia solo permite usar, copiar, modificar y
+  distribuir el proyecto sin ánimo de lucro (no comercial).
+- **Libre para modificar**: se pueden crear versiones derivadas, siempre
+  sin fines comerciales.
+- **Compartir igual (copyleft)**: cualquier versión derivada debe publicarse
+  bajo los mismos términos (CC BY-NC-SA o una licencia compatible) y tampoco
+  puede generar beneficio.
+- **Atribución**: hay que citar la autoría original.
+
+La licencia completa y vinculante está en [`LICENSE`](LICENSE).
+
 ## Trabajo pendiente
 
 Kestrel todavía no es una versión estable ni una distribución lista para
