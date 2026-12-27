@@ -40,7 +40,7 @@
   let vaultPrompt = $state<VaultStatus | null>(null);
   let query = $state("");
   let searchInput = $state<HTMLInputElement | null>(null);
-  const filtered = $derived(filterConnections(connections, query));
+  const filtered = $derived(filterConnections(connections, query, recents));
 
   async function loadConnections() {
     loading = true;
