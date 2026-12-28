@@ -1450,9 +1450,9 @@
       "id": "KES-74",
       "nombre": "Editor SQL: ayuda de controles tras icono ? e Insert y Export en la misma linea",
       "descripcion": "Estetica pedida por el usuario 2026-12-08: la frase larga de ayuda del editor ('INSERT Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line. Escape leaves insert mode; Tab indents… LSP: no language server found') ocupa un margen grueso; debe esconderse tras un icono de interrogante a la derecha, mejor presentada y mas estetica. Ademas el indicador Insert y el boton Export CSV deben quedar en la misma linea (ahora Insert va en una linea y Export CSV/JSON en otra, desalineados).",
-      "estado": "Todo",
+      "estado": "Doing",
       "prioridad": "P1",
-      "fecha_inicio": null,
+      "fecha_inicio": "2026-12-28",
       "fecha_fin": null,
       "commit": null,
       "criterios_aceptacion": [
