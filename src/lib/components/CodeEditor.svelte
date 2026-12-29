@@ -46,9 +46,10 @@
   editor stays the one it was.
 -->
 <script lang="ts">
-  import { flushSync, onDestroy, onMount, untrack } from "svelte";
+  import { flushSync, onDestroy, onMount, untrack, type Snippet } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { lspClose, lspCompletion, lspOpen, lspStop, type LspStatus } from "../api";
+  import type { HelpEntry } from "../editorHelp";
   import {
     lineColumnAt,
     opensCompletionAt,
@@ -105,6 +106,8 @@
     schema,
     running,
     label,
+    help,
+    statusExtra,
     onText,
     onRun,
     onSave,
@@ -116,6 +119,10 @@
     running: boolean;
     /** What the textarea is, for assistive tech: "SQL script", "Python script". */
     label: string;
+    /** The controls the status line's `?` icon reveals, from `../editorHelp`. */
+    help: HelpEntry[];
+    /** Controls the workspace parks on the status line, right of the LSP zone. */
+    statusExtra?: Snippet;
     onText: (next: string, caret: number) => void;
     onRun: (onlyLine: number | null) => void;
     /** Ctrl/⌘+S, offered by workspaces that own a file to write. */
@@ -125,6 +132,8 @@
      *  off the IPC bridge entirely. */
     lsp?: { language: string; uri: string } | null;
   } = $props();
+
+  let helpOpen = $state(false);
 
   let caret = $state(0);
   let focused = $state(false);
@@ -165,9 +174,9 @@
   const lineCount = $derived(text.split("\n").length);
   const caretLine = $derived(lineColumnAt(text, caret).line);
   const status = $derived(vimStatus(vim));
-  const hintId = $derived(
-    `code-editor-hint-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-  );
+  const labelSlug = $derived(label.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+  const hintId = $derived(`code-editor-hint-${labelSlug}`);
+  const helpId = $derived(`code-editor-help-${labelSlug}`);
 
   /**
    * The popup asks for completions while a word is being written in insert mode
@@ -696,18 +705,47 @@
   </p>
 {/if}
 
-<p id={hintId} class="code-editor__hint">
-  <span class="code-editor__mode" class:is-insert={inserting(vim)} role="status" aria-live="polite"
-    >{status}</span
-  >
-  {#if lspText !== null}
-    <span
-      class="code-editor__lsp"
-      class:is-error={lspStatusState?.state === "gone"}
-      title={lspDetail}>{lspText}</span
+<div class="code-editor__status">
+  <p id={hintId} class="code-editor__hint">
+    <span class="code-editor__mode" class:is-insert={inserting(vim)} role="status" aria-live="polite"
+      >{status}</span
     >
+    <span class="code-editor__aside">
+      {#if lspText !== null}
+        <span
+          class="code-editor__lsp"
+          class:is-error={lspStatusState?.state === "gone"}
+          title={lspDetail}>{lspText}</span
+        >
+      {/if}
+      {@render statusExtra?.()}
+      {#if help.length > 0}
+        <button
+          class="code-editor__help"
+          type="button"
+          title="Editor shortcuts"
+          aria-label="Editor shortcuts"
+          aria-expanded={helpOpen}
+          aria-controls={helpId}
+          onclick={() => (helpOpen = !helpOpen)}
+          onkeydown={(event) => {
+            if (event.key === "Escape") helpOpen = false;
+          }}>?</button
+        >
+      {/if}
+    </span>
+  </p>
+  {#if helpOpen}
+    <div id={helpId} class="code-editor__help-panel">
+      {#each help as entry (entry.keys)}
+        <span class="code-editor__help-row">
+          <kbd class="code-editor__help-keys">{entry.keys}</kbd>
+          <span class="code-editor__help-what">{entry.what}</span>
+        </span>
+      {/each}
+    </div>
   {/if}
-</p>
+</div>
 
 <style>
   .code-editor {
@@ -891,6 +929,20 @@
     white-space: nowrap;
   }
 
+  .code-editor__status {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+
+  .code-editor__aside {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+
   .code-editor__lsp {
     flex: 0 1 auto;
     min-width: 0;
@@ -933,5 +985,65 @@
   .code-editor__mode.is-insert {
     border-color: var(--accent);
     color: var(--text-primary);
+  }
+
+  .code-editor__help {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-elevated);
+    color: var(--text-secondary);
+    font-size: var(--font-size-small);
+    font-weight: var(--font-weight-strong);
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .code-editor__help:hover,
+  .code-editor__help[aria-expanded="true"] {
+    border-color: var(--accent);
+    color: var(--text-primary);
+  }
+
+  .code-editor__help-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: max-content;
+    max-width: 100%;
+    padding: 10px 12px;
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    color: var(--text-secondary);
+    font-size: var(--font-size-body);
+  }
+
+  .code-editor__help-row {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+
+  .code-editor__help-keys {
+    flex: none;
+    color: var(--text-primary);
+    font-family: var(--font-code);
+    font-weight: var(--font-weight-strong);
+  }
+
+  .code-editor__help-what {
+    min-width: 0;
   }
 </style>

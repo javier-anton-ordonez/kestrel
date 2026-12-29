@@ -19,9 +19,11 @@
   import CodeEditor from "../CodeEditor.svelte";
   import QueryResults from "../QueryResults.svelte";
   import LineIcon from "../LineIcon.svelte";
+  import NoticeBanner from "../NoticeBanner.svelte";
   import {
     deleteHistoryEntry,
     describeInvokeError,
+    exportGrid,
     getSchema,
     listHistory,
     lspBind,
@@ -29,10 +31,17 @@
     runQueryPage,
     saveQuery,
   } from "../../api";
+  import {
+    buildGridExportRequest,
+    errorFeedback,
+    exportFeedback,
+    type TransferNotice,
+  } from "../../importExport";
+  import { SQL_HELP } from "../../editorHelp";
   import { historyPreview, historyRunsBadge, historyWhen } from "../../queryHistory";
   import { queryPageWithBlock } from "../../queryPage";
   import { sqlLanguage } from "../../sqlLanguage";
-  import type { HistoryEntry, QueryRun, SchemaTree } from "../../types";
+  import type { FileFormat, HistoryEntry, QueryRun, SchemaTree } from "../../types";
   import type { WorkspaceProps } from "../../workspaces.svelte";
 
   let { connection, entry }: WorkspaceProps = $props();
@@ -47,6 +56,13 @@
   let activeSet = $state(0);
   let schema = $state<SchemaTree | null>(null);
   let history = $state<HistoryEntry[]>([]);
+  let exporting = $state(false);
+  let exportNotice = $state<TransferNotice | null>(null);
+
+  const exportable = $derived(
+    run !== null && (run.sets[activeSet]?.columns.length ?? 0) > 0,
+  );
+  const exportContext = $derived(open?.path ?? "history");
 
   /** A query just created arrives empty, and the pane opens it for writing. */
   function opened(query: { path: string; content: string }) {
@@ -201,9 +217,49 @@
     }
     history = history.filter((kept) => kept.id !== item.id);
   }
+
+  /** Writes the active result set to a file; the notice says where it landed. */
+  async function runExport(format: FileFormat) {
+    const set = run?.sets[activeSet] ?? null;
+    if (exporting || set === null || set.columns.length === 0) return;
+    exporting = true;
+    exportNotice = null;
+    try {
+      const result = await exportGrid(
+        buildGridExportRequest(format, exportContext, set.columns, set.rows),
+      );
+      exportNotice = exportFeedback(result);
+    } catch (err) {
+      exportNotice = errorFeedback(err);
+    } finally {
+      exporting = false;
+    }
+  }
 </script>
 
 <section class="workspace" aria-label={`${entry.label} · ${connection.name}`}>
+  {#snippet exportActions()}
+    <div class="export-group">
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={() => void runExport("csv")}
+        disabled={exporting || !exportable}
+        title="Export this result set to CSV"
+      >
+        Export CSV
+      </button>
+      <button
+        class="btn btn-secondary"
+        type="button"
+        onclick={() => void runExport("json")}
+        disabled={exporting || !exportable}
+        title="Export this result set to JSON"
+      >
+        Export JSON
+      </button>
+    </div>
+  {/snippet}
   <QueryExplorer {connection} onOpen={opened} extension="sql" />
   <div class="editor-pane">
     {#if open === null && run === null && error === null}
@@ -251,6 +307,8 @@
             language={sqlLanguage}
             label="SQL script"
             text={open.content}
+            help={SQL_HELP}
+            statusExtra={exportActions}
             {schema}
             {running}
             lsp={lspDocument}
@@ -260,10 +318,15 @@
             onRun={(onlyLine) => void execute(onlyLine)}
           />
         {/if}
+        {#if exportNotice !== null}
+          <div class="export-notice">
+            <NoticeBanner notice={exportNotice} onDismiss={() => (exportNotice = null)} />
+          </div>
+        {/if}
         <QueryResults
           sets={run?.sets ?? []}
           active={activeSet}
-          context={open?.path ?? "history"}
+          exportActions={open === null ? exportActions : undefined}
           onSelect={(index) => (activeSet = index)}
           onPage={page}
         />
@@ -375,6 +438,21 @@
     flex-direction: column;
     gap: 10px;
     padding: 10px 12px;
+  }
+
+  .export-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .export-group .btn {
+    height: 24px;
+    padding: 0 10px;
+  }
+
+  .export-notice {
+    flex: none;
   }
 
   .editor-empty {

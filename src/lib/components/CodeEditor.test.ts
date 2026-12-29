@@ -34,6 +34,7 @@ interface EditorProps {
   schema: SchemaTree | null;
   running: boolean;
   label: string;
+  help: { keys: string; what: string }[];
   onText: (next: string, caret: number) => void;
   onRun: (onlyLine: number | null) => void;
   lsp?: { language: string; uri: string } | null;
@@ -94,12 +95,18 @@ const Editor = await loadComponent<EditorProps>(
   new URL("./CodeEditor.svelte", import.meta.url).href,
 );
 
+const HELP: { keys: string; what: string }[] = [
+  { keys: "Ctrl/⌘+Enter", what: "runs the script" },
+  { keys: "Escape", what: "leaves insert mode" },
+];
+
 function render(
   text: string,
   language: EditorLanguage = SELECT,
   seen?: string[],
   lsp?: { language: string; uri: string } | null,
   schema: SchemaTree | null = null,
+  help: { keys: string; what: string }[] = HELP,
 ): Editor {
   let editor: Editor | null = null;
   const props: EditorProps = {
@@ -108,6 +115,7 @@ function render(
     schema,
     running: false,
     label: "SQL script",
+    help,
     onText: (next) => {
       if (editor !== null) editor.props.text = next;
       seen?.push(next);
@@ -341,43 +349,55 @@ test("a bracket in insert mode writes its pair through the component", () => {
 
 test("Tab in normal mode hands the focus to the next control instead of trapping it", () => {
   const editor = render("select 1");
-  const next = document.createElement("button");
-  document.body.appendChild(next);
   placeCaret(editor, 0);
   press(editor, "Escape");
-  assert.equal(press(editor, "Tab"), true);
-  assert.equal(document.activeElement, next);
-  next.remove();
+  assert.equal(press(editor, "Tab"), true, "the editor hands the key on");
+  const help = editor.target.querySelector(".code-editor__help");
+  assert.ok(help !== null, "the status line offers the ? control right below the editor");
+  assert.ok(
+    document.activeElement === help,
+    "focus lands on it: it is the next control in document order",
+  );
   editor.unmount();
 });
 
 test("Tab skips the controls of a hidden workspace slot, which cannot take the focus", () => {
   const editor = render("select 1");
+  const reachable = document.createElement("button");
   const slot = document.createElement("div");
   slot.hidden = true;
   const unreachable = document.createElement("button");
   slot.appendChild(unreachable);
-  const reachable = document.createElement("button");
-  document.body.append(slot, reachable);
+  document.body.append(reachable, slot);
   placeCaret(editor, 0);
   press(editor, "Escape");
-  assert.equal(press(editor, "Tab"), true);
-  assert.equal(document.activeElement, reachable);
+  assert.equal(press(editor, "Tab", true), true, "Shift+Tab hands the key on");
+  assert.ok(
+    document.activeElement === reachable,
+    "the wrap past the end of the order lands beyond the hidden slot",
+  );
+  assert.ok(
+    document.activeElement !== unreachable,
+    "the control inside the hidden slot never takes the focus",
+  );
   slot.remove();
   reachable.remove();
   editor.unmount();
 });
 
 test("Tab is left to the browser when no rendered control follows the editor", () => {
-  const editor = render("select 1");
+  const editor = render("select 1", SELECT, undefined, undefined, null, []);
   const slot = document.createElement("div");
   slot.hidden = true;
   slot.appendChild(document.createElement("button"));
   document.body.appendChild(slot);
   placeCaret(editor, 0);
   press(editor, "Escape");
-  assert.equal(press(editor, "Tab"), false);
-  assert.equal(document.activeElement, inputOf(editor));
+  assert.equal(press(editor, "Tab"), false, "nothing follows, so the key is not taken");
+  assert.ok(
+    document.activeElement === inputOf(editor),
+    "the focus stays where the browser would leave it",
+  );
   slot.remove();
   editor.unmount();
 });
@@ -1261,6 +1281,69 @@ test("the status line carries no shortcut line, only the mode badge and the LSP 
   assert.equal(line.querySelector(".code-editor__keys"), null, "no shortcut zone renders");
   editor.unmount();
   await settle(editor, () => commands.some((call) => call.command === "lsp_stop"));
+});
+
+test("the ? control on the status line reveals the shortcuts it hides", () => {
+  const editor = render("SELECT 1");
+  const line = editor.target.querySelector(".code-editor__hint");
+  assert.ok(line, "the status line is there");
+  const help = line.querySelector<HTMLButtonElement>(".code-editor__help");
+  assert.ok(help, "the ? control sits on the status line, right of the other zones");
+  assert.equal(help.getAttribute("aria-expanded"), "false", "the help starts closed");
+  assert.equal(help.getAttribute("aria-label"), "Editor shortcuts", "the control names itself");
+  const panelId = help.getAttribute("aria-controls");
+  assert.ok(panelId, "the control points at its panel");
+  assert.equal(editor.target.querySelector(`#${panelId}`), null, "nothing renders inline");
+
+  help.click();
+  editor.flush();
+  const panel = editor.target.querySelector<HTMLElement>(`#${panelId}`);
+  assert.ok(panel, "clicking ? reveals the panel");
+  assert.equal(help.getAttribute("aria-expanded"), "true");
+  const shown = panel.textContent ?? "";
+  assert.match(shown, /Ctrl\/⌘\+Enter/, "the shortcut keys reach the panel");
+  assert.match(shown, /runs the script/);
+  assert.match(shown, /Escape/);
+  assert.match(shown, /leaves insert mode/);
+  assert.ok(line.querySelector(".code-editor__mode"), "the mode badge stays inline");
+
+  help.click();
+  editor.flush();
+  assert.equal(editor.target.querySelector(`#${panelId}`), null, "a second click hides it again");
+  assert.equal(help.getAttribute("aria-expanded"), "false");
+});
+
+test("Escape on the focused ? control closes the help it opened", () => {
+  const editor = render("SELECT 1");
+  const help = editor.target.querySelector<HTMLButtonElement>(".code-editor__help");
+  assert.ok(help, "the ? control is there");
+  help.click();
+  editor.flush();
+  const panelId = help.getAttribute("aria-controls") ?? "";
+  assert.ok(editor.target.querySelector(`#${panelId}`), "the panel is open");
+
+  help.dispatchEvent(
+    new (domWindow(editor).KeyboardEvent)("keydown", { key: "Escape", bubbles: true }),
+  );
+  editor.flush();
+  assert.equal(editor.target.querySelector(`#${panelId}`), null, "Escape closes the panel");
+  assert.equal(help.getAttribute("aria-expanded"), "false");
+});
+
+test("the help panel floats over the results and the status wrapper cannot be squashed", () => {
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const results = readFileSync(new URL("./QueryResults.svelte", import.meta.url), "utf8");
+  const wrapper = /\.code-editor__status\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(wrapper, /flex-shrink:\s*0/, "the wrapper, not just the row, refuses to shrink");
+  assert.match(wrapper, /position:\s*relative/, "the wrapper anchors the panel");
+  const panel = /\.code-editor__help-panel\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(panel, /position:\s*absolute/, "the panel floats instead of pushing the grid down");
+  const panelZ = Number(/z-index:\s*(\d+)/.exec(panel)?.[1] ?? "0");
+  const headerZ = Number(/\.results__header\s*\{[^}]*z-index:\s*(\d+)/.exec(results)?.[1] ?? "0");
+  assert.ok(
+    panelZ > headerZ,
+    "the panel paints above the sticky results header that shares its stacking context",
+  );
 });
 
 test("an LSP whose own database connection is down keeps the caret on the module", async () => {

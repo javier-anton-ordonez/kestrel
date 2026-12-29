@@ -16,6 +16,7 @@
   import CodeEditor from "../CodeEditor.svelte";
   import PythonConsole from "../python/PythonConsole.svelte";
   import QueryExplorer from "../QueryExplorer.svelte";
+  import { PYTHON_HELP } from "../../editorHelp";
   import {
     describeInvokeError,
     getSchema,
@@ -197,6 +198,7 @@
             language={pythonLanguageFor(connection.engine)}
             label="Python script"
             text={open.content}
+            help={PYTHON_HELP}
             {schema}
             {running}
             lsp={lspDocument}

@@ -10,15 +10,23 @@
   import { onMount } from "svelte";
   import LineIcon from "../LineIcon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
+  import NoticeBanner from "../NoticeBanner.svelte";
   import QueryResults from "../QueryResults.svelte";
   import {
     describeInvokeError,
     editKey,
+    exportGrid,
     inspectKey,
     runQuery,
     runQueryPage,
     scanKeys,
   } from "../../api";
+  import {
+    buildGridExportRequest,
+    errorFeedback,
+    exportFeedback,
+    type TransferNotice,
+  } from "../../importExport";
   import {
     REDIS_PAGE_DEFAULT,
     availableEditActions,
@@ -49,6 +57,7 @@
   } from "../../redisBrowser";
   import { queryPageWithBlock } from "../../queryPage";
   import type {
+    FileFormat,
     RedisEditResult,
     RedisInspectPage,
     RedisScanKey,
@@ -101,6 +110,8 @@
   let cliBusy = $state(false);
   let cliCounter = $state(0);
   let pendingFlushCommand = $state<string | null>(null);
+  let cliExporting = $state(false);
+  let cliNotice = $state<{ id: number; notice: TransferNotice } | null>(null);
 
   onMount(() => {
     void loadList(true);
@@ -287,6 +298,27 @@
     } catch (err) {
       const message = describeInvokeError(err);
       cliHistory = cliHistory.map((kept) => (kept.id === id ? { ...kept, error: message } : kept));
+    }
+  }
+
+  function cliExportable(item: CliHistoryEntry): boolean {
+    return item.run !== null && (item.run.sets[0]?.columns.length ?? 0) > 0;
+  }
+
+  async function exportCli(item: CliHistoryEntry, format: FileFormat) {
+    const set = item.run?.sets[0] ?? null;
+    if (cliExporting || set === null || set.columns.length === 0) return;
+    cliExporting = true;
+    cliNotice = null;
+    try {
+      const result = await exportGrid(
+        buildGridExportRequest(format, item.command, set.columns, set.rows),
+      );
+      cliNotice = { id: item.id, notice: exportFeedback(result) };
+    } catch (err) {
+      cliNotice = { id: item.id, notice: errorFeedback(err) };
+    } finally {
+      cliExporting = false;
     }
   }
 
@@ -584,13 +616,38 @@
           {#if item.error}
             <p class="cli-error">{item.error}</p>
           {:else if item.run}
+            {#snippet cliExport()}
+              <div class="cli-export">
+                <button
+                  class="btn btn-secondary"
+                  type="button"
+                  onclick={() => void exportCli(item, "csv")}
+                  disabled={cliExporting || !cliExportable(item)}
+                  title="Export this result set to CSV"
+                >
+                  Export CSV
+                </button>
+                <button
+                  class="btn btn-secondary"
+                  type="button"
+                  onclick={() => void exportCli(item, "json")}
+                  disabled={cliExporting || !cliExportable(item)}
+                  title="Export this result set to JSON"
+                >
+                  Export JSON
+                </button>
+              </div>
+            {/snippet}
             <QueryResults
               sets={item.run.sets}
               active={0}
               onSelect={() => {}}
-              context={item.command}
+              exportActions={cliExport}
               onPage={(offset) => pageCli(item.id, offset)}
             />
+            {#if cliNotice?.id === item.id}
+              <NoticeBanner notice={cliNotice.notice} onDismiss={() => (cliNotice = null)} />
+            {/if}
             {#if item.run.failure}
               <p class="cli-error">{item.run.failure.message}</p>
             {/if}
@@ -736,6 +793,8 @@
   .cli-body { flex: 1; overflow: auto; padding: 6px; }
   .cli-entry { margin-bottom: 8px; }
   .cli-cmd { font-family: var(--font-code); font-size: var(--font-size-body); }
+  .cli-export { display: flex; align-items: center; gap: 6px; }
+  .cli-export .btn { height: 28px; padding: 0 10px; }
   .cli-foot { display: flex; gap: 6px; padding: 6px; border-top: 1px solid var(--border); }
   .cli-input { flex: 1; }
   .hash-row, .list-row, .set-row, .zset-row, .stream-row {
