@@ -96,8 +96,8 @@ const Editor = await loadComponent<EditorProps>(
 );
 
 const HELP: { keys: string; what: string }[] = [
-  { keys: "Ctrl/⌘+Enter", what: "runs the script" },
-  { keys: "Escape", what: "leaves insert mode" },
+  { keys: "Ctrl/⌘+↵", what: "runs the script" },
+  { keys: "Esc", what: "leaves insert mode" },
 ];
 
 function render(
@@ -1301,9 +1301,9 @@ test("the ? control on the status line reveals the shortcuts it hides", () => {
   assert.ok(panel, "clicking ? reveals the panel");
   assert.equal(help.getAttribute("aria-expanded"), "true");
   const shown = panel.textContent ?? "";
-  assert.match(shown, /Ctrl\/⌘\+Enter/, "the shortcut keys reach the panel");
+  assert.match(shown, /Ctrl\/⌘\+↵/, "the shortcut keys reach the panel");
   assert.match(shown, /runs the script/);
-  assert.match(shown, /Escape/);
+  assert.match(shown, /Esc/);
   assert.match(shown, /leaves insert mode/);
   assert.ok(line.querySelector(".code-editor__mode"), "the mode badge stays inline");
 

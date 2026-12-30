@@ -5,13 +5,13 @@ import { PYTHON_HELP, SQL_HELP } from "./editorHelp.ts";
 test("the SQL help carries, in order, every control the old inline phrase carried", () => {
   assert.deepEqual(
     SQL_HELP.map((entry) => entry.keys),
-    ["Ctrl/⌘+Enter", "Ctrl/⌘+Shift+Enter", "Escape", "Tab"],
+    ["Ctrl/⌘+↵", "Ctrl/⌘+Shift+↵", "Esc", "Tab"],
     "the phrase's four shortcuts, in the order the phrase stated them",
   );
   const byKeys = new Map(SQL_HELP.map((entry) => [entry.keys, entry.what]));
-  assert.equal(byKeys.get("Ctrl/⌘+Enter"), "runs the script");
-  assert.equal(byKeys.get("Ctrl/⌘+Shift+Enter"), "runs the statement on this line");
-  assert.equal(byKeys.get("Escape"), "leaves insert mode");
+  assert.equal(byKeys.get("Ctrl/⌘+↵"), "runs the script");
+  assert.equal(byKeys.get("Ctrl/⌘+Shift+↵"), "runs the statement on this line");
+  assert.equal(byKeys.get("Esc"), "leaves insert mode");
   assert.match(byKeys.get("Tab") ?? "", /^indents while inserting/);
   assert.match(byKeys.get("Tab") ?? "", /moves the focus out of the editor in normal mode$/);
 });
@@ -19,11 +19,11 @@ test("the SQL help carries, in order, every control the old inline phrase carrie
 test("the Python help carries exactly the shortcuts the Python phrase carried", () => {
   assert.deepEqual(
     PYTHON_HELP.map((entry) => entry.keys),
-    ["Ctrl/⌘+Enter", "Ctrl/⌘+S", "Tab"],
+    ["Ctrl/⌘+↵", "Ctrl/⌘+S", "Tab"],
     "no shortcut the Python editor does not have, none it has missing",
   );
   const byKeys = new Map(PYTHON_HELP.map((entry) => [entry.keys, entry.what]));
-  assert.equal(byKeys.get("Ctrl/⌘+Enter"), "runs the script");
+  assert.equal(byKeys.get("Ctrl/⌘+↵"), "runs the script");
   assert.equal(byKeys.get("Ctrl/⌘+S"), "saves it");
   assert.match(byKeys.get("Tab") ?? "", /^indents while inserting/);
 });

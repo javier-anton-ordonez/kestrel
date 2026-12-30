@@ -542,11 +542,11 @@ test("the ? control on the SQL status line reveals the shortcut help", async () 
   const panel = mounted.target.querySelector<HTMLElement>(`#${panelId}`);
   assert.ok(panel, "clicking ? reveals the help");
   const shown = panel.textContent ?? "";
-  assert.match(shown, /Ctrl\/⌘\+Enter/);
+  assert.match(shown, /Ctrl\/⌘\+↵/);
   assert.match(shown, /runs the script/);
-  assert.match(shown, /Ctrl\/⌘\+Shift\+Enter/);
+  assert.match(shown, /Ctrl\/⌘\+Shift\+↵/);
   assert.match(shown, /runs the statement on this line/);
-  assert.match(shown, /Escape/);
+  assert.match(shown, /Esc/);
   assert.match(shown, /leaves insert mode/);
   mounted.unmount();
 });

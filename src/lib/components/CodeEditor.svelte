@@ -738,10 +738,8 @@
   {#if helpOpen}
     <div id={helpId} class="code-editor__help-panel">
       {#each help as entry (entry.keys)}
-        <span class="code-editor__help-row">
-          <kbd class="code-editor__help-keys">{entry.keys}</kbd>
-          <span class="code-editor__help-what">{entry.what}</span>
-        </span>
+        <kbd class="code-editor__help-keys">{entry.keys}</kbd>
+        <span class="code-editor__help-what">{entry.what}</span>
       {/each}
     </div>
   {/if}
@@ -992,23 +990,22 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 18px;
-    height: 18px;
     padding: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface-elevated);
-    color: var(--text-secondary);
+    border: 0;
+    background: none;
+    color: var(--text-muted);
     font-size: var(--font-size-small);
     font-weight: var(--font-weight-strong);
     line-height: 1;
     cursor: pointer;
   }
 
-  .code-editor__help:hover,
-  .code-editor__help[aria-expanded="true"] {
-    border-color: var(--accent);
+  .code-editor__help:hover {
     color: var(--text-primary);
+  }
+
+  .code-editor__help[aria-expanded="true"] {
+    color: var(--accent);
   }
 
   .code-editor__help-panel {
@@ -1016,9 +1013,10 @@
     right: 0;
     top: calc(100% + 4px);
     z-index: 30;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    align-items: baseline;
+    gap: 6px 12px;
     width: max-content;
     max-width: 100%;
     padding: 10px 12px;
@@ -1030,14 +1028,7 @@
     font-size: var(--font-size-body);
   }
 
-  .code-editor__help-row {
-    display: flex;
-    gap: 8px;
-    align-items: baseline;
-  }
-
   .code-editor__help-keys {
-    flex: none;
     color: var(--text-primary);
     font-family: var(--font-code);
     font-weight: var(--font-weight-strong);
@@ -1045,5 +1036,6 @@
 
   .code-editor__help-what {
     min-width: 0;
+    font-size: var(--font-size-small);
   }
 </style>

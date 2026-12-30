@@ -239,7 +239,7 @@
 
 <section class="workspace" aria-label={`${entry.label} · ${connection.name}`}>
   {#snippet exportActions()}
-    <div class="export-group">
+    <span class="export-group">
       <button
         class="btn btn-secondary"
         type="button"
@@ -258,7 +258,7 @@
       >
         Export JSON
       </button>
-    </div>
+    </span>
   {/snippet}
   <QueryExplorer {connection} onOpen={opened} extension="sql" />
   <div class="editor-pane">

@@ -104,14 +104,14 @@ test("the ? control on the Python status line reveals the Python shortcuts", asy
   const panel = mounted.target.querySelector<HTMLElement>(`#${panelId}`);
   assert.ok(panel, "clicking ? reveals the help");
   const shown = panel.textContent ?? "";
-  assert.match(shown, /Ctrl\/⌘\+Enter/, "the run shortcut reaches the panel");
+  assert.match(shown, /Ctrl\/⌘\+↵/, "the run shortcut reaches the panel");
   assert.match(shown, /runs the script/);
   assert.match(shown, /Ctrl\/⌘\+S/, "the save shortcut reaches the panel");
   assert.match(shown, /saves it/);
   assert.match(shown, /Tab/, "the Tab rule reaches the panel");
   assert.doesNotMatch(
     shown,
-    /Ctrl\/⌘\+Shift\+Enter/,
+    /Ctrl\/⌘\+Shift\+↵/,
     "the SQL-only shortcut is not promised to the Python editor",
   );
   mounted.unmount();
