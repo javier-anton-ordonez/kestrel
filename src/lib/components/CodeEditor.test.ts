@@ -1346,6 +1346,31 @@ test("the help panel floats over the results and the status wrapper cannot be sq
   );
 });
 
+test("the ? help glyph is drawn without a box and the panel aligns its two columns", () => {
+  const source = readFileSync(new URL("./CodeEditor.svelte", import.meta.url), "utf8");
+  const help = /\.code-editor__help\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(help, /border:\s*0/, "the glyph draws no border");
+  assert.match(help, /background:\s*none/, "the glyph fills no background");
+  assert.match(
+    help,
+    /font-size:\s*var\(--font-size-small\)/,
+    "the glyph takes its size from the token scale",
+  );
+  const panel = /\.code-editor__help-panel\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(
+    panel,
+    /grid-template-columns:\s*max-content 1fr/,
+    "keys and descriptions land in one column each",
+  );
+  assert.match(panel, /align-items:\s*baseline/, "rows share a baseline");
+  const what = /\.code-editor__help-what\s*\{[^}]*\}/.exec(source)?.[0] ?? "";
+  assert.match(
+    what,
+    /font-size:\s*var\(--font-size-small\)/,
+    "descriptions size themselves from the token scale",
+  );
+});
+
 test("an LSP whose own database connection is down keeps the caret on the module", async () => {
   const commands: { command: string; args: Record<string, unknown> }[] = [];
   const running = { state: "running", server: "sqls" };
