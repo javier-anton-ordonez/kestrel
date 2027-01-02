@@ -937,6 +937,7 @@
   .code-editor__aside {
     display: flex;
     align-items: baseline;
+    justify-content: flex-end;
     gap: 8px;
     min-width: 0;
   }
