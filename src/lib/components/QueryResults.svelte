@@ -23,14 +23,7 @@
   claiming the window is the whole answer.
 -->
 <script lang="ts">
-  import { exportGrid } from "../api";
-  import {
-    buildGridExportRequest,
-    errorFeedback,
-    exportFeedback,
-    type TransferNotice,
-  } from "../importExport";
-  import NoticeBanner from "./NoticeBanner.svelte";
+  import type { Snippet } from "svelte";
   import PageArrows from "./PageArrows.svelte";
   import { planBody } from "../gridBody";
   import {
@@ -52,7 +45,7 @@
   } from "../queryPage";
   import { isTabKey } from "../tabKey";
   import { cellText } from "../rowEditing";
-  import type { FileFormat, QuerySet } from "../types";
+  import type { QuerySet } from "../types";
 
   const ROW_HEIGHT = 30;
   const HEADER_HEIGHT = 34;
@@ -63,30 +56,27 @@
     sets,
     active,
     onSelect,
-    context,
     onPage,
+    exportActions,
   }: {
     sets: QuerySet[];
     active: number;
     onSelect: (index: number) => void;
-    /** Names the export file: the path of the query these results come from. */
-    context: string;
     /** Asks the workspace for another block of the active statement. */
     onPage: (offset: number) => Promise<void>;
+    /** The workspace's export buttons, parked on the results bar while no query is open. */
+    exportActions?: Snippet;
   } = $props();
 
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewport: HTMLDivElement | undefined = $state();
-  let exporting = $state(false);
-  let notice = $state<TransferNotice | null>(null);
   let focus = $state<GridFocus>(null);
   let focusPending = $state(false);
   let paging = $state(false);
 
   const set = $derived(sets[active] ?? null);
   const rows = $derived(set?.rows ?? []);
-  const exportable = $derived(set !== null && set.columns.length > 0);
   const pagerVisible = $derived(
     set !== null && queryPageVisible({ offset: set.offset, hasMore: set.has_more }),
   );
@@ -170,22 +160,6 @@
     return 0;
   }
 
-  async function runExport(format: FileFormat) {
-    if (exporting || set === null || set.columns.length === 0) return;
-    exporting = true;
-    notice = null;
-    try {
-      const result = await exportGrid(
-        buildGridExportRequest(format, context, set.columns, set.rows),
-      );
-      notice = exportFeedback(result);
-    } catch (err) {
-      notice = errorFeedback(err);
-    } finally {
-      exporting = false;
-    }
-  }
-
   async function turnPage(offset: number) {
     if (paging) return;
     paging = true;
@@ -220,33 +194,8 @@
         </button>
       {/each}
     </div>
-    <div class="results__export">
-      <button
-        class="btn btn-secondary"
-        type="button"
-        onclick={() => void runExport("csv")}
-        disabled={exporting || !exportable}
-        title="Export this result set to CSV"
-      >
-        Export CSV
-      </button>
-      <button
-        class="btn btn-secondary"
-        type="button"
-        onclick={() => void runExport("json")}
-        disabled={exporting || !exportable}
-        title="Export this result set to JSON"
-      >
-        Export JSON
-      </button>
-    </div>
+    {@render exportActions?.()}
   </div>
-
-  {#if notice !== null}
-    <div class="results__notice">
-      <NoticeBanner {notice} onDismiss={() => (notice = null)} />
-    </div>
-  {/if}
 
   {#if set === null}
     <p class="results__empty">Nothing ran yet.</p>
@@ -345,20 +294,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex: none;
-  }
-
-  .results__export {
-    display: flex;
-    gap: 6px;
-  }
-
-  .results__export .btn {
-    height: 28px;
-    padding: 0 10px;
-  }
-
-  .results__notice {
     flex: none;
   }
 

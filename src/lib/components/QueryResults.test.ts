@@ -8,7 +8,6 @@ type ResultsProps = {
   sets: QuerySet[];
   active: number;
   onSelect: (index: number) => void;
-  context: string;
   onPage: (offset: number) => Promise<void>;
 };
 
@@ -34,7 +33,6 @@ function renderResults(
     sets,
     active: 0,
     onSelect: () => {},
-    context: "/queries/people.sql",
     onPage,
   });
 }

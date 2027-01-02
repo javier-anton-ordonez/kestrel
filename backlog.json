@@ -1449,12 +1449,12 @@
     {
       "id": "KES-74",
       "nombre": "Editor SQL: ayuda de controles tras icono ? e Insert y Export en la misma linea",
-      "descripcion": "Estetica pedida por el usuario 2026-12-08: la frase larga de ayuda del editor ('INSERT Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line. Escape leaves insert mode; Tab indents… LSP: no language server found') ocupa un margen grueso; debe esconderse tras un icono de interrogante a la derecha, mejor presentada y mas estetica. Ademas el indicador Insert y el boton Export CSV deben quedar en la misma linea (ahora Insert va en una linea y Export CSV/JSON en otra, desalineados).",
-      "estado": "Todo",
+      "descripcion": "Estetica pedida por el usuario 2026-12-08: la frase larga de ayuda del editor ('INSERT Ctrl/⌘+Enter runs the script, Ctrl/⌘+Shift+Enter the statement on this line. Escape leaves insert mode; Tab indents… LSP: no language server found') ocupa un margen grueso; debe esconderse tras un icono de interrogante a la derecha, mejor presentada y mas estetica. Ademas el indicador Insert y el boton Export CSV deben quedar en la misma linea (ahora Insert va en una linea y Export CSV/JSON en otra, desalineados).\n\nCIERRE 2027-01-02: pipeline completo — tester SATISFACTORY x2 (12a7c3b, b6d57c0) y reviewer APPROVED x2; 4 commits de la rama de desarrollo (c325937, ff43368, 6b43ac7, dfeb13b) mas los commits de tester (12a7c3b, b6d57c0); gates finales 679/679 · build · check:ts · check 0/0; aceptacion visual del usuario 2027-01-02 (3 rondas de pedidos resueltos).",
+      "estado": "Done",
       "prioridad": "P1",
-      "fecha_inicio": null,
-      "fecha_fin": null,
-      "commit": null,
+      "fecha_inicio": "2026-12-28",
+      "fecha_fin": "2027-01-02",
+      "commit": "c325937",
       "criterios_aceptacion": [
         "La frase de ayuda ya no se muestra inline; un icono ? a la derecha la revela con la misma informacion (atajos incluidos), presentada de forma legible",
         "El indicador de modo Insert y Export CSV (y JSON) quedan alineados en la misma linea",

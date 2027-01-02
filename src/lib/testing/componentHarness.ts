@@ -96,12 +96,20 @@ type InvokeHandler = (command: string, args: Record<string, unknown>) => unknown
  * Stand in for the Tauri IPC bridge, exactly where `@tauri-apps/api/core` looks
  * for it (`window.__TAURI_INTERNALS__.invoke`), so the real `api.ts` wrappers run
  * unmodified and every command of the component is reachable.
+ *
+ * The event plugin's own global comes with it: `_unlisten` reads
+ * `window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener`, so without that
+ * stub unmounting any component that listened throws a rejection after the test
+ * that mounted it has ended.
  */
 export function setInvoke(handler: InvokeHandler): void {
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
     invoke: handler,
     transformCallback: () => 0,
     unregisterCallback: () => {},
+  };
+  (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => {},
   };
 }
 

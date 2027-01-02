@@ -93,6 +93,10 @@ const pageCalls: { sql: string; line: number; offset: number }[] = [];
 
 setInvoke(async (command, args) => {
   if (command === "list_queries") return structuredClone(saved);
+  if (command === "read_query") {
+    const path = args.path as string;
+    return { path, content: "SELECT 1" };
+  }
   if (command === "list_history") {
     const connectionId = args.connectionId as string;
     return structuredClone(historyEntries.filter((entry) => entry.connectionId === connectionId));
@@ -478,3 +482,93 @@ test("the SQL explorer shows only its own subtree, never the Python one nor lega
 function itemsText(mounted: MountedComponent<WorkspaceProps>, index: number): string {
   return mounted.queryAll(".history-item")[index]?.textContent ?? "";
 }
+
+async function openTopQuery(mounted: MountedComponent<WorkspaceProps>): Promise<void> {
+  const row = mounted
+    .queryAll<HTMLButtonElement>(".row-label")
+    .find((button) => (button.textContent ?? "").includes("top.sql"));
+  assert.ok(row, "the saved query is listed");
+  row.click();
+  await settle(mounted);
+}
+
+async function runOpenQuery(mounted: MountedComponent<WorkspaceProps>): Promise<void> {
+  const runButton = mounted.query<HTMLButtonElement>(
+    'button[title="Run the whole script (Ctrl/⌘+Enter)"]',
+  );
+  assert.ok(runButton, "the open query offers Run");
+  runButton.click();
+  await settle(mounted);
+}
+
+test("the Insert indicator and the Export CSV/JSON buttons share one line", async () => {
+  const mounted = await renderWorkspace();
+  await openTopQuery(mounted);
+  await runOpenQuery(mounted);
+
+  const line = mounted.target.querySelector(".code-editor__hint");
+  assert.ok(line, "the status line renders under the editor");
+  const mode = line.querySelector(".code-editor__mode");
+  assert.ok(mode, "the Insert indicator is on the line");
+  assert.match(mode.textContent ?? "", /INSERT/, "the editor opens in insert mode");
+  const csv = line.querySelector<HTMLButtonElement>(
+    'button[title="Export this result set to CSV"]',
+  );
+  const json = line.querySelector<HTMLButtonElement>(
+    'button[title="Export this result set to JSON"]',
+  );
+  assert.ok(csv, "Export CSV sits on the same line as the Insert indicator");
+  assert.ok(json, "Export JSON sits on the same line too");
+  assert.equal(csv.disabled, false, "the button works once a result set exists");
+  assert.equal(
+    mounted.target.querySelector(".results__bar .results__export"),
+    null,
+    "the results bar no longer carries an export group of its own",
+  );
+  mounted.unmount();
+});
+
+test("the ? control on the SQL status line reveals the shortcut help", async () => {
+  const mounted = await renderWorkspace();
+  await openTopQuery(mounted);
+
+  const help = mounted.target.querySelector<HTMLButtonElement>(".code-editor__help");
+  assert.ok(help, "the ? control sits on the status line");
+  assert.equal(help.getAttribute("aria-expanded"), "false", "the help starts closed");
+  help.click();
+  mounted.flush();
+
+  const panelId = help.getAttribute("aria-controls") ?? "";
+  const panel = mounted.target.querySelector<HTMLElement>(`#${panelId}`);
+  assert.ok(panel, "clicking ? reveals the help");
+  const shown = panel.textContent ?? "";
+  assert.match(shown, /Ctrl\/⌘\+↵/);
+  assert.match(shown, /runs the script/);
+  assert.match(shown, /Ctrl\/⌘\+Shift\+↵/);
+  assert.match(shown, /runs the statement on this line/);
+  assert.match(shown, /Esc/);
+  assert.match(shown, /leaves insert mode/);
+  mounted.unmount();
+});
+
+test("without a query open the export buttons stay in the results bar", async () => {
+  historyEntries = structuredClone(HISTORY);
+  const mounted = await renderWorkspace();
+  assert.equal(
+    mounted.target.querySelector(".code-editor__hint"),
+    null,
+    "no editor, no status line",
+  );
+
+  mounted.queryAll<HTMLButtonElement>(".history-run")[1].click();
+  await settle(mounted);
+
+  const bar = mounted.target.querySelector(".results__bar");
+  assert.ok(bar, "the re-run renders the results bar");
+  assert.ok(
+    bar.querySelector('button[title="Export this result set to CSV"]'),
+    "export stays reachable from the bar when no query is open",
+  );
+  assert.equal(mounted.target.querySelector(".code-editor__help"), null, "no editor, no ? control");
+  mounted.unmount();
+});
