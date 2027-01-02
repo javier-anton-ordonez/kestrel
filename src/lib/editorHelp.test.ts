@@ -12,8 +12,8 @@ test("the SQL help carries, in order, every control the old inline phrase carrie
   assert.equal(byKeys.get("Ctrl/⌘+↵"), "runs the script");
   assert.equal(byKeys.get("Ctrl/⌘+Shift+↵"), "runs the statement on this line");
   assert.equal(byKeys.get("Esc"), "leaves insert mode");
-  assert.match(byKeys.get("Tab") ?? "", /^indents while inserting/);
-  assert.match(byKeys.get("Tab") ?? "", /moves the focus out of the editor in normal mode$/);
+  assert.match(byKeys.get("Tab") ?? "", /^indents,/);
+  assert.match(byKeys.get("Tab") ?? "", /leaves the editor in normal mode$/);
 });
 
 test("the Python help carries exactly the shortcuts the Python phrase carried", () => {
@@ -25,7 +25,8 @@ test("the Python help carries exactly the shortcuts the Python phrase carried", 
   const byKeys = new Map(PYTHON_HELP.map((entry) => [entry.keys, entry.what]));
   assert.equal(byKeys.get("Ctrl/⌘+↵"), "runs the script");
   assert.equal(byKeys.get("Ctrl/⌘+S"), "saves it");
-  assert.match(byKeys.get("Tab") ?? "", /^indents while inserting/);
+  assert.match(byKeys.get("Tab") ?? "", /^indents,/);
+  assert.match(byKeys.get("Tab") ?? "", /leaves the editor in normal mode$/);
 });
 
 test("every help entry pairs a shortcut with what it does", () => {

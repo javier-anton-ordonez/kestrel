@@ -17,7 +17,7 @@ export const SQL_HELP: HelpEntry[] = [
   { keys: "Esc", what: "leaves insert mode" },
   {
     keys: "Tab",
-    what: "indents while inserting and moves the focus out of the editor in normal mode",
+    what: "indents, or leaves the editor in normal mode",
   },
 ];
 
@@ -26,6 +26,6 @@ export const PYTHON_HELP: HelpEntry[] = [
   { keys: "Ctrl/⌘+S", what: "saves it" },
   {
     keys: "Tab",
-    what: "indents while inserting and moves the focus out of the editor in normal mode",
+    what: "indents, or leaves the editor in normal mode",
   },
 ];
